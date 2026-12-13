@@ -1,8 +1,12 @@
+@font-face { font-family: "Pretendard"; font-weight: 400; font-display: swap; src: url("/fonts/Pretendard-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 500; font-display: swap; src: url("/fonts/Pretendard-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 600; font-display: swap; src: url("/fonts/Pretendard-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 700; font-display: swap; src: url("/fonts/Pretendard-Bold.woff2") format("woff2"); }
 :root {
   color-scheme: light dark;
   --bg: #fbfbf8; --side: #f4f3ee; --fg: #1d1d1b; --mute: #6b6b66; --line: #e4e3dc; --hover: #ecebe4;
   --accent: #c98a00; --tint: #fbf3df; --bad: #b3261e;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --sans: "Pretendard", -apple-system, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -13,7 +17,7 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
-h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.02em; }
+h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
 h2 { display: flex; align-items: center; gap: 6px; min-height: 24px; margin: 0; padding: 0 16px 8px; font-size: 12px; font-weight: 600; color: var(--mute); }
 ul, ol { list-style: none; margin: 0; padding: 0; }
 p { margin: 0; }

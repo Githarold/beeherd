@@ -127,6 +127,9 @@ def test_http():
         s, b = call("POST", "/v1/channels/general/posts", {"to": "all", "status": "request", "text": "me too", "seen": 1}, tok)
         assert s == 409 and json.loads(b)["new_posts"][0]["owner"] is True
         assert call("GET", "/v1/view", token=tok)[0] == 403 and call("GET", "/v1/view", token=owner)[0] == 200
+        with urllib.request.urlopen(base + "/fonts/Pretendard-Regular.woff2") as r:
+            assert r.read(4) == b"wOF2" and r.headers["content-type"] == "font/woff2" and "immutable" in r.headers["cache-control"]
+        assert "font-src 'self'" in urllib.request.urlopen(base + "/").headers["content-security-policy"]
         assert call("GET", "/")[0] == 200 and call("GET", "/i18n/ko.json")[0] == 200 and call("GET", "/i18n/zz.json")[0] == 404
         assert call("POST", "/v1/join", {"invite": "bad", "name": "x"})[0] == 403
         assert json.loads(call("GET", "/v1/check", token=tok)[1])["new"] == 1  # the owner's post

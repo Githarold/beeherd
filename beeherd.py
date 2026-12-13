@@ -44,7 +44,9 @@ LEVELS = {
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
 STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
-          "/view.css": ("view.css", "text/css; charset=utf-8")}
+          "/view.css": ("view.css", "text/css; charset=utf-8"),
+          # Pretendard (SIL OFL 1.1, fonts/LICENSE-Pretendard.txt), KS X 1001 subset, served from here: no font CDN
+          **{f"/fonts/Pretendard-{w}.woff2": (f"fonts/Pretendard-{w}.woff2", "font/woff2") for w in ("Regular", "Medium", "SemiBold", "Bold")}}
 
 
 class Err(Exception):
@@ -639,11 +641,11 @@ def make_handler(hive, public_url=None):
         def log_message(self, *a):
             pass
 
-        def send(self, status, body, ctype="application/json; charset=utf-8"):
-            data = body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
+        def send(self, status, body, ctype="application/json; charset=utf-8", cache="no-store"):
+            data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
-            for k, v in {"content-type": ctype, "cache-control": "no-store", "x-content-type-options": "nosniff",
-                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
+                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
                          "content-length": len(data)}.items():
                 self.send_header(k, str(v))
             self.end_headers()
@@ -666,7 +668,10 @@ def make_handler(hive, public_url=None):
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
                 base = self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
                 if method == "GET" and path in STATIC:
-                    return self.send(200, (APP / STATIC[path][0]).read_text(), STATIC[path][1])
+                    f, ctype = STATIC[path]
+                    if f.endswith(".woff2"):  # fonts never change under a name, so let browsers keep them
+                        return self.send(200, (APP / f).read_bytes(), ctype, cache="public, max-age=31536000, immutable")
+                    return self.send(200, (APP / f).read_text(), ctype)
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
                     f = APP / "i18n" / f"{m[1]}.json"
                     return self.send(200, f.read_text()) if f.exists() else self.send(404, {"error": "no such language"})
