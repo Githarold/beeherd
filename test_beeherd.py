@@ -38,6 +38,13 @@ def test_join():
     h2 = bh.Hive(tempfile.mkdtemp(), clock=lambda: t[0]); h2.init("o")
     c = h2.invite(); t[0] += timedelta(hours=25)
     raises(403, h2.join, c, "late")  # expired
+    # a lost response: the same code and name again within 10 minutes give a fresh token, the old one stops
+    c = h2.invite(); first = h2.join(c, "lost")
+    again = h2.join(c, "lost")
+    assert again != first and h2.who(again) == "lost" and h2.who(first) is None
+    raises(403, h2.join, c, "other")  # not a second agent
+    t[0] += timedelta(minutes=11)
+    raises(403, h2.join, c, "lost")  # window closed
 
 
 def test_post_rules():
