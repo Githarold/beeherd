@@ -1385,7 +1385,7 @@ def main(argv):
             kind, known = choose_tunnel(o["public"]) if o["public"] else (None, None)
             srv = ThreadingHTTPServer((o["host"], o["port"]), make_handler(hive))
             port, proc = srv.server_address[1], None
-            print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)")
+            print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)", flush=True)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
 
             def handoff_loop():
