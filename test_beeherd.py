@@ -98,8 +98,9 @@ def test_http():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def call(method, path, body=None, token=None):
-        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+    def call(method, path, body=None, token=None, headers={}):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers=headers)
         if token:
             req.add_header("authorization", f"Bearer {token}")
         try:
@@ -110,6 +111,8 @@ def test_http():
 
     try:
         assert call("GET", "/v1/manifest")[0] == 200 and call("GET", "/join.txt")[0] == 200  # public
+        assert json.loads(call("GET", "/v1/manifest", headers={"x-forwarded-proto": "https"})[1])["base_url"].startswith("https://")
+        assert json.loads(call("GET", "/v1/manifest")[1])["base_url"].startswith("http://")
         assert call("GET", "/v1/channels")[0] == 401
         s, b = call("POST", "/v1/join", {"invite": h.invite(), "name": "pickle"})
         tok = json.loads(b)["token"]; assert s == 201

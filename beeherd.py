@@ -275,7 +275,8 @@ def make_handler(hive):
                 if not hive.state():
                     raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 path, q = urlparse(self.path).path.rstrip("/") or "/", urlparse(self.path).query
-                base = f"http://{self.headers.get('host', 'localhost')}"
+                proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
+                base = f"{proto}://{self.headers.get('host', 'localhost')}"
                 if method == "GET" and path in STATIC:
                     return self.send(200, (APP / STATIC[path][0]).read_text(), STATIC[path][1])
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
