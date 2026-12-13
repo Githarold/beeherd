@@ -46,5 +46,6 @@
  "resets": "초기화",
  "limits_unknown": "한도 확인 불가",
  "level": "단계",
- "no_responder": "답변자 없음"
+ "no_responder": "답변자 없음",
+ "spent": "한도 소진"
 }

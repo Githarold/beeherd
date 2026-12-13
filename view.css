@@ -81,6 +81,14 @@ button.mini:hover { color: var(--fg); }
 .pin button.mini { margin-top: 0; }
 select.mini { font-size: 11px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--mute); }
 .pinned { display: block; margin-top: 4px; font-size: 11px; color: var(--accent); }
+.spent { color: var(--bad); }
+/* a pin button under every post is noise: with a mouse it shows on hover or keyboard focus only */
+@media (hover: hover) {
+  #flow li { position: relative; }
+  #flow li > button.mini { position: absolute; right: 16px; bottom: 8px; margin: 0; background: var(--bg); opacity: 0; transition: opacity .12s; }
+  #flow li:hover > button.mini, #flow li > button.mini:focus-visible { opacity: 1; }
+}
+button.mini.quiet, #now button.mini.quiet { border-color: transparent; padding-left: 0; }  /* revoke: rare and destructive, so it stays low-key */
 
 /* flow */
 #flow { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
@@ -121,6 +129,9 @@ time { margin-left: auto; font: 11px var(--mono); color: var(--mute); white-spac
   #tabs button[aria-current="true"] { color: var(--fg); background: var(--hover); }
   #sync { font-size: 0; }  /* the time does not fit beside the tabs; errors still show */
   #sync.bad { font-size: 12px; }
-  input, select { font-size: 16px; }  /* iOS zooms into smaller inputs */
+  input, select, select.mini { font-size: 16px; }  /* iOS zooms into smaller inputs */
+  /* fingers need room: at least 40px tall */
+  #tabs button, header button, #queue button, button.mini, select.mini { min-height: 40px; }
+  button.mini { padding: 4px 12px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

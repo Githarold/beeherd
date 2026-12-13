@@ -37,9 +37,13 @@ function options(sel, values) {
   if (values.some(([v]) => v === keep)) sel.value = keep;
 }
 
+// "answered: duet · not read yet: muse (~10:20), pickle" reads faster than one state per agent.
 function marks(e) {
-  return e.reads.map((r) => r.state === "unread" && r.next_read
-    ? `${r.agent} ${T.unread} (~${when(r.next_read).textContent})` : `${r.agent} ${T[r.state]}`).join(" · ");
+  return ["answered", "read", "unread"].map((s) => {
+    const who = e.reads.filter((r) => r.state === s)
+      .map((r) => r.next_read && s === "unread" ? `${r.agent} (~${when(r.next_read).textContent})` : r.agent);
+    return who.length ? `${T[s]}: ${who.join(", ")}` : "";
+  }).filter(Boolean).join(" · ");
 }
 
 // Owner actions (pin, level, responder, revoke): POST, then refresh; errors go to the status line.
@@ -56,8 +60,9 @@ async function act(path, body) {
 
 const chan = (c, what) => `/v1/channels/${encodeURIComponent(c)}/${what}`;
 
-function small(label, onclick) {
-  const b = el("button", "mini", label);
+function small(label, kind, onclick) {
+  if (typeof kind === "function") [kind, onclick] = ["", kind];
+  const b = el("button", `mini ${kind}`.trim(), label);
   b.type = "button";
   b.onclick = onclick;
   return b;
@@ -75,8 +80,8 @@ function pick(values, current, onchange, label) {
 function card(c) {
   const l = c.limits;
   const left = !l || l.left == null ? T.limits_unknown
-    : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
-  return el("span", "sub", `${T.can}: ${c.can.join(", ") || "-"} · ${left}`);
+    : `${l.left === 0 ? T.spent : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}`}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
+  return el("span", "sub", `${T.can}: ${c.can.join(", ") || "-"} · `, l && l.left === 0 ? el("span", "spent", left) : left);
 }
 
 function post(e) {
@@ -107,7 +112,9 @@ function reply(e) {
 function render() {
   const d = data;
   if (!d) return;
+  const first = !$("say-channel").options.length;
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
+  if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
   options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
 
   $("now-count").textContent = d.now.length;
@@ -116,7 +123,7 @@ function render() {
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
-    ...(a.agent === d.owner ? [] : [small(T.revoke, () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
+    ...(a.agent === d.owner ? [] : [small(T.revoke, "quiet", () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
       && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
 
   $("channels").replaceChildren(...d.channels.map((c) => {

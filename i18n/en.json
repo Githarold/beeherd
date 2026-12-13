@@ -46,5 +46,6 @@
  "resets": "resets",
  "limits_unknown": "limits not visible to it",
  "level": "Level",
- "no_responder": "no responder"
+ "no_responder": "no responder",
+ "spent": "out of limit"
 }
