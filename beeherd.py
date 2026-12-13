@@ -1343,6 +1343,8 @@ def helper_token(base, code, cache=None):
 
 
 def main(argv):
+    if argv == ["--version"]:
+        return print(f"beeherd {VERSION}")
     if argv[:1] == ["mcp"] and len(argv) == 2:  # an agent's side: no hive here, so no data folder
         if tok := os.environ.get("BEEHERD_TOKEN"):
             return mcp_serve(argv[1], tok)

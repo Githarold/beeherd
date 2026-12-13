@@ -574,7 +574,7 @@ def test_rules_changed():
 
 def test_cycle_follows_checks():
     h, t = clocked(); h.set_responder("work", "pickle")
-    # tonight's preview: hermes checks every 10 min but reads only when something is new, 75 min apart
+    # an agent that checks every 10 min but reads only when something is new, 75 min apart
     h.mark_read("duet", ["work"]); t[0] += timedelta(minutes=75); h.mark_read("duet", ["work"])
     assert h.cycle() == timedelta(minutes=60)  # capped
     h.check("duet"); t[0] += timedelta(seconds=20); h.check("duet")  # a burst is one look
