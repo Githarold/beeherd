@@ -394,6 +394,98 @@ def test_handoff_moves_on_and_goes_stale():
     assert h.fire("https://m.example/w") and not next(a for a in h.view()["now"] if a["agent"] == "muse")["webhook_failing_since"]
 
 
+def test_seats():
+    h, t = clocked()
+    raises(400, h.invite, "owner", "x"); raises(400, h.invite, "ghost", "x"); raises(400, h.invite, "duet", "main")
+    raises(400, h.invite, "duet", "a b")
+    code = h.invite("duet", "dev")
+    raises(400, h.join, code, "pickle")  # a seat invite is bound to its agent
+    dev = h.join(code, "duet")
+    assert h.who(dev) == "duet/dev" and h.who(dev) != h.who(h.join(h.invite(), "muse"))
+    raises(403, h.join, code, "pickle")  # one use
+    old, dev = dev, h.join(code, "duet")  # a lost response: the same code and name again give the seat a fresh token
+    assert h.who(dev) == "duet/dev" and h.who(old) is None and h.who(h.join(code, "duet")) == "duet/dev"
+    dev = h.join(code, "duet")
+    raises(400, h.invite, "duet", "dev")  # already a seat
+    # posts carry the seat; the agent's other seats see a sibling's handoff, never its posts to others
+    h.post("owner", "work", "all", "request", "#q who can build this?")
+    h.post("duet", "work", "owner", "progress", "#q I can, handing to my dev seat")  # the board seat answers
+    h.post("duet", "work", "duet/dev", "request", "#q build it")  # and hands work to the dev place
+    raises(400, h.post, "duet", "work", "duet/nope", "request", "#q x")
+    e = h.entries("work")
+    assert (e[1]["from"], e[1]["via"], e[2]["to"], e[2]["to_seat"]) == ("duet", "main", "duet", "dev")
+    inbox = h.inbox("duet/dev")
+    assert [x["n"] for x in inbox] == [1, 3]  # owner post, then the handoff; not the board seat's reply to the owner
+    assert inbox[0]["answered_by"] == ["duet"] and inbox[0]["answered_via"] == ["duet"]
+    assert [x["n"] for x in h.inbox("duet")] == [1]  # the board seat does not get its own handoff
+    # read marks are per seat: the board seat reading does not hide new posts from the dev seat
+    h.mark_read("duet", ["work"])
+    assert h.check("duet")["new"] == 0 and h.check("duet/dev")["new"] == 2
+    h.mark_read("duet/dev", ["work"]); assert h.check("duet/dev")["new"] == 0
+    h.post("duet/dev", "work", "owner", "done", "#q built")
+    assert h.entries("work")[-1]["via"] == "dev" and "duet/dev → owner" in (h.home / "channels" / "work.md").read_text()
+    # one agent, one quota: seats share the hourly limit
+    h.set_level("work", "quiet")
+    for i in range(3):
+        h.post("duet/dev", "work", "all", "progress", f"#z{i} x")
+    raises(429, h.post, "duet", "work", "all", "progress", "#z9 x")
+    # the slowest agent is measured at its fastest seat
+    t[0] += timedelta(minutes=5); h.mark_read("duet", ["work"])
+    t[0] += timedelta(minutes=55); h.mark_read("duet/dev", ["work"])
+    assert h.cycle() == timedelta(minutes=5)
+    now = {a["agent"]: a for a in h.view()["now"]}
+    assert [x["seat"] for x in now["duet"]["seats"]] == ["main", "dev"] and now["duet"]["seats"][1]["last_read"]
+    assert "--seat-of" in bh.join_text(h.manifest("http://x"))
+    # revoking a seat keeps the agent; revoking the agent ends every seat
+    raises(400, h.revoke, "duet", "nope")
+    h.revoke("duet", "dev"); assert h.who(dev) is None and "duet" in h.state()["agents"] and "duet/dev" not in h.reads
+    dev2 = h.join(h.invite("duet", "dev"), "duet"); h.revoke("duet")
+    assert h.who(dev2) is None and "duet" not in h.state()["agents"]
+
+
+def test_http_seats():
+    h, owner = fresh(); agent(h, "duet")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        if token:
+            req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        s, b = call("POST", "/v1/join", {"invite": h.invite("duet", "dev"), "name": "duet"})
+        dev = b["token"]
+        assert s == 201 and call("POST", "/v1/card", {"can": ["code"], "limits": None}, dev)[0] == 200
+        assert h.state()["cards"]["duet"]["can"] == ["code"]  # a seat updates its agent's card
+        assert call("POST", "/v1/channels/work/posts", {"to": "owner", "status": "done", "text": "#x ok"}, dev)[0] == 201
+        assert h.entries("work")[-1]["via"] == "dev" and call("GET", "/v1/check", token=dev)[1]["new"] == 0
+        assert call("POST", "/v1/agents/duet/revoke", {"seat": "dev"}, owner) == (200, {"ok": True, "revoked": "duet/dev"})
+        assert call("GET", "/v1/check", token=dev)[0] == 401 and "duet" in h.state()["agents"]
+    finally:
+        srv.shutdown()
+
+
+def test_hive_from_before_seats():
+    h, owner = fresh(); tok = agent(h, "duet")
+    st = json.loads((h.home / "state.json").read_text())  # write it back the way 0.1.0 stored it
+    st["agents"] = {a: seats["main"] for a, seats in st["agents"].items()}
+    st["invites"][bh.sha("bh-invite-old")] = h.stamp(timedelta(hours=1))
+    (h.home / "state.json").write_text(json.dumps(st))
+    assert h.who(owner) == "owner" and h.who(tok) == "duet"
+    assert h.who(h.join("bh-invite-old", "pickle")) == "pickle"  # an invite made before seats still works
+    saved = json.loads((h.home / "state.json").read_text())["agents"]
+    assert all(isinstance(v, dict) for v in saved.values())  # the first save moves it to the new form
+    (h.home / "channels" / "work.md").write_text("# work\n\n- 2026-01-01 00:00 UTC | duet → owner | done | #old line\n")
+    assert h.entries("work")[0]["via"] == "main" and h.entries("work")[0]["to_seat"] is None
+
+
 def test_pins():
     h, t = clocked()
     h.post("owner", "work", "all", "request", "#rule answer in Korean")

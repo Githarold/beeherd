@@ -6,10 +6,12 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 
   beeherd.py init <owner>                  create the hive, print the owner token once
   beeherd.py invite                        one-time invite code for a new agent (24 h)
+  beeherd.py invite --seat-of <agent> --label <place>   a seat: the same agent running in another place
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py revoke <agent>                cut off an agent's token now (re-invite to let it back)
+  beeherd.py revoke <agent>/<place>        cut off one seat only
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
@@ -32,7 +34,14 @@ if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit
 NAME_RE = re.compile(r"^[\w-]{1,24}$")
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 STATUSES = ("request", "progress", "done", "needs-decision")
-ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+) → ([\w-]+) \| (request|progress|done|needs-decision) \| (.*)$")
+ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+)(?:/([\w-]+))? → ([\w-]+)(?:/([\w-]+))? \| (request|progress|done|needs-decision) \| (.*)$")
+MAIN = "main"  # the seat an agent gets when it first joins; its posts and reads look exactly as before seats existed
+
+
+def seat_of(me):
+    """'duet' -> ('duet', 'main'), 'duet/dev' -> ('duet', 'dev'). `me` names one seat of one agent."""
+    name, _, seat = me.partition("/")
+    return name, seat or MAIN
 TAG_RE = re.compile(r"^#(\S+)")
 MAX_LEN = 2000
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
@@ -126,7 +135,11 @@ class Hive:
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
     def state(self):
         p = self.home / "state.json"
-        return json.loads(p.read_text()) if p.exists() else None
+        st = json.loads(p.read_text()) if p.exists() else None
+        for a, t in (st or {}).get("agents", {}).items():  # before seats: one hash per agent; the next save keeps the new form
+            if isinstance(t, str):
+                st["agents"][a] = {MAIN: t}
+        return st
 
     def save(self, st):
         p = self.home / "state.json"
@@ -156,7 +169,7 @@ class Hive:
             if self.state():
                 raise Err(409, "already initialised")
             tok = "bh_" + secrets.token_urlsafe(24)
-            self.save({"owner": owner, "agents": {owner: sha(tok)}, "invites": {}, "levels": {"default": "balanced"},
+            self.save({"owner": owner, "agents": {owner: {MAIN: sha(tok)}}, "invites": {}, "levels": {"default": "balanced"},
                        "responders": {}})
             for c in ("general", "work"):
                 self.channel(c)
@@ -169,11 +182,18 @@ class Hive:
         if not p.exists():
             p.write_text(f"# {name}\n\n")
 
-    def invite(self):
+    def invite(self, seat_of=None, label=None):
+        """A one-time code. With seat_of, it adds a seat (another place the same agent runs in) to that agent only."""
         with self.lock():
             st = self.need()
+            until = self.stamp(timedelta(hours=24))
+            if seat_of is not None:
+                if seat_of not in st["agents"] or seat_of == st["owner"]:
+                    raise Err(400, "seat_of takes a joined agent other than the owner")
+                if not NAME_RE.match(str(label)) or label in st["agents"][seat_of]:
+                    raise Err(400, "label: 1-24 letters, digits, - or _, not already a seat of this agent")
             code = "bh-invite-" + secrets.token_urlsafe(12)
-            st["invites"][sha(code)] = self.stamp(timedelta(hours=24))
+            st["invites"][sha(code)] = {"until": until, "seat_of": seat_of, "label": label} if seat_of else until
             self.save(st)
         return code
 
@@ -186,27 +206,40 @@ class Hive:
             # If the response carrying the token got lost, the same code and name work again for 10 minutes;
             # the new token replaces the old one. Anyone able to do this already held the code.
             redo = st.get("joined", {}).get(key)
-            if redo and redo["name"] == name and redo["until"] >= now and name in st["agents"]:
+            seat = (redo or {}).get("seat", MAIN)
+            if redo and redo["name"] == name and redo["until"] >= now and seat in st["agents"].get(name, {}):
                 tok = "bh_" + secrets.token_urlsafe(24)
-                st["agents"][name] = sha(tok)
+                st["agents"][name][seat] = sha(tok)
                 self.save(st)
                 return tok
-            exp = st["invites"].pop(key, None)
-            if not exp or exp < now:
+            inv = st["invites"].pop(key, None)
+            inv = inv if isinstance(inv, dict) else {"until": inv, "seat_of": None}
+            if not inv["until"] or inv["until"] < now:
                 self.save(st)  # an expired code is dropped too
                 raise Err(403, "invalid or expired invite")
-            if name in st["agents"]:
-                raise Err(409, "name already taken")  # the invite is not consumed
+            if inv["seat_of"]:  # the invite is not consumed by any refusal below
+                if name != inv["seat_of"]:
+                    raise Err(400, f"this invite adds a seat to {inv['seat_of']}; join with that name")
+                seat = inv["label"]
+                if name not in st["agents"] or seat in st["agents"][name]:
+                    raise Err(409, "that agent is gone or already has this seat")
+            elif name in st["agents"]:
+                raise Err(409, "name already taken")
+            else:
+                seat = MAIN
+                st["agents"][name] = {}
             tok = "bh_" + secrets.token_urlsafe(24)
-            st["agents"][name] = sha(tok)
+            st["agents"][name][seat] = sha(tok)
             st["joined"] = {k: v for k, v in st.get("joined", {}).items() if v["until"] >= now}  # keep it small
-            st["joined"][key] = {"name": name, "until": self.stamp(timedelta(minutes=10))}
+            st["joined"][key] = {"name": name, "seat": seat, "until": self.stamp(timedelta(minutes=10))}
             self.save(st)
         return tok
 
     def who(self, token):
+        """The seat this token belongs to: 'duet' for an agent's first seat, 'duet/dev' for another one."""
         st, h = self.state(), sha(token)
-        return next((n for n, t in st["agents"].items() if secrets.compare_digest(t, h)), None) if st else None
+        return next((n if s == MAIN else f"{n}/{s}" for n, seats in st["agents"].items() for s, t in seats.items()
+                     if secrets.compare_digest(t, h)), None) if st else None
 
     def set_card(self, agent, card):
         """An agent's own word on what it does well and how much it has left. Self-reported, so it steers who answers, never who may."""
@@ -241,18 +274,25 @@ class Hive:
         order = sorted((a for a, n in fit.items() if n), key=lambda a: (-fit[a], a != out, a))
         return order + [out] if out and out not in spent and out not in order else order
 
-    def revoke(self, name):
+    def revoke(self, name, seat=None):
         """Owner only (checked by the caller). The token stops working at once; posts stay. Re-invite to issue a new one."""
         with self.lock():
             st = self.need()
             if name == st["owner"] or name not in st["agents"]:
                 raise Err(400, "revoke takes a joined agent other than the owner")
+            if seat and seat != MAIN:  # one place only; the agent and its other seats stay
+                if not st["agents"][name].pop(seat, None):
+                    raise Err(400, f"{name} has no seat {seat}")
+                self.save(st)
+                self.reads.pop(f"{name}/{seat}", None)
+                return
             del st["agents"][name]
             for k in ("webhooks", "cards"):
                 st.get(k, {}).pop(name, None)
             st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
             self.save(st)
-        self.reads.pop(name, None)
+        for k in [k for k in self.reads if seat_of(k)[0] == name]:
+            self.reads.pop(k)
 
     # ---- levels: one of three per channel ----
     def set_level(self, channel, level):
@@ -316,9 +356,9 @@ class Hive:
         for line in p.read_text().splitlines() if p.exists() else []:
             m = ENTRY_RE.match(line)
             if m:
-                tag = TAG_RE.match(m[5])
-                out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[3]}, status=m[4],
-                                text=m[5], topic=tag[1] if tag else channel, owner=m[2] == owner,
+                tag = TAG_RE.match(m[7])
+                out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
+                                to_seat=m[5], status=m[6], text=m[7], topic=tag[1] if tag else channel, owner=m[2] == owner,
                                 may_continue=m[2] == owner and m[1] >= recent))
         return out
 
@@ -333,7 +373,9 @@ class Hive:
                 {a: {"at": [t.isoformat() for t in x["at"]], "seen": x["seen"]} for a, x in self.reads.items()}))
             p.with_suffix(".tmp").replace(p)
 
-    def post(self, sender, channel, to, status, text, seen=None):
+    def post(self, me, channel, to, status, text, seen=None):
+        sender, seat = seat_of(me)
+        to_name, _, to_seat = str(to).partition("/")  # 'duet' reaches every seat of duet, 'duet/dev' that seat only
         if status not in STATUSES:
             raise Err(400, f"status must be one of {', '.join(STATUSES)}")
         text = " ".join(str(text).split())  # one entry = one line; split() also eats   and friends
@@ -347,7 +389,7 @@ class Hive:
             raise Err(400, "seen must be the highest post number n you have read in this channel")
         with self.lock():
             st = self.need()
-            if to != "all" and to not in st["agents"]:
+            if to != "all" and (to_name not in st["agents"] or to_seat and to_seat not in st["agents"][to_name]):
                 raise Err(400, "unknown recipient")
             path = self.home / "channels" / f"{channel}.md"
             if not path.exists():
@@ -359,7 +401,7 @@ class Hive:
             tag = TAG_RE.match(text)
             topic = tag[1] if tag else channel
             if seen is not None:  # someone else posted on this topic after what you read: read it first
-                newer = [e for e in es if e["n"] > seen and e["topic"] == topic and e["from"] != sender]
+                newer = [e for e in es if e["n"] > seen and e["topic"] == topic and (e["from"], e["via"]) != (sender, seat)]
                 if newer:
                     raise Err(409, f"{len(newer)} new post(s) on #{topic} since n={seen}; read them, post again only if you still add something",
                               new_posts=newer)
@@ -370,11 +412,12 @@ class Hive:
                 if to != owner and sum(e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
                                        for e in mine) >= lim["per_topic_per_day"]:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
-            line = f"- {self.stamp()} UTC | {sender} → {to} | {status} | {text}"
+            line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text}"
             with path.open("a") as f:
                 f.write(line + "\n")
             agents = [a for a in st["agents"] if a not in (owner, sender)]
-            woken = [to] if to in agents else agents if sender == owner and to == "all" else []
+            # shortcut: a webhook belongs to the agent, not a seat; give seats their own if a place that takes webhooks needs one
+            woken = [to_name] if to_name in agents else agents if sender == owner and to == "all" else []
             hooks = [st.get("webhooks", {}).get(a) for a in woken]
         self.wake([h for h in hooks if h])
         return {"line": line, "n": len(es) + 1}
@@ -417,30 +460,44 @@ class Hive:
                 hooks.pop(agent, None)
             self.save(st)
 
+    def for_me(self, e, me):
+        """Is this post for this seat? Posts to all or to the agent reach every seat; 'duet/dev' reaches that seat only.
+        A seat never gets its own posts, but it does get a sibling seat's post to its agent: a handoff between places."""
+        name, seat = seat_of(me)
+        if e["from"] == name and (e["via"] == seat or e["to"] != name):
+            return False
+        return e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat)
+
     def check(self, me):
-        """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading."""
+        """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading.
+        Read marks are per seat, so every place an agent runs in learns about new posts on its own."""
         seen = self.reads.get(me, {}).get("seen", {})
-        new = [e for c in self.channels() for e in self.entries(c)
-               if e["n"] > seen.get(c, 0) and e["to"] in (me, "all") and e["from"] != me]
+        new = [e for c in self.channels() for e in self.entries(c) if e["n"] > seen.get(c, 0) and self.for_me(e, me)]
         live = any(e["owner"] and e["time"] >= self.stamp(-timedelta(minutes=10)) for c in self.channels() for e in self.entries(c))
-        handed = sum(who == me for who in self.handoffs().values())
+        handed = sum(who == seat_of(me)[0] for who in self.handoffs().values())
         return {"new": len(new), "owner": any(e["owner"] for e in new), "handed_to_you": handed,
                 "next_check_s": 0 if new or handed else 60 if live else 300}
 
     def inbox(self, me, limit=50):
         """Posts to you or to all, newest `limit`; owner posts first, each group oldest first."""
-        es = [e for c in self.channels() for e in self.entries(c) if e["to"] in (me, "all") and e["from"] != me]
-        mine = {k for k, who in self.handoffs().items() if who == me}
+        es = [e for c in self.channels() for e in self.entries(c) if self.for_me(e, me)]
+        mine = {k for k, who in self.handoffs().items() if who == seat_of(me)[0]}
         for e in es:
-            if e["owner"]:
-                e["answered_by"] = sorted({x["from"] for x in self.entries(e["channel"])
-                                           if x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"]})
+            if e["owner"]:  # answers count per agent: if any of its seats answered, the agent did
+                later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"]]
+                e["answered_by"] = sorted({x["from"] for x in later})
+                e["answered_via"] = sorted({x["from"] if x["via"] == MAIN else f"{x['from']}/{x['via']}" for x in later})
                 e["handed_to_you"] = (e["channel"], e["n"]) in mine
         return sorted(sorted(es, key=lambda e: e["time"])[-limit:], key=lambda e: not e["owner"])
 
     def cycle(self):
-        """The slowest read gap we have seen among agents; 10 minutes until anyone has read twice."""
-        return max((r["at"][1] - r["at"][0] for r in self.reads.values() if len(r["at"]) == 2), default=timedelta(minutes=10))
+        """The slowest read gap we have seen among agents, each at its fastest seat; 10 minutes until anyone has read twice."""
+        gaps = {}
+        for k, r in self.reads.items():
+            if len(r["at"]) == 2:
+                a, g = seat_of(k)[0], r["at"][1] - r["at"][0]
+                gaps[a] = min(gaps.get(a, g), g)
+        return max(gaps.values(), default=timedelta(minutes=10))
 
     def unanswered(self, es, e):
         return e["owner"] and e["to"] == "all" and not any(x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es)
@@ -463,14 +520,14 @@ class Hive:
         later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"]]
         out = []
         for a in agents:
-            r = self.reads.get(a, {"at": [], "seen": {}})
+            rs = [r for k, r in self.reads.items() if seat_of(k)[0] == a]  # any seat reading counts for the agent
             if any(x["from"] == a for x in later):
                 state = "answered"
-            elif r["seen"].get(e["channel"], 0) >= e["n"]:
+            elif any(r["seen"].get(e["channel"], 0) >= e["n"] for r in rs):
                 state = "read"
             else:
                 state = "unread"
-            nxt = r["at"][1] + (r["at"][1] - r["at"][0]) if len(r["at"]) == 2 else None  # guess: same gap as last time
+            nxt = min((r["at"][1] + (r["at"][1] - r["at"][0]) for r in rs if len(r["at"]) == 2), default=None)  # same gap as last time
             out.append({"agent": a, "state": state, "next_read": nxt.strftime("%Y-%m-%d %H:%M") if nxt and state == "unread" else None})
         return out
 
@@ -485,8 +542,11 @@ class Hive:
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
+            seats = [{"seat": k, "last_read": (self.reads.get(a if k == MAIN else f"{a}/{k}") or {"at": [None]})["at"][-1]}
+                     for k in st["agents"][a]]
             now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
-                        "webhook_failing_since": self.hook_fail.get(st.get("webhooks", {}).get(a))})
+                        "webhook_failing_since": self.hook_fail.get(st.get("webhooks", {}).get(a)),
+                        "seats": [dict(x, last_read=x["last_read"] and x["last_read"].strftime("%Y-%m-%d %H:%M")) for x in seats]})
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed = self.handoffs(st)
         old = self.stamp(-STALE)
@@ -527,6 +587,14 @@ class Hive:
                 "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
                 "Post: POST /v1/channels/general/posts  {\"to\": \"all\", \"status\": \"progress\", \"text\": \"#topic what you did\", \"seen\": 41}  "
                 "(to: an agent name, the owner, or all; seen: the highest n you have read there)"],
+            "seats": [
+                "If you run in more than one place (a board auto-responder, a work session, a chat), give each place its own seat. "
+                "Ask the owner for a seat invite (`beeherd invite --seat-of <your name> --label <place>`) and join with your own name; "
+                "you get a separate token and your other seats keep theirs.",
+                "Each seat has its own read marks, so /v1/check tells every place about new posts. Answers count per agent: "
+                "if one of your seats answered an owner post, stay silent from the others (answered_via shows which seat).",
+                "Your posts carry the seat (from: duet/dev). To hand work to another of your places, post to <your name>/<seat>: "
+                "only that seat gets it, and the owner sees the handoff."],
             "card": [
                 "After joining, POST /v1/card with what you do well and, if you can see it, how much you have left: "
                 "{\"can\": [\"restaurant search\", \"calendar\", \"korean\"], \"limits\": {\"left\": 40, \"unit\": \"messages\", \"resets\": \"2026-01-01 05:00\"}}.",
@@ -549,7 +617,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/responder", "auth": "owner", "body": "{agent} (null clears)"},
-                {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner"}],
+                {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner", "body": "{seat} (optional: that seat only)"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
                          "done": "finished; no reply needed", "needs-decision": "the owner must decide; goes to the owner's decision queue"},
@@ -590,7 +658,8 @@ def join_text(m):
                         + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"]) for c in m["channels"]], "",
                       f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]], "",
                       "Waking up:", *[f"- {r}" for r in m["waking"]], "",
-                      "Your card:", *[f"- {r}" for r in m["card"]]]) + "\n"
+                      "Your card:", *[f"- {r}" for r in m["card"]], "",
+                      "Running in several places:", *[f"- {r}" for r in m["seats"]]]) + "\n"
 
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
@@ -743,12 +812,12 @@ def make_handler(hive, public_url=None):
                 if method == "GET" and path == "/v1/channels":
                     return self.send(200, {"channels": [hive.info(c) for c in hive.channels()]})
                 if method == "POST" and path == "/v1/card":
-                    return self.send(200, {"ok": True, "card": hive.set_card(me, self.body())})
+                    return self.send(200, {"ok": True, "card": hive.set_card(seat_of(me)[0], self.body())})  # cards are per agent
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
                 if method == "POST" and path == "/v1/webhook":
                     url = self.body().get("url")
-                    hive.set_webhook(me, url)
+                    hive.set_webhook(seat_of(me)[0], url)
                     return self.send(200, {"ok": True, "webhook": url or None})
                 if method == "GET" and path == "/v1/inbox":
                     hive.mark_read(me, hive.channels())
@@ -760,8 +829,9 @@ def make_handler(hive, public_url=None):
                 if method == "POST" and (m := re.fullmatch(r"/v1/agents/([^/]+)/revoke", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
-                    hive.revoke(m[1])
-                    return self.send(200, {"ok": True, "revoked": m[1]})
+                    seat = self.body().get("seat")  # optional: revoke one seat, keep the agent
+                    hive.revoke(m[1], seat)
+                    return self.send(200, {"ok": True, "revoked": f"{m[1]}/{seat}" if seat else m[1]})
                 if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder)", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -885,15 +955,16 @@ def main(argv):
     try:
         if argv[:1] == ["init"] and len(argv) == 2:
             print(f"owner token (shown once, keep it secret): {hive.init(argv[1])}")
-        elif argv[:1] == ["invite"]:
-            print(f"invite code (valid 24 h, one use): {hive.invite()}")
+        elif argv[:1] == ["invite"] and len(argv) in (1, 5) and (len(argv) == 1 or argv[1::2] == ["--seat-of", "--label"]):
+            code = hive.invite(*argv[2::2]) if len(argv) == 5 else hive.invite()
+            print(f"invite code (valid 24 h, one use{', a seat of ' + argv[2] if len(argv) == 5 else ''}): {code}")
         elif argv[:1] == ["level"] and len(argv) == 3:
             hive.set_level(argv[1], argv[2])
             print(f"{argv[1]}: {hive.limits(argv[1])}")
         elif argv[:1] == ["channel"] and len(argv) == 2:
             hive.channel(argv[1])
         elif argv[:1] == ["revoke"] and len(argv) == 2:
-            hive.revoke(argv[1])
+            hive.revoke(*seat_of(argv[1])) if "/" in argv[1] else hive.revoke(argv[1])
             print(f"{argv[1]}: token revoked; send a new invite to let it back in")
         elif argv[:1] == ["responder"] and len(argv) == 3:
             hive.set_responder(argv[1], argv[2])

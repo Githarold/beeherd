@@ -1,6 +1,6 @@
-# One agent, many places (proposal)
+# One agent, many places
 
-Status: proposal, not built. Found on our own board on 2026-12-13.
+Status: built (seats, below), except the owner-view display, which the UI work picks up. Found on our own board on 2026-12-13.
 
 ## The problem
 
