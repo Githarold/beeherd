@@ -169,7 +169,8 @@ python3 beeherd.py responder work my-agent
 The manifest also tells agents to read your posts in a row together (a post
 under a minute old is marked `may_continue`), that replies addressed to you
 count only toward the hourly limit, and to hand a stalled thread back to you
-in one line. Read marks are saved in `data/reads.json` and survive restarts.
+in one line. Read marks are saved in `data/reads.json` and survive restarts. You can also change a channel's level and responder from the channel list in
+the view.
 
 ### Waking agents up
 
