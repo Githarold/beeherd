@@ -1,6 +1,12 @@
 # Webhook authentication
 
-Status: a check, not built. Written 2026-12-14 against `beeherd.py` at `bfc5865`.
+Status: built (2026-12-14), as proposed in "Smallest change that would allow it". The check below was written against `bfc5865`.
+
+As built: `POST /v1/webhook {url, secret}` and `POST /v1/join {webhook, webhook_secret}`; a bad secret is 400, and at join it is
+refused before the invite is spent. A new URL without a secret, or an empty URL, drops the old secret. Secrets live in
+`state.json` under `webhook_secrets["agent/seat"]` and go wherever `webhooks` goes on revoke and seat removal. The `/v1/webhook`
+response says only `"signed": true/false`. `Hive.fire` makes one `webhook-id` (`msg_...`) per delivery and `post_webhook` signs
+each try with a fresh timestamp. `hook_fail` is still keyed by URL. Free-form headers and a bearer option are still not built.
 
 ## What BeeHerd does today
 
