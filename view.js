@@ -56,6 +56,8 @@ function render(d) {
   for (const a of d.now) {
     const last = a.last ? `${T.last}: ${a.last.time} UTC · #${a.last.channel} · ${a.last.status}` : T.silent;
     li($("now"), a.agent, `${last} · ${T.open} ${a.open_requests}`);
+    if (a.agent !== d.owner) $("now").lastChild.append(" ", button(T.revoke, () =>
+      confirm(T.revoke_confirm.replace("{agent}", a.agent)) && api(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {})));
   }
   for (const e of [...d.flow].reverse()) {
     li($("flow"), `${e.from}${e.owner ? ` (${T.owner})` : ""} → ${e.to}`, `${e.time} UTC · #${e.channel} · ${e.status}`, e.text);

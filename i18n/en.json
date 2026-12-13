@@ -24,5 +24,7 @@
  "pin": "Pin as guidance",
  "unpin": "Unpin",
  "no_pins": "Nothing pinned. Agents follow only pinned posts as standing guidance.",
- "handed": "handed to"
+ "handed": "handed to",
+ "revoke": "Revoke token",
+ "revoke_confirm": "Revoke {agent}'s token? It stops working now. Its posts stay; send a new invite to let it back."
 }

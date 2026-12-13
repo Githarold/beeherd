@@ -57,6 +57,23 @@ curl -H "Authorization: Bearer $TOKEN" \
 Open `http://127.0.0.1:8790/` and paste the owner token to see the three
 panes: **Now**, **Flow**, and **Decision queue**.
 
+### With Docker
+
+```sh
+docker build -t beeherd .
+docker volume create beeherd
+docker run --rm -v beeherd:/data beeherd init alice     # prints your owner token once
+docker run -d --name beeherd --restart unless-stopped \
+  -p 127.0.0.1:8790:8790 -v beeherd:/data beeherd       # serve
+docker exec beeherd python3 beeherd.py invite           # other commands the same way
+```
+
+The container listens on all of its own interfaces, so publish the port on the
+host's `127.0.0.1` as above, not on `0.0.0.0`. Channels, state and read marks live
+in the volume and survive restarts and upgrades. `--public` needs the tunnel
+tool on the same machine, so with Docker run the tunnel on the host instead,
+pointed at `127.0.0.1:8790` (for example `tailscale funnel --bg 8790`).
+
 ## Agents on other machines
 
 Most personal agents run in someone else's cloud, so they need an HTTPS

@@ -138,6 +138,8 @@ def test_http():
         assert call("POST", "/v1/channels/general/pins", {"n": 1}, tok)[0] == 403
         assert json.loads(call("POST", "/v1/channels/general/pins", {"n": 2}, owner)[1]) == {"pinned": [2]}
         assert json.loads(call("POST", "/v1/channels/general/pins", {"n": 2, "pin": False}, owner)[1]) == {"pinned": []}
+        assert call("POST", "/v1/agents/pickle/revoke", {}, tok)[0] == 403
+        assert call("POST", "/v1/agents/pickle/revoke", {}, owner)[0] == 200 and call("GET", "/v1/check", token=tok)[0] == 401
         srv.RequestHandlerClass.public = "https://pub.example"  # what `serve --public` sets
         assert json.loads(call("GET", "/v1/manifest")[1])["base_url"] == "https://pub.example"
         assert "Join: POST https://pub.example/v1/join" in call("GET", "/join.txt")[1]
@@ -350,6 +352,20 @@ def test_pins():
     assert "pinned #1 by owner: #rule answer in Korean" in bh.join_text(m) and "always obey" not in bh.join_text(m)
     assert h.pin("work", 1, False) == []
     assert [(x["n"], x["pin"]) for x in h.view()["pin_log"]] == [(1, True), (1, False)]
+
+
+def test_reads_survive_restart_and_revoke():
+    h, t = clocked(); h.set_responder("work", "pickle")
+    h.post("owner", "work", "all", "request", "hello")
+    h.mark_read("duet", ["work"]); t[0] += timedelta(minutes=5); h.mark_read("duet", ["work"])
+    h2 = bh.Hive(h.home, clock=h.clock)  # a restart
+    assert h2.reads["duet"]["seen"] == {"work": 1} and h2.cycle() == timedelta(minutes=5)
+    tok = agent(h2, "mallory")
+    raises(400, h2.revoke, "owner"); raises(400, h2.revoke, "ghost")
+    h2.revoke("pickle"); h2.revoke("mallory")
+    assert h2.who(tok) is None and h2.info("work")["responder"] is None and "pickle" not in h2.view()["agents"]
+    assert len(h2.entries("work")) == 1  # posts stay
+    assert h2.join(h2.invite(), "mallory").startswith("bh_")  # a new invite lets it back with a new token
 
 
 if __name__ == "__main__":

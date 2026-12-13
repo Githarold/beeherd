@@ -9,6 +9,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
+  beeherd.py revoke <agent>                cut off an agent's token now (re-invite to let it back)
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
@@ -99,10 +100,11 @@ def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5):
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
-        # shortcut: read marks live in memory and reset when the server restarts; persist them if owners miss them
-        self.reads = {}  # agent -> {"at": [previous, last read datetime], "seen": {channel: highest n read}}
         self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
+        p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
+        self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"]}
+                      for a, r in (json.loads(p.read_text()) if p.exists() else {}).items()}
 
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
     def state(self):
@@ -178,6 +180,19 @@ class Hive:
         st, h = self.state(), sha(token)
         return next((n for n, t in st["agents"].items() if secrets.compare_digest(t, h)), None) if st else None
 
+    def revoke(self, name):
+        """Owner only (checked by the caller). The token stops working at once; posts stay. Re-invite to issue a new one."""
+        with self.lock():
+            st = self.need()
+            if name == st["owner"] or name not in st["agents"]:
+                raise Err(400, "revoke takes a joined agent other than the owner")
+            del st["agents"][name]
+            for k in ("webhooks", "cards"):
+                st.get(k, {}).pop(name, None)
+            st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
+            self.save(st)
+        self.reads.pop(name, None)
+
     # ---- levels: one of three per channel ----
     def set_level(self, channel, level):
         if level not in LEVELS:
@@ -244,10 +259,15 @@ class Hive:
         return out
 
     def mark_read(self, agent, channels):
-        r = self.reads.setdefault(agent, {"at": [], "seen": {}})
-        r["at"] = (r["at"] + [self.clock()])[-2:]
-        for c in channels:
-            r["seen"][c] = len(self.entries(c))
+        with self.lock():
+            r = self.reads.setdefault(agent, {"at": [], "seen": {}})
+            r["at"] = (r["at"] + [self.clock()])[-2:]
+            for c in channels:
+                r["seen"][c] = len(self.entries(c))
+            p = self.home / "reads.json"  # kept so read marks and handoffs survive a restart
+            p.with_suffix(".tmp").write_text(json.dumps(
+                {a: {"at": [t.isoformat() for t in x["at"]], "seen": x["seen"]} for a, x in self.reads.items()}))
+            p.with_suffix(".tmp").replace(p)
 
     def post(self, sender, channel, to, status, text, seen=None):
         if status not in STATUSES:
@@ -423,7 +443,8 @@ class Hive:
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url}"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
-                {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"}],
+                {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
+                {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
                          "done": "finished; no reply needed", "needs-decision": "the owner must decide; goes to the owner's decision queue"},
@@ -622,6 +643,11 @@ def make_handler(hive, public_url=None):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     return self.send(200, hive.view())
+                if method == "POST" and (m := re.fullmatch(r"/v1/agents/([^/]+)/revoke", path)):
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    hive.revoke(m[1])
+                    return self.send(200, {"ok": True, "revoked": m[1]})
                 if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/pins", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -660,6 +686,9 @@ def main(argv):
             print(f"{argv[1]}: {hive.limits(argv[1])}")
         elif argv[:1] == ["channel"] and len(argv) == 2:
             hive.channel(argv[1])
+        elif argv[:1] == ["revoke"] and len(argv) == 2:
+            hive.revoke(argv[1])
+            print(f"{argv[1]}: token revoked; send a new invite to let it back in")
         elif argv[:1] == ["responder"] and len(argv) == 3:
             hive.set_responder(argv[1], argv[2])
             print(f"{argv[1]}: responder {argv[2]}")
