@@ -8,12 +8,14 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py invite                        one-time invite code for a new agent (24 h)
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
-  beeherd.py serve [--host H] [--port P]   HTTP API + view (default 127.0.0.1:8790)
+  beeherd.py serve [--host H] [--port P] [--public[=cloudflared|tailscale]]
+                                           HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
+                                           address through a tunnel tool you already have
 
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/done/needs-decision | text
 """
-import fcntl, hashlib, json, os, re, secrets, sys
+import fcntl, hashlib, json, os, re, secrets, shutil, signal, subprocess, sys, threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -251,9 +253,92 @@ def join_text(m):
                         for c in m["channels"]]]) + "\n"
 
 
-def make_handler(hive):
+# ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
+CF_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+INSTALL_HELP = """no tunnel tool found. Install one, then run `serve --public` again:
+  - cloudflared (Cloudflare quick tunnel, no account needed; for trying things, not uptime):
+    https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
+  - Tailscale Funnel (your tailnet policy must allow funnel and HTTPS for this device):
+    https://tailscale.com/kb/1223/funnel"""
+
+
+def funnel_host(run=subprocess.run):
+    """This device's Funnel hostname, or None if Tailscale is absent or the tailnet does not allow Funnel here."""
+    try:
+        s = json.loads(run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10).stdout).get("Self") or {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not any("funnel" in k for k in s.get("CapMap") or {}):
+        return None
+    return (s.get("DNSName") or "").rstrip(".") or None
+
+
+def choose_tunnel(want="auto", which=shutil.which, funnel=funnel_host):
+    """-> (kind, known public URL or None). cloudflared first: it needs no account."""
+    if want in ("auto", "cloudflared") and which("cloudflared"):
+        return "cloudflared", None
+    if want in ("auto", "tailscale") and which("tailscale"):
+        host = funnel()
+        if host:
+            return "tailscale", f"https://{host}"  # `tailscale funnel <port>` serves on 443 at the device name
+        if want == "tailscale":
+            raise Err(400, "Tailscale is installed but Funnel is not enabled for this device; "
+                           "allow funnel and HTTPS in your tailnet policy: https://tailscale.com/kb/1223/funnel")
+    raise Err(400, INSTALL_HELP)
+
+
+def tunnel_cmd(kind, port):
+    return {"cloudflared": ["cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+            "tailscale": ["tailscale", "funnel", str(port)]}[kind]
+
+
+def wait_for_url(proc, known=None, timeout=30):
+    """Drain the tunnel's output for its lifetime; return its public URL (known, or the first trycloudflare URL)."""
+    found, ready = {"url": known}, threading.Event()
+
+    def pump():
+        for line in proc.stdout:
+            m = CF_URL_RE.search(line)
+            if m and not found["url"]:
+                found["url"] = m[0]
+                ready.set()
+        ready.set()  # the tunnel exited
+
+    threading.Thread(target=pump, daemon=True).start()
+    if known:
+        ready.wait(3)  # a tunnel that fails at once (e.g. Funnel refused) exits within this window
+    else:
+        ready.wait(timeout)
+    if proc.poll() is not None or not found["url"]:
+        proc.terminate()
+        raise Err(502, "the tunnel did not come up; run its command by hand to see why: " + " ".join(proc.args))
+    return found["url"]
+
+
+def serve_args(argv):
+    o = {"host": "127.0.0.1", "port": 8790, "public": None}
+    it = iter(argv)
+    for a in it:
+        if a == "--public" or a.startswith("--public="):
+            o["public"] = a.partition("=")[2] or "auto"
+            if o["public"] not in ("auto", "cloudflared", "tailscale"):
+                raise Err(400, "--public takes cloudflared or tailscale")
+        elif a in ("--host", "--port"):
+            o[a[2:]] = next(it, None)
+        else:
+            raise Err(400, f"unknown option {a}")
+    if not str(o["port"]).isdigit():
+        raise Err(400, "--port takes a number")
+    o["port"] = int(o["port"])
+    if o["public"] and o["host"] != "127.0.0.1":
+        raise Err(400, "--public keeps the server on 127.0.0.1; drop --host")
+    return o
+
+
+def make_handler(hive, public_url=None):
     class H(BaseHTTPRequestHandler):
         server_version = "BeeHerd"
+        public = public_url  # set by `serve --public`; wins over Host-derived URLs in the manifest
 
         def log_message(self, *a):
             pass
@@ -283,7 +368,7 @@ def make_handler(hive):
                     raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 path, q = urlparse(self.path).path.rstrip("/") or "/", urlparse(self.path).query
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
-                base = f"{proto}://{self.headers.get('host', 'localhost')}"
+                base = self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
                 if method == "GET" and path in STATIC:
                     return self.send(200, (APP / STATIC[path][0]).read_text(), STATIC[path][1])
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
@@ -342,10 +427,23 @@ def main(argv):
         elif argv[:1] == ["channel"] and len(argv) == 2:
             hive.channel(argv[1])
         elif argv[:1] == ["serve"]:
-            a = dict(zip(argv[1::2], argv[2::2]))
-            srv = ThreadingHTTPServer((a.get("--host", "127.0.0.1"), int(a.get("--port", 8790))), make_handler(hive))
-            print(f"BeeHerd on http://{srv.server_address[0]}:{srv.server_address[1]}  (join page: /join.txt)")
-            srv.serve_forever()
+            o = serve_args(argv[1:])
+            kind, known = choose_tunnel(o["public"]) if o["public"] else (None, None)
+            srv = ThreadingHTTPServer((o["host"], o["port"]), make_handler(hive))
+            port, proc = srv.server_address[1], None
+            print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)")
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
+            try:
+                if kind:
+                    proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    srv.RequestHandlerClass.public = url = wait_for_url(proc, known)
+                    print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops)", flush=True)
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                if proc and proc.poll() is None:
+                    proc.terminate()
         else:
             sys.exit(__doc__)
     except Err as e:
