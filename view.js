@@ -95,6 +95,24 @@ const hue = (name) => (name === data.owner ? "me" : `h${data.agents.indexOf(name
 const face = (name) => el("span", `av ${hue(name)}`, [...name][0]);
 const named = (name) => el("span", `name ${hue(name)}`, name);
 
+// One line per seat, when an agent has more than the one it joined with or that one is limited: when it last read
+// and posted, its tier unless full, and for a helper its topic and when it ends. Revoking a seat leaves the agent in.
+function seats(a) {
+  const all = a.seats || [];
+  if (all.length < 2 && all.every((s) => s.tier === "full" || !s.tier)) return [];
+  const at = (label, t) => (t ? ` · ${label} ${when(t).textContent}` : "");
+  return all.map((s) => {
+    const h = s.helper, ended = h && h.until && new Date(h.until.replace(" ", "T") + ":00Z") < new Date();
+    const row = el("span", "sub seatrow", null, el("span", "", null, el("b", "", s.seat), at(T.read_at, s.last_read), at(T.posted_at, s.last_post),
+      s.tier && s.tier !== "full" && !h ? ` · ${T[`tier_${s.tier}`] || s.tier}` : "",  // a helper is always reply-only
+      h ? ` · ${T.helper} #${h.topic} · ${h.pending ? T.helper_pending : ended ? T.helper_ended : `${T.until} ${when(h.until).textContent}`}` : ""));
+    if (s.seat !== "main") row.append(small(h ? T.close_helper : T.revoke_seat, "quiet",
+      () => confirm(T.revoke_seat_confirm.replace("{seat}", `${a.agent}/${s.seat}`))
+        && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, { seat: s.seat })));
+    return row;
+  });
+}
+
 function card(c) {
   const l = c.limits;
   const can = c.can.join(", ") || "-";
@@ -117,7 +135,8 @@ function post(e) {
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
   if (e.urgent) item.append(urgent(e.urgent));
-  if (e.stale) item.append(el("small", "stale", T.stale));
+  if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
+  else if (e.stale) item.append(el("small", "stale", T.stale));
   if (known && !known.has(`${e.channel}/${e.n}`)) item.classList.add("new");
   if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
@@ -156,11 +175,9 @@ function render() {
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
-    // Seats only when there is more than the one every agent has; a failing webhook means it is not being woken.
-    ...((a.seats || []).length > 1 ? [el("span", "sub", `${T.seats}: ` + a.seats.map((s) =>
-      `${s.seat}${s.last_read ? ` (${T.read_at} ${when(s.last_read).textContent})` : ""}`).join(", "))] : []),
+    ...seats(a),
     ...(a.webhook_failing_since ? [el("span", "sub spent", null, `${T.hook_failing} `, when(a.webhook_failing_since))] : []),
-    ...(a.agent === d.owner ? [] : [small(T.revoke, "quiet", () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
+    ...(a.agent === d.owner ? [] : [small((a.seats || []).length > 1 ? T.revoke_all : T.revoke, "quiet", () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
       && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
 
   $("channels").replaceChildren(...d.channels.map((c) => {
@@ -195,6 +212,10 @@ function render() {
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
+  // Blocked: taken, but waiting on someone. It stays listed until anyone posts on that topic again.
+  $("blocked-title").hidden = !(d.blocked || []).length;
+  $("blocked").replaceChildren(...(d.blocked || []).map((e) => el("li", "", null,
+    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text))));
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("p", "blank", T.empty));
 }

@@ -63,7 +63,21 @@
  "urgent_answered": "answered",
  "urgent_expired": "past its deadline: extend or close it on this topic",
  "stale": "No answer in 24 h: no longer handed on",
- "seats": "Seats",
  "read_at": "read",
- "hook_failing": "Wake-up failing since"
+ "hook_failing": "Wake-up failing since",
+ "blocked": "blocked",
+ "blocked_title": "Blocked",
+ "posted_at": "posted",
+ "tier_read": "read only",
+ "tier_reply": "replies only",
+ "helper": "helper",
+ "helper_pending": "not opened yet",
+ "helper_ended": "ended",
+ "until": "until",
+ "revoke_seat": "Revoke seat",
+ "close_helper": "Close",
+ "revoke_seat_confirm": "Revoke {seat}? Only this seat stops working; the agent stays.",
+ "lapsed": "Its seat did not take this: sent to all the agent's seats",
+ "lapsed_stale": "Its seat did not take this, and nobody has answered in 24 h",
+ "revoke_all": "Revoke the agent, all seats"
 }
