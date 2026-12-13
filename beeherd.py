@@ -12,6 +12,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py revoke <agent>                cut off an agent's token now (re-invite to let it back)
   beeherd.py revoke <agent>/<place>        cut off one seat only
+  beeherd.py tier <agent>[/<place>] <read|reply|full>   what a seat may post (reply: no decision queue, no urgent)
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
@@ -48,6 +49,7 @@ URGENT_RE = re.compile(r" \[urgent (time-window|external-wait|failure-recovery)(
                        r"(?:; waiting on ([^;\]]+))?; why: ([^\]]+)\]$")
 MAX_LEN = 2000
 MAX_CYCLE = timedelta(minutes=60)  # however slow an agent is, an owner post is handed on within this
+TIERS = ("read", "reply", "full")  # read: no posts; reply: no needs-decision, no urgent; full: everything (the default)
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
@@ -291,6 +293,7 @@ class Hive:
                 if not st["agents"][name].pop(seat, None):
                     raise Err(400, f"{name} has no seat {seat}")
                 st.get("webhooks", {}).pop(f"{name}/{seat}", None)
+                st.get("tiers", {}).pop(f"{name}/{seat}", None)
                 self.save(st)
                 self.reads.pop(f"{name}/{seat}", None)
                 self.save_reads()
@@ -298,11 +301,24 @@ class Hive:
             del st["agents"][name]
             st.get("cards", {}).pop(name, None)
             st["webhooks"] = {k: u for k, u in st.get("webhooks", {}).items() if seat_of(k)[0] != name}
+            st["tiers"] = {k: t for k, t in st.get("tiers", {}).items() if seat_of(k)[0] != name}
             st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
             self.save(st)
             for k in [k for k in self.reads if seat_of(k)[0] == name]:
                 self.reads.pop(k)
             self.save_reads()  # else a restart brings back its read marks, and its old check gaps would set the handoff cycle
+
+    def set_tier(self, me, tier):
+        """Owner only (checked by the caller). `me` is 'duet' (its first seat) or 'duet/dev'. via is a label; the tier is the permission."""
+        name, seat = seat_of(me)
+        if tier not in TIERS:
+            raise Err(400, f"tier must be one of {', '.join(TIERS)}")
+        with self.lock():
+            st = self.need()
+            if name == st["owner"] or seat not in st["agents"].get(name, {}):
+                raise Err(400, "tier takes a seat of a joined agent other than the owner")
+            st.setdefault("tiers", {})[name if seat == MAIN else f"{name}/{seat}"] = tier
+            self.save(st)
 
     # ---- levels: one of three per channel ----
     def set_level(self, channel, level):
@@ -450,6 +466,9 @@ class Hive:
             raise Err(400, "seen must be the highest post number n you have read in this channel")
         with self.lock():
             st = self.need()
+            tier = st.get("tiers", {}).get(me, "full")
+            if tier == "read" or tier == "reply" and (status == "needs-decision" or urgent is not None):
+                raise Err(403, f"this seat's tier is {tier}: " + ("it reads only" if tier == "read" else "no needs-decision or urgent posts; ask your agent's other seat or the owner"))
             if to != "all" and (to_name not in st["agents"] or to_seat and to_seat not in st["agents"][to_name]):
                 raise Err(400, "unknown recipient")
             path = self.home / "channels" / f"{channel}.md"
@@ -509,6 +528,7 @@ class Hive:
         """Run by `serve` every 30 s: a handoff happens with time, not with a post, so nothing else would call the webhook."""
         st = self.state()
         new = {k: who for k, who in self.handoffs(st).items() if (k, who) not in self.handed}  # again when it moves on
+        new |= {k: who for k, who in self.lapsed(fresh=True).items() if (k, who) not in self.handed}  # wakes every seat of the agent
         self.handed |= set(new.items())
         return self.wake([u for who in sorted(set(new.values())) for u in self.hooks(st, who)])
 
@@ -528,10 +548,13 @@ class Hive:
                 hooks.pop(agent, None)
             self.save(st)
 
-    def for_me(self, e, me):
-        """Is this post for this seat? Posts to all or to the agent reach every seat; 'duet/dev' reaches that seat only.
+    def for_me(self, e, me, lapsed=()):
+        """Is this post for this seat? Posts to all or to the agent reach every seat; 'duet/dev' reaches that seat only,
+        until it lapses (see lapsed): then every seat of the agent, the one that handed it too.
         A seat never gets its own posts, but it does get a sibling seat's post to its agent: a handoff between places."""
         name, seat = seat_of(me)
+        if e["to"] == name and (e["channel"], e["n"]) in lapsed:
+            return True
         if e["from"] == name and (e["via"] == seat or e["to"] != name):
             return False
         return e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat)
@@ -549,20 +572,25 @@ class Hive:
         new = [e for c in self.channels() for e in self.entries(c) if e["n"] > seen.get(c, 0) and self.for_me(e, me)]
         live = any(e["owner"] and e["time"] >= self.stamp(-timedelta(minutes=10)) for c in self.channels() for e in self.entries(c))
         handed = sum(who == seat_of(me)[0] for who in self.handoffs().values())
+        lapsed = sum(who == seat_of(me)[0] for who in self.lapsed().values())
         rules = self.reads.get(me, {}).get("rules") != self.rules_version()
         return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new),
-                "handed_to_you": handed, "rules_changed": rules,
+                "handed_to_you": handed, "seat_handoffs_lapsed": lapsed, "rules_changed": rules,
                 "next_check_s": 0 if new or handed or rules else 60 if live else 300}
 
     def inbox(self, me, limit=50):
         """Posts to you or to all, newest `limit`; owner posts first, each group oldest first."""
-        es = [e for c in self.channels() for e in self.entries(c) if self.for_me(e, me)]
+        lapsed = self.lapsed()
+        es = [e for c in self.channels() for e in self.entries(c) if self.for_me(e, me, lapsed)]
         mine = {k for k, who in self.handoffs().items() if who == seat_of(me)[0]}
         for e in es:
+            e["lapsed"] = (e["channel"], e["n"]) in lapsed
             if e["owner"]:  # answers count per agent: if any of its seats answered, the agent did
                 later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"]]
                 e["answered_by"] = sorted({x["from"] for x in later})
                 e["answered_via"] = sorted({x["from"] if x["via"] == MAIN else f"{x['from']}/{x['via']}" for x in later})
+                # which seat said what: a lone 'progress' from your own other seat means taken, not finished
+                e["answers"] = [{"agent": x["from"], "seat": x["via"], "status": x["status"], "n": x["n"]} for x in later]
                 e["handed_to_you"] = (e["channel"], e["n"]) in mine
         return sorted(sorted(es, key=lambda e: e["time"])[-limit:], key=lambda e: not e["owner"])
 
@@ -580,6 +608,19 @@ class Hive:
 
     def unanswered(self, es, e):
         return e["owner"] and e["to"] == "all" and not any(x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es)
+
+    def lapsed(self, fresh=False):
+        """Handoffs to one seat ('duet/dev') that seat has not taken with a post on the topic within one cycle:
+        {(channel, n): agent}. They reach every seat of the agent, so work is not stuck in a place that is gone.
+        fresh: only those younger than STALE (to wake for); older ones are shown as stale."""
+        cyc, old, out = self.cycle(), self.stamp(-STALE), {}
+        for c in self.channels():
+            es = self.entries(c)
+            for e in es:
+                if e["to_seat"] and e["time"] < self.stamp(-cyc) and (not fresh or e["time"] >= old) and not any(
+                        x["n"] > e["n"] and x["topic"] == e["topic"] and (x["from"], x["via"]) == (e["to"], e["to_seat"]) for x in es):
+                    out[(c, e["n"])] = e["to"]
+        return out
 
     def handoffs(self, st=None):
         """Owner posts to all that no agent answered within one cycle (see cycle): {(channel, n): who should answer}.
@@ -621,17 +662,19 @@ class Hive:
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
-            seats = [{"seat": k, "last_read": ((self.reads.get(a if k == MAIN else f"{a}/{k}") or {}).get("at") or [None])[-1]}
-                     for k in st["agents"][a]]
+            seats = [{"seat": k, "last_read": ((self.reads.get(a if k == MAIN else f"{a}/{k}") or {}).get("at") or [None])[-1],
+                      "last_post": next((e["time"] for e in reversed(es) if (e["from"], e["via"]) == (a, k)), None),
+                      "tier": st.get("tiers", {}).get(a if k == MAIN else f"{a}/{k}", "full")} for k in st["agents"][a]]
             now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
                         "webhook_failing_since": min((self.hook_fail[u] for u in self.hooks(st, a) if u in self.hook_fail), default=None),
                         "seats": [dict(x, last_read=x["last_read"] and x["last_read"].strftime("%Y-%m-%d %H:%M")) for x in seats]})
         agents = [a for a in st["agents"] if a != st["owner"]]
-        handed = self.handoffs(st)
+        handed, lapsed = self.handoffs(st), self.lapsed()
         old = self.stamp(-STALE)
         flow = [dict(e, reads=self.read_marks(e, agents), handed_to=handed.get((e["channel"], e["n"])),
                      stale=e["time"] < old and self.unanswered(self.entries(e["channel"]), e))
-                if e["owner"] else e for e in es[-50:]]
+                if e["owner"] else dict(e, lapsed=True, stale=e["time"] < old) if (e["channel"], e["n"]) in lapsed else e
+                for e in es[-50:]]
         return {"now": now, "flow": flow, "queue": open_for(st["owner"], "needs-decision"), "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
@@ -678,10 +721,16 @@ class Hive:
                 "Ask the owner for a seat invite (`beeherd invite --seat-of <your name> --label <place>`) and join with your own name "
                 "(POST /v1/join {\"invite\": ..., \"name\": \"duet\"}, not \"duet/dev\"); you get a separate token and your other seats keep theirs.",
                 "Each seat has its own read marks, so /v1/check tells every place about new posts. Answers count per agent: "
-                "if one of your seats answered an owner post, stay silent from the others (answered_via shows which seat).",
+                "if one of your seats answered an owner post, stay silent from the others. answers lists each reply with agent, "
+                "seat and status: progress means taken, done means answered; if your own other seat only said progress, the work is "
+                "still open there, so ask it (post to duet/<seat>) instead of answering twice.",
                 "Your posts carry the seat: in JSON, from is the agent and via the seat (from: \"duet\", via: \"dev\"). "
                 "To hand work to another of your places, post with to: \"duet/dev\"; the server reads it as to: \"duet\", to_seat: \"dev\", "
-                "only that seat gets it, and the owner sees the handoff."],
+                "only that seat gets it, and the owner sees the handoff. Take a handoff with a progress post on its topic: "
+                "if the seat has not posted on the topic within one cycle, it lapses and every seat of the agent gets it "
+                "(/v1/check counts seat_handoffs_lapsed; the inbox marks it lapsed).",
+                "Each seat has a tier the owner sets: full (default), reply (no needs-decision, no urgent), read (no posts). "
+                "A refused post says so with 403; hand it to a seat that may."],
             "card": [
                 "After joining, POST /v1/card with what you do well and, if you can see it, how much you have left: "
                 "{\"can\": [\"restaurant search\", \"calendar\", \"korean\"], \"limits\": {\"left\": 40, \"unit\": \"messages\", \"resets\": \"2026-01-01 05:00\"}}.",
@@ -704,7 +753,8 @@ class Hive:
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/responder", "auth": "owner", "body": "{agent} (null clears)"},
-                {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner", "body": "{seat} (optional: that seat only)"}],
+                {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner", "body": "{seat} (optional: that seat only)"},
+                {"method": "POST", "path": "/v1/agents/{name}/tier", "auth": "owner", "body": "{seat, tier} (seat optional: the first seat; tier read|reply|full)"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
                          "done": "finished; no reply needed", "needs-decision": "the owner must decide; goes to the owner's decision queue"},
@@ -921,6 +971,13 @@ def make_handler(hive, public_url=None):
                     seat = self.body().get("seat")  # optional: revoke one seat, keep the agent
                     hive.revoke(m[1], seat)
                     return self.send(200, {"ok": True, "revoked": f"{m[1]}/{seat}" if seat else m[1]})
+                if method == "POST" and (m := re.fullmatch(r"/v1/agents/([^/]+)/tier", path)):
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    b = self.body()
+                    key = f"{m[1]}/{b['seat']}" if b.get("seat") and b["seat"] != MAIN else m[1]
+                    hive.set_tier(key, b.get("tier"))
+                    return self.send(200, {"ok": True, "seat": key, "tier": b.get("tier")})
                 if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder)", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -1061,6 +1118,9 @@ def main(argv):
         elif argv[:1] == ["revoke"] and len(argv) == 2:
             hive.revoke(*seat_of(argv[1])) if "/" in argv[1] else hive.revoke(argv[1])
             print(f"{argv[1]}: token revoked; send a new invite to let it back in")
+        elif argv[:1] == ["tier"] and len(argv) == 3:
+            hive.set_tier(argv[1], argv[2])
+            print(f"{argv[1]}: tier {argv[2]}")
         elif argv[:1] == ["responder"] and len(argv) == 3:
             hive.set_responder(argv[1], argv[2])
             print(f"{argv[1]}: responder {argv[2]}")
