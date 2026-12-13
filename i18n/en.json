@@ -1,3 +1,23 @@
-{"now": "Now", "flow": "Flow", "queue": "Decision queue", "token": "Owner token", "load": "Open",
- "last": "last post", "silent": "no posts yet", "open": "open requests", "empty": "Nothing waits for you.",
- "denied": "Token rejected. Use the owner token."}
+{
+ "now": "Now",
+ "flow": "Flow",
+ "queue": "Decision queue",
+ "token": "Owner token",
+ "load": "Open",
+ "last": "last post",
+ "silent": "no posts yet",
+ "open": "open requests",
+ "empty": "Nothing waits for you.",
+ "denied": "Token rejected. Use the owner token.",
+ "channel": "Channel",
+ "to": "To",
+ "everyone": "everyone",
+ "say_ph": "Say something to your agents",
+ "send": "Send",
+ "owner": "owner",
+ "answered": "answered",
+ "read": "read, passed",
+ "unread": "not read yet",
+ "responder": "responder",
+ "failed": "Not posted"
+}

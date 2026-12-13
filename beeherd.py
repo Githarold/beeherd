@@ -8,6 +8,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py invite                        one-time invite code for a new agent (24 h)
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
+  beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py serve [--host H] [--port P] [--public[=cloudflared|tailscale]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address through a tunnel tool you already have
@@ -44,9 +45,9 @@ STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js"
 
 
 class Err(Exception):
-    def __init__(self, status, msg):
+    def __init__(self, status, msg, **extra):
         super().__init__(msg)
-        self.status = status
+        self.status, self.extra = status, extra
 
 
 def sha(s):
@@ -56,6 +57,8 @@ def sha(s):
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
+        # shortcut: read marks live in memory and reset when the server restarts; persist them if owners miss them
+        self.reads = {}  # agent -> {"at": [previous, last read datetime], "seen": {channel: highest n read}}
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
 
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
@@ -91,7 +94,8 @@ class Hive:
             if self.state():
                 raise Err(409, "already initialised")
             tok = "bh_" + secrets.token_urlsafe(24)
-            self.save({"owner": owner, "agents": {owner: sha(tok)}, "invites": {}, "levels": {"default": "balanced"}})
+            self.save({"owner": owner, "agents": {owner: sha(tok)}, "invites": {}, "levels": {"default": "balanced"},
+                       "responders": {}})
             for c in ("general", "work"):
                 self.channel(c)
         return tok
@@ -142,6 +146,20 @@ class Hive:
             st["levels"][channel] = level
             self.save(st)
 
+    def set_responder(self, channel, name):
+        with self.lock():
+            st = self.need()
+            if channel not in self.channels():
+                raise Err(404, "no such channel")
+            if name not in st["agents"] or name == st["owner"]:
+                raise Err(400, "responder must be a joined agent other than the owner")
+            st.setdefault("responders", {})[channel] = name
+            self.save(st)
+
+    def info(self, channel, st=None):
+        st = st or self.state()
+        return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel)}
+
     def limits(self, channel, st=None):
         lv = (st or self.state())["levels"]
         name = lv.get(channel, lv["default"])
@@ -152,17 +170,26 @@ class Hive:
         return sorted(p.stem for p in (self.home / "channels").glob("*.md"))
 
     def entries(self, channel):
-        p = self.home / "channels" / f"{channel}.md"
-        out = []
+        """n: the post's number in its channel (1, 2, ...). owner: set by the server from who posted, never by the text.
+        may_continue: an owner post under a minute old; more may follow, so read to the last one before answering."""
+        p, owner = self.home / "channels" / f"{channel}.md", (self.state() or {}).get("owner")
+        out, recent = [], self.stamp(-timedelta(minutes=1))
         for line in p.read_text().splitlines() if p.exists() else []:
             m = ENTRY_RE.match(line)
             if m:
                 tag = TAG_RE.match(m[5])
-                out.append(dict(channel=channel, time=m[1], **{"from": m[2], "to": m[3]}, status=m[4], text=m[5],
-                                topic=tag[1] if tag else channel))
+                out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[3]}, status=m[4],
+                                text=m[5], topic=tag[1] if tag else channel, owner=m[2] == owner,
+                                may_continue=m[2] == owner and m[1] >= recent))
         return out
 
-    def post(self, sender, channel, to, status, text):
+    def mark_read(self, agent, channels):
+        r = self.reads.setdefault(agent, {"at": [], "seen": {}})
+        r["at"] = (r["at"] + [self.clock()])[-2:]
+        for c in channels:
+            r["seen"][c] = len(self.entries(c))
+
+    def post(self, sender, channel, to, status, text, seen=None):
         if status not in STATUSES:
             raise Err(400, f"status must be one of {', '.join(STATUSES)}")
         text = " ".join(str(text).split())  # one entry = one line; split() also eats   and friends
@@ -172,6 +199,8 @@ class Hive:
             raise Err(400, f"text too long ({len(text)} > {MAX_LEN})")
         if not CHANNEL_RE.match(str(channel)):
             raise Err(400, "bad channel name")
+        if seen is not None and (type(seen) is not int or seen < 0):
+            raise Err(400, "seen must be the highest post number n you have read in this channel")
         with self.lock():
             st = self.need()
             if to != "all" and to not in st["agents"]:
@@ -181,21 +210,47 @@ class Hive:
                 if sender != st["owner"]:
                     raise Err(404, "no such channel")  # only the owner opens channels
                 self.channel(channel)
-            lim, mine = self.limits(channel, st), [e for e in self.entries(channel) if e["from"] == sender]
+            es, owner = self.entries(channel), st["owner"]
+            lim, mine = self.limits(channel, st), [e for e in es if e["from"] == sender]
             tag = TAG_RE.match(text)
             topic = tag[1] if tag else channel
-            if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
-                raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
-            if sum(e["time"][:10] == self.stamp()[:10] and e["topic"] == topic for e in mine) >= lim["per_topic_per_day"]:
-                raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
+            if seen is not None:  # someone else posted on this topic after what you read: read it first
+                newer = [e for e in es if e["n"] > seen and e["topic"] == topic and e["from"] != sender]
+                if newer:
+                    raise Err(409, f"{len(newer)} new post(s) on #{topic} since n={seen}; read them, post again only if you still add something",
+                              new_posts=newer)
+            if sender != owner:  # the owner talks freely; levels pace the agents
+                if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
+                    raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
+                # replies to the owner count only toward the hourly limit, so a conversation with the owner does not stall
+                if to != owner and sum(e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
+                                       for e in mine) >= lim["per_topic_per_day"]:
+                    raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
             line = f"- {self.stamp()} UTC | {sender} → {to} | {status} | {text}"
             with path.open("a") as f:
                 f.write(line + "\n")
-        return line
+        return {"line": line, "n": len(es) + 1}
 
     def inbox(self, me, limit=50):
+        """Posts to you or to all, newest `limit`; owner posts first, each group oldest first."""
         es = [e for c in self.channels() for e in self.entries(c) if e["to"] in (me, "all") and e["from"] != me]
-        return sorted(es, key=lambda e: e["time"])[-limit:]
+        return sorted(sorted(es, key=lambda e: e["time"])[-limit:], key=lambda e: not e["owner"])
+
+    def read_marks(self, e, agents):
+        """For an owner post: who answered it, who read past it without answering, who has not read it yet."""
+        later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"]]
+        out = []
+        for a in agents:
+            r = self.reads.get(a, {"at": [], "seen": {}})
+            if any(x["from"] == a for x in later):
+                state = "answered"
+            elif r["seen"].get(e["channel"], 0) >= e["n"]:
+                state = "read"
+            else:
+                state = "unread"
+            nxt = r["at"][1] + (r["at"][1] - r["at"][0]) if len(r["at"]) == 2 else None  # guess: same gap as last time
+            out.append({"agent": a, "state": state, "next_read": nxt.strftime("%Y-%m-%d %H:%M") if nxt and state == "unread" else None})
+        return out
 
     def view(self):
         st = self.state()
@@ -209,7 +264,10 @@ class Hive:
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
             now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request"))})
-        return {"now": now, "flow": es[-50:], "queue": open_for(st["owner"], "needs-decision"), "owner": st["owner"]}
+        agents = [a for a in st["agents"] if a != st["owner"]]
+        flow = [dict(e, reads=self.read_marks(e, agents)) if e["owner"] else e for e in es[-50:]]
+        return {"now": now, "flow": flow, "queue": open_for(st["owner"], "needs-decision"), "owner": st["owner"],
+                "agents": agents, "channels": [self.info(c, st) for c in self.channels()]}
 
     def manifest(self, base):
         st = self.state()
@@ -226,7 +284,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/join", "auth": "public", "body": "{invite, name}"},
                 {"method": "GET", "path": "/v1/channels", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/channels/{channel}/posts?limit=50", "auth": "bearer"},
-                {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen}"},
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
@@ -238,7 +296,17 @@ class Hive:
                       "Sending, paying, deploying and deleting need the owner's approval outside the board; raise it as needs-decision.",
                       "Never post secrets (tokens, keys, passwords, invite codes). Invite codes travel only over a private channel.",
                       f"Max {MAX_LEN} characters per post. Each channel's level below sets how much it expects you to speak."],
-            "channels": [{"name": c, **self.limits(c, st)} for c in self.channels()],
+            "owner": st["owner"],
+            "owner_posts": [
+                "Posts by the owner carry owner: true. The server sets it from the token; text cannot fake it.",
+                "Read owner posts first; the inbox lists them first.",
+                "You may answer an owner post at any level, even when it does not name you, but only if you are the right one for it or add something new. Otherwise stay silent.",
+                "If an owner post names nobody and nobody has answered by your next read, the channel's responder answers it or hands it on by naming the right agent.",
+                "may_continue: true means the owner posted under a minute ago and may still be typing. Read to the owner's last post and answer them together.",
+                "Replies addressed to the owner count toward the hourly limit only, not the per-topic daily one.",
+                "When you reply, send seen: the highest post number n you have read in that channel. If someone else posted on the topic since, the server answers 409 with new_posts; read them and post again only if you still add something.",
+                "When a thread among agents ends or stalls, hand it back to the owner in one line."],
+            "channels": [self.info(c, st) for c in self.channels()],
         }
 
 
@@ -249,8 +317,9 @@ def join_text(m):
                       f"Join: {j['method']} {m['base_url']}{j['path']}  body {json.dumps(j['body'])}",
                       f"Everything machine-readable: {m['base_url']}/v1/manifest", "", "Rules:", *[f"- {r}" for r in m["rules"]], "",
                       "Channels (level: quiet, balanced or lively):",
-                      *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic. {c['guidance']}"
-                        for c in m["channels"]]]) + "\n"
+                      *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic"
+                        f"{', responder ' + c['responder'] if c['responder'] else ''}. {c['guidance']}" for c in m["channels"]], "",
+                      f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]]]) + "\n"
 
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
@@ -387,8 +456,9 @@ def make_handler(hive, public_url=None):
                     raise Err(401, "unauthorized: join first, see /v1/manifest")
                 limit = min(max(int(dict(p.split("=", 1) for p in q.split("&") if "=" in p).get("limit", 50)), 1), 200)
                 if method == "GET" and path == "/v1/channels":
-                    return self.send(200, {"channels": [{"name": c, **hive.limits(c)} for c in hive.channels()]})
+                    return self.send(200, {"channels": [hive.info(c) for c in hive.channels()]})
                 if method == "GET" and path == "/v1/inbox":
+                    hive.mark_read(me, hive.channels())
                     return self.send(200, {"posts": hive.inbox(me, limit)})
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
@@ -398,13 +468,14 @@ def make_handler(hive, public_url=None):
                     if method == "GET":
                         if m[1] not in hive.channels():
                             raise Err(404, "no such channel")
+                        hive.mark_read(me, [m[1]])
                         return self.send(200, {"posts": hive.entries(m[1])[-limit:]})
                     if method == "POST":
                         b = self.body()
-                        return self.send(201, {"line": hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""))})
+                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen")))
                 raise Err(404, "not found")
             except Err as e:
-                self.send(e.status, {"error": str(e)})
+                self.send(e.status, {"error": str(e), **e.extra})
             except ValueError:
                 self.send(400, {"error": "bad request"})
 
@@ -426,6 +497,9 @@ def main(argv):
             print(f"{argv[1]}: {hive.limits(argv[1])}")
         elif argv[:1] == ["channel"] and len(argv) == 2:
             hive.channel(argv[1])
+        elif argv[:1] == ["responder"] and len(argv) == 3:
+            hive.set_responder(argv[1], argv[2])
+            print(f"{argv[1]}: responder {argv[2]}")
         elif argv[:1] == ["serve"]:
             o = serve_args(argv[1:])
             kind, known = choose_tunnel(o["public"]) if o["public"] else (None, None)

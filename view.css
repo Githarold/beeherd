@@ -14,3 +14,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 li p { margin: 2px 0 0; }
 small { color: var(--mute); }
+#say { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 20px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+#say-text { flex: 1 1 280px; }
+select { font: inherit; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
+.reads { display: block; margin-top: 2px; }

@@ -22,13 +22,30 @@ function li(list, title, meta, body) {
   list.append(e);
 }
 
+function options(sel, values) {
+  const keep = sel.value;
+  sel.replaceChildren(...values.map(([v, label]) => { const o = document.createElement("option"); o.value = v; o.textContent = label; return o; }));
+  if (values.some(([v]) => v === keep)) sel.value = keep;
+}
+
+function marks(e) {
+  return e.reads.map((r) => r.state === "unread" && r.next_read
+    ? `${r.agent} ${T.unread} (~${r.next_read.slice(11)} UTC)` : `${r.agent} ${T[r.state]}`).join(" · ");
+}
+
 function render(d) {
   for (const id of ["now", "flow", "queue"]) $(id).replaceChildren();
+  options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}${c.responder ? ` (${T.responder} ${c.responder})` : ""}`]));
+  options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
+  $("say").hidden = false;
   for (const a of d.now) {
     const last = a.last ? `${T.last}: ${a.last.time} UTC · #${a.last.channel} · ${a.last.status}` : T.silent;
     li($("now"), a.agent, `${last} · ${T.open} ${a.open_requests}`);
   }
-  for (const e of [...d.flow].reverse()) li($("flow"), `${e.from} → ${e.to}`, `${e.time} UTC · #${e.channel} · ${e.status}`, e.text);
+  for (const e of [...d.flow].reverse()) {
+    li($("flow"), `${e.from}${e.owner ? ` (${T.owner})` : ""} → ${e.to}`, `${e.time} UTC · #${e.channel} · ${e.status}`, e.text);
+    if (e.reads && e.reads.length) { const s = document.createElement("small"); s.className = "reads"; s.textContent = marks(e); $("flow").lastChild.append(s); }
+  }
   for (const e of d.queue) li($("queue"), `${e.from} · #${e.channel}`, e.time + " UTC", e.text);
   if (!d.queue.length) li($("queue"), T.empty, "");
 }
@@ -45,5 +62,15 @@ async function refresh() {
 }
 
 $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
+$("say").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("say-text").value.trim();
+  if (!text) return;
+  const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
+    method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
+    body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
+  if (r.ok) { $("say-text").value = ""; $("msg").textContent = ""; refresh(); }
+  else $("msg").textContent = `${T.failed}: ${(await r.json()).error}`;
+});
 loadText().then(refresh);
 setInterval(refresh, 15000);

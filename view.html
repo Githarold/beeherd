@@ -12,6 +12,12 @@
   <form id="auth"><input id="token" type="password" autocomplete="off" data-i18n-ph="token"><button data-i18n="load"></button></form>
 </header>
 <p id="msg" role="status"></p>
+<form id="say" hidden>
+  <label><span data-i18n="channel"></span> <select id="say-channel"></select></label>
+  <label><span data-i18n="to"></span> <select id="say-to"></select></label>
+  <input id="say-text" maxlength="2000" autocomplete="off" data-i18n-ph="say_ph" aria-label="message">
+  <button data-i18n="send"></button>
+</form>
 <main>
   <section><h2 data-i18n="now"></h2><ul id="now"></ul></section>
   <section><h2 data-i18n="flow"></h2><ul id="flow"></ul></section>
