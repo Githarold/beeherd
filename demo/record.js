@@ -32,7 +32,7 @@ header { position: relative; z-index: 2; background: var(--bg); }  /* the camera
 main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
 #stage-cap { position: fixed; left: 0; right: 0; top: 564px; height: 90px; display: grid; place-items: center; z-index: 10;
-  color: #1d1d1b; font: 600 21px/1.4 Pretendard, sans-serif; letter-spacing: -0.02em; text-align: center;
+  color: #1d1d1b; font: 600 25px/1.3 Pretendard, sans-serif; letter-spacing: -0.03em; text-align: center;
   opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s; pointer-events: none; }
 #stage-cap.on { opacity: 1; transform: none; }
 #stage-card { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: space-between;
@@ -150,11 +150,11 @@ const stage = {
   await page.goto(BASE + "/?lang=" + (S.lang || "ko"));
   await stage.init(page);
   const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the title card is cut off
-  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 2400);
+  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 1500);
   await page.waitForSelector("#app:not([hidden])");
   await stage.uncard(page);
 
-  const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 42 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
+  const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 26 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
   // Real assistants poll: after the owner speaks, each one reads its inbox, so the read marks under the post are true.
   const everyoneReads = async () => {
     await sleep(700);
@@ -166,7 +166,7 @@ const stage = {
     if (s.caption !== undefined) await stage.caption(page, s.caption);
     if (s.shot && !s.reply) { await stage.camera(page, s.shot); if (!s.who) await sleep(600); }
     if (s.reply) {                       // answer the decision from the queue, as the owner would
-      await stage.camera(page, "queue"); await sleep(1500);
+      await stage.camera(page, "queue"); await sleep(1100);
       await stage.press(page, "#queue li button"); await stage.camera(page, s.shot || "talk"); await sleep(1000);
       await say(s.text); await everyoneReads();
     } else if (s.type) {                 // the owner types in the composer on screen
@@ -182,7 +182,7 @@ const stage = {
     await sleep(s.wait || 2500);
   }
   await stage.caption(page, ""); await stage.camera(page, "all"); await sleep(1500);
-  await stage.card(page, S.outro, 2800);
+  await stage.card(page, S.outro, 2200);
   const video = page.video(); await ctx.close(); await browser.close(); server.kill();
   const webm = await video.path();
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0xeceae3",
