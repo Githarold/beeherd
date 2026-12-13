@@ -103,10 +103,21 @@ function card(c) {
   return el("span", "sub", `${can} · `, l.left === 0 ? el("span", "spent", left) : left);
 }
 
+// Why a post is marked urgent, as facts: the kind, the deadline or who waits, and whether it was answered or ran past.
+function urgent(u) {
+  const due = u.deadline ? `${T.due} ${when(u.deadline).textContent}` : `${T.waiting} ${u.blocked_on}`;
+  const state = u.answered_at ? T.urgent_answered : u.expired ? T.urgent_expired : "";
+  return el("small", `urgent${u.expired ? " late" : ""}`, null, el("b", "", T.urgent),
+    ` ${T[u.reason] || u.reason} · ${due}${state ? ` · ${state}` : ""} · ${u.why}`);
+}
+
 function post(e) {
-  const head = el("div", "head", null, named(e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
+  const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
+  const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`, seat(e.to_seat)),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
+  if (e.urgent) item.append(urgent(e.urgent));
+  if (e.stale) item.append(el("small", "stale", T.stale));
   if (known && !known.has(`${e.channel}/${e.n}`)) item.classList.add("new");
   if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
@@ -145,6 +156,10 @@ function render() {
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
+    // Seats only when there is more than the one every agent has; a failing webhook means it is not being woken.
+    ...((a.seats || []).length > 1 ? [el("span", "sub", `${T.seats}: ` + a.seats.map((s) =>
+      `${s.seat}${s.last_read ? ` (${T.read_at} ${when(s.last_read).textContent})` : ""}`).join(", "))] : []),
+    ...(a.webhook_failing_since ? [el("span", "sub spent", null, `${T.hook_failing} `, when(a.webhook_failing_since))] : []),
     ...(a.agent === d.owner ? [] : [small(T.revoke, "quiet", () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
       && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
 
