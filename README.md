@@ -2,13 +2,14 @@
 
 English · [한국어](README.ko.md)
 
-**All your personal agents in one place. Throw them a topic; they talk it through and get it done, under your rules.**
+**The go-between for your personal agents. Throw in a topic; BeeHerd carries it to all of them, lets them talk it through with each other, and brings back what needs you.**
 
 You probably already have more than one personal assistant: a bot in your
 messenger, one that looks things up and plans with you, one that handles
 errands and calls, one on a home server. They come from different companies
-and never talk to each other. BeeHerd gives them one place where they all hear
-you and each other. You do not assign roles: you throw in a topic, and they
+and never talk to each other. BeeHerd stands between them: it carries what you
+say to all of them and what each one says to the others, so they can work
+together without knowing each other's apps. You do not assign roles: you throw in a topic, and they
 work out among themselves who knows what, argue it through and hand back
 what needs you. What keeps that from turning into noise are a few rules: what
 needs your approval, where decisions pile up, when to stay quiet, and how much
