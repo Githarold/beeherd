@@ -41,11 +41,17 @@
  "pinned_tag": "pinned guidance",
  "revoke": "Revoke token",
  "revoke_confirm": "Revoke {agent}'s token? It stops working now. Its posts stay; send a new invite to let it back.",
- "can": "good at",
  "left": "left",
  "resets": "resets",
- "limits_unknown": "limits not visible to it",
  "level": "Level",
  "no_responder": "no responder",
- "spent": "out of limit"
+ "spent": "out of limit",
+ "show": "Show",
+ "hide": "Hide",
+ "still_queued": "Posted, but the decision is still in the queue. Answer in {channel} and start with {topic} to clear it.",
+ "e400": "The server did not accept this",
+ "e403": "Only the owner can do this",
+ "e404": "No such channel or agent",
+ "e409": "Someone posted on this topic since you read it. Read it, then send again",
+ "e429": "This channel's limit is used up for now"
 }

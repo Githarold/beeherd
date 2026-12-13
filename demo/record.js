@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Records a demo video of the owner view while a scenario plays out on a fresh, throwaway hive, with a title
-// card, captions and camera moves drawn in the page itself (Pretendard, the view's own colours, no logo).
+// Records a demo video of the owner view while a scenario plays out on a fresh, throwaway hive: the view in a
+// window on a plain canvas, a title card, captions under the window and camera moves that frame whole panes,
+// all drawn in the page itself (Pretendard, the view's own colours, no logo).
 // Nothing leaves this machine: the hive is a temp folder on 127.0.0.1 and every "booking" is just a post.
 // Usage: node demo/record.js demo/scenario.ko.json out.mp4   (needs playwright + chromium, ffmpeg)
 const { chromium } = require("playwright");
@@ -15,25 +16,45 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "beeherd-demo-"));
 const env = { ...process.env, BEEHERD_HOME: home };
 const cli = (...a) => execFileSync("python3", [path.join(ROOT, "beeherd.py"), ...a], { env }).toString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const FOCUS = { composer: "#say", queue: "#queue", now: "#now", pins: "#channels .pin", last: "#flow > li:last-child",
-  channels: "#channels" };
+// Shots frame whole panes, so the edge of the picture always falls on a pane border: [first pane, last pane, y].
+// y is where the picture sits when it is taller than the window: 0 top, 1 bottom (the newest posts and the input).
+// A fourth value scrolls the left pane to its end, where the pinned posts are.
+const SHOTS = { all: null, now: [0, 1, 0], pins: [0, 1, 1, true], talk: [1, 2, 1], queue: [1, 2, 0], flow: [1, 1, 1] };
 
-// The page is laid out at 1280x720 and drawn at 1.5x, so the video is a sharp 1080p.
+// The page is laid out at about 1164x655 and drawn at 1.65x, so the video is a sharp 1080p with text that reads. The view sits in a window
+// on a plain canvas; captions go under the window, never over the input. The camera moves `main` inside the window.
 const STAGE_CSS = `
-html { zoom: 1.5 } #app { height: 720px !important } #gate { min-height: 720px !important }
-body { transform-origin: 0 0; transition: transform 1.1s cubic-bezier(.2,.7,.2,1); }
-#stage-cap { position: fixed; left: 50%; bottom: 26px; z-index: 10; max-width: 880px; padding: 12px 22px; border-radius: 12px;
-  background: rgba(29,29,27,.9); color: #fbfbf8; font: 600 19px/1.45 Pretendard, sans-serif; letter-spacing: -0.01em;
-  text-align: center; opacity: 0; transform: translate(-50%, 10px); transition: opacity .35s, transform .35s; pointer-events: none; }
-#stage-cap.on { opacity: 1; transform: translate(-50%, 0); }
-#stage-cap.top { bottom: auto; top: 26px; }  /* the composer sits at the bottom while the owner types */
-#stage-card { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; gap: 14px; text-align: center;
-  background: #fbfbf8; color: #1d1d1b; font-family: Pretendard, sans-serif; transition: opacity .7s; }
-#stage-card.off { opacity: 0; }
-#stage-card b { font-size: 64px; font-weight: 700; letter-spacing: -0.03em; }
-#stage-card b::after { content: ""; display: block; width: 44px; height: 4px; margin: 14px auto 0; border-radius: 2px; background: #c98a00; }
-#stage-card span { font-size: 24px; font-weight: 500; color: #4a4a46; }
-#stage-card small { font-size: 16px; color: #8a8a84; }`;
+html { zoom: 1.65; background: #eceae3; } body { background: transparent !important; }
+#app { position: fixed; left: 48px; top: 26px; width: 1068px; height: 538px !important; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
+  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 24px 56px -24px rgba(29,29,27,.28); }
+header { position: relative; z-index: 2; background: var(--bg); }  /* the camera moves under it */
+main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
+  transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
+#stage-cap { position: fixed; left: 0; right: 0; top: 564px; height: 90px; display: grid; place-items: center; z-index: 10;
+  color: #1d1d1b; font: 600 25px/1.3 Pretendard, sans-serif; letter-spacing: -0.03em; text-align: center;
+  opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s; pointer-events: none; }
+#stage-cap.on { opacity: 1; transform: none; }
+#stage-card { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: space-between;
+  padding: 56px 88px 52px; background: #eceae3; color: #1d1d1b; font-family: Pretendard, sans-serif; word-break: keep-all;
+  transition: opacity .55s, transform .55s cubic-bezier(.4, 0, .1, 1); }
+#stage-card.off { opacity: 0; transform: scale(1.02); }
+#stage-card .mark { font-size: 21px; font-weight: 700; letter-spacing: -0.03em; animation: stage-fade .6s both; }
+#stage-card h1 { margin: 0; font-size: 66px; font-weight: 700; line-height: 1.16; letter-spacing: -0.045em; }
+#stage-card h1 span { display: block; overflow: hidden; padding-bottom: .08em; }  /* each line rises out of its own mask */
+#stage-card h1 i { display: block; font-style: normal; animation: stage-line .9s .35s cubic-bezier(.2, .8, .2, 1) both; }
+#stage-card h1 span:nth-child(2) i { animation-delay: .47s; } #stage-card h1 span:nth-child(3) i { animation-delay: .59s; }
+#stage-card h1 em { font-style: normal; box-shadow: inset 0 -0.14em #e9b949; }
+#stage-card .crew { display: flex; gap: 22px; margin-top: 34px; min-height: 30px; }
+#stage-card .crew > span { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em;
+  animation: stage-rise .6s cubic-bezier(.2, .7, .2, 1) both; }
+#stage-card .crew .av { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; }
+#stage-card small { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; color: #6b6b66; animation: stage-fade .8s 1.3s both; }
+@keyframes stage-line { from { transform: translateY(105%); } }
+@keyframes stage-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes stage-fade { from { opacity: 0; } }
+.stage-press { animation: stage-press .5s ease-out; }
+@keyframes stage-press { 0% { box-shadow: 0 0 0 0 rgba(201,138,0,.55); } 100% { box-shadow: 0 0 0 10px rgba(201,138,0,0); } }`;
 
 async function api(token, method, p, body) {
   const r = await fetch(BASE + p, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -47,37 +68,55 @@ const stage = {
     await page.addStyleTag({ content: STAGE_CSS });
     await page.evaluate(() => {
       const cap = document.createElement("div"); cap.id = "stage-cap"; document.documentElement.append(cap);
-      window.__cam = (sel, z) => {  // zoom toward an element; no selector = whole screen
-        const b = document.body, W = 1280, H = 720;
-        if (!sel) { b.style.transform = "none"; return; }
-        const keep = b.style.transform; b.style.transition = "none"; b.style.transform = "none";
-        const r = document.querySelector(sel)?.getBoundingClientRect(); b.style.transform = keep; void b.offsetWidth; b.style.transition = "";
-        if (!r) return;
-        const k = 1.5, cx = (r.left + r.width / 2) / k, cy = (r.top + r.height / 2) / k;
-        const tx = Math.min(0, Math.max(W - W * z, W / 2 - cx * z)), ty = Math.min(0, Math.max(H - H * z, H / 2 - cy * z));
-        b.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+      window.__cam = (shot) => {
+        const m = document.querySelector("main"), P = [...m.children];
+        P[0].scrollTo({ top: shot?.[3] ? P[0].scrollHeight : 0, behavior: "smooth" });
+        if (!shot) { m.style.transform = "translate(0px, 0px) scale(1)"; return; }
+        const [a, b, y] = shot, L = P[a].offsetLeft, z = m.offsetWidth / (P[b].offsetLeft + P[b].offsetWidth - L);
+        m.style.transform = `translate(${-L * z}px, ${(m.offsetHeight - m.offsetHeight * z) * y}px) scale(${z})`;
       };
+      window.__cam(null);
     });
   },
-  caption: (page, text, top) => page.evaluate(async ([t, top]) => {
+  caption: (page, text) => page.evaluate(async (t) => {
     const c = document.getElementById("stage-cap");
-    if (c.classList.contains("on")) { c.classList.remove("on"); await new Promise((r) => setTimeout(r, 300)); }
-    c.textContent = t || ""; c.classList.toggle("top", !!top); if (t) c.classList.add("on");
-  }, [text, top]),
-  camera: (page, focus, zoom) => page.evaluate(([s, z]) => window.__cam(s, z), [FOCUS[focus] || focus || null, zoom || 1.45]),
+    if (c.textContent === (t || "")) return;
+    if (c.classList.contains("on")) { c.classList.remove("on"); await new Promise((r) => setTimeout(r, 280)); }
+    c.textContent = t || ""; if (t) c.classList.add("on");
+  }, text),
+  camera: (page, shot) => page.evaluate((s) => window.__cam(s), SHOTS[shot] ?? null),
+  // A card is a statement, not a logo: small wordmark, big lines (a word in *stars* gets the amber underline),
+  // optionally the assistants by name and colour, and a footnote.
   async card(page, c, hold) {
     await page.evaluate((c) => {
-      const d = document.createElement("div"); d.id = "stage-card"; d.className = "off";
-      d.append(...[["b", c.title], ["span", c.line], ["small", c.small]].filter(([, t]) => t)
-        .map(([tag, t]) => Object.assign(document.createElement(tag), { textContent: t })));
-      document.documentElement.append(d); requestAnimationFrame(() => requestAnimationFrame(() => d.classList.remove("off")));
+      const mk = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || "", textContent: text ?? "" });
+      const d = mk("div"); d.id = "stage-card";
+      const h = mk("h1");
+      for (const line of c.lines) {
+        const i = mk("i");
+        line.split("*").forEach((part, n) => i.append(n % 2 ? mk("em", "", part) : part));
+        const row = mk("span"); row.append(i); h.append(row);
+      }
+      const mid = mk("div"); mid.append(h);
+      const crew = mk("div", "crew");
+      (c.crew || []).forEach((name, n) => {
+        const chip = mk("span"); chip.style.animationDelay = `${0.95 + n * 0.09}s`;
+        chip.append(mk("span", `av h${n % 6}`, name[0]), name); crew.append(chip);
+      });
+      mid.append(crew);
+      d.append(mk("div", "mark", c.title), mid, mk("small", "", c.small));
+      document.documentElement.append(d);
     }, c);
-    await sleep(700 + hold);
+    await sleep(1900 + hold);
   },
   async uncard(page) {
     await page.evaluate(() => document.getElementById("stage-card")?.classList.add("off"));
-    await sleep(750);
+    await sleep(650);
     await page.evaluate(() => document.getElementById("stage-card")?.remove());
+  },
+  async press(page, sel) {  // a ring around the button, so the click is seen
+    await page.evaluate((s) => document.querySelector(s)?.classList.add("stage-press"), sel);
+    await sleep(450); await page.click(sel); await page.mouse.move(4, 4);  // no hover state left in the picture
   },
 };
 
@@ -95,10 +134,11 @@ const stage = {
     const { n } = await api(tok[s.who], "POST", `/v1/channels/${s.channel}/posts`, s);
     if (s.pin) await api(owner, "POST", `/v1/channels/${s.channel}/pins`, { n });
   }
+  for (const name of Object.keys(S.agents)) await api(tok[name], "GET", "/v1/inbox");  // they have read the pinned rules
 
   // Sign in before recording starts, so the video opens on the title card, not a token box.
   const browser = await chromium.launch();
-  const opts = { viewport: { width: 1920, height: 1080 }, locale: "ko-KR", timezoneId: "Asia/Seoul", bypassCSP: true };
+  const opts = { viewport: { width: 1920, height: 1080 }, locale: S.lang === "en" ? "en-US" : "ko-KR", timezoneId: "Asia/Seoul", bypassCSP: true };
   const pre = await browser.newContext(opts), p0 = await pre.newPage();
   await p0.goto(BASE + "/?lang=" + (S.lang || "ko")); await p0.fill("#token", owner); await p0.press("#token", "Enter");
   await p0.waitForSelector("#app:not([hidden])");
@@ -106,41 +146,46 @@ const stage = {
 
   const ctx = await browser.newContext({ ...opts, recordVideo: { dir: home, size: { width: 1920, height: 1080 } } });
   await ctx.addInitScript((t) => sessionStorage.setItem("bh", t), storage);
-  const page = await ctx.newPage();
+  const t0 = Date.now(), page = await ctx.newPage();
   await page.goto(BASE + "/?lang=" + (S.lang || "ko"));
   await stage.init(page);
-  await stage.card(page, S.intro, 2400);
+  const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the title card is cut off
+  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 1500);
   await page.waitForSelector("#app:not([hidden])");
   await stage.uncard(page);
 
+  const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 26 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
+  // Real assistants poll: after the owner speaks, each one reads its inbox, so the read marks under the post are true.
+  const everyoneReads = async () => {
+    await sleep(700);
+    for (const name of Object.keys(S.agents)) await api(tok[name], "GET", "/v1/inbox");
+    await page.evaluate(() => refresh());
+  };
   let channel = "general";
   for (const s of S.steps) {
-    if (s.caption !== undefined) await stage.caption(page, s.caption, s.type || s.reply);
-    if (s.focus !== undefined && !s.type && !s.reply) await stage.camera(page, s.focus, s.zoom);
+    if (s.caption !== undefined) await stage.caption(page, s.caption);
+    if (s.shot && !s.reply) { await stage.camera(page, s.shot); if (!s.who) await sleep(600); }
     if (s.reply) {                       // answer the decision from the queue, as the owner would
-      await stage.camera(page, "queue", s.zoom); await sleep(1300);
-      await page.click("#queue li button"); await stage.camera(page, "composer", s.zoom); await sleep(900);
-      await page.type("#say-text", s.text, { delay: 55 }); await sleep(500); await page.press("#say-text", "Enter");
+      await stage.camera(page, "queue"); await sleep(1100);
+      await stage.press(page, "#queue li button"); await stage.camera(page, s.shot || "talk"); await sleep(1000);
+      await say(s.text); await everyoneReads();
     } else if (s.type) {                 // the owner types in the composer on screen
       channel = s.channel || channel;
-      await stage.camera(page, "composer", s.zoom); await sleep(900);
       await page.selectOption("#say-channel", channel); await page.selectOption("#say-to", s.to || "all");
-      await page.click("#say-text"); await page.type("#say-text", s.text, { delay: 55 }); await sleep(500);
-      await page.press("#say-text", "Enter");
+      await say(s.text); await everyoneReads();
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
       if (s.card) await api(tok[s.who], "POST", "/v1/card", s.card);  // e.g. its limit runs out
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
       await api(tok[s.who], "POST", `/v1/channels/${s.channel || channel}/posts`, { ...s, seen });
       await page.evaluate(() => refresh());  // the view polls every 15 s; a video cannot wait that long
-      if (s.focus !== undefined) { await sleep(150); await stage.camera(page, s.focus, s.zoom); }
     }
     await sleep(s.wait || 2500);
   }
-  await stage.caption(page, ""); await stage.camera(page, null); await sleep(1200);
-  await stage.card(page, S.outro, 3000);
+  await stage.caption(page, ""); await stage.camera(page, "all"); await sleep(1500);
+  await stage.card(page, S.outro, 2200);
   const video = page.video(); await ctx.close(); await browser.close(); server.kill();
   const webm = await video.path();
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", webm, "-vf", "fade=t=in:st=0:d=0.5",
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0xeceae3",
     "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]);
   fs.rmSync(home, { recursive: true, force: true });
   console.log("wrote", out);

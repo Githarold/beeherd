@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const LANGS = { en: "English", ko: "한국어" };
 const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
-let T = {}, data = null, raw = "", filter = "";
+let T = {}, data = null, raw = "", filter = "", answering = null, known = null;  // known: posts already drawn, so only new ones animate in
 
 function el(tag, cls, text, ...kids) {
   const e = document.createElement(tag);
@@ -19,7 +19,20 @@ async function loadText() {
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = T[e.dataset.i18n] || ""));
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => (e.placeholder = T[e.dataset.i18nPh] || ""));
   document.querySelectorAll("[data-i18n-label]").forEach((e) => (e.ariaLabel = T[e.dataset.i18nLabel] || ""));
-  $("lang").textContent = LANGS[lang === "en" ? "ko" : "en"];
+  document.querySelectorAll(".lang").forEach((b) => (b.textContent = LANGS[lang === "en" ? "ko" : "en"]));
+  peek($("token").type === "text");
+}
+
+function peek(on) {
+  $("token").type = on ? "text" : "password";
+  $("peek").textContent = on ? T.hide : T.show;
+  $("peek").ariaPressed = String(on);
+}
+
+// The server explains refusals in English. Say the common ones in the reader's language; its own words go in the tooltip.
+function fail(status, msg) {
+  $("msg").textContent = `${T.failed}: ${T[`e${status}`] || msg}`;
+  $("msg").title = msg;
 }
 
 // Server times are "YYYY-MM-DD HH:MM" in UTC; show them in the reader's own zone.
@@ -48,14 +61,13 @@ function marks(e) {
 
 // Owner actions (pin, level, responder, revoke): POST, then refresh; errors go to the status line.
 async function act(path, body) {
-  let err = "";
+  $("msg").textContent = "";
   try {
     const r = await fetch(path, { method: "POST", body: JSON.stringify(body),
       headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
-    if (!r.ok) err = (await r.json()).error;
-  } catch { err = T.offline; }
-  $("msg").textContent = err && `${T.failed}: ${err}`;
-  if (!err) refresh();
+    if (!r.ok) return fail(r.status, (await r.json()).error);
+  } catch { return fail(0, T.offline); }
+  refresh();
 }
 
 const chan = (c, what) => `/v1/channels/${encodeURIComponent(c)}/${what}`;
@@ -77,32 +89,42 @@ function pick(values, current, onchange, label) {
   return s;
 }
 
+// One colour and initial per agent, so a busy flow reads as people. shortcut: colour follows join order and
+// repeats after six agents, and shifts if an earlier agent is revoked; store a colour per agent if that confuses.
+const hue = (name) => (name === data.owner ? "me" : `h${data.agents.indexOf(name) % 6}`);
+const face = (name) => el("span", `av ${hue(name)}`, [...name][0]);
+const named = (name) => el("span", `name ${hue(name)}`, name);
+
 function card(c) {
   const l = c.limits;
-  const left = !l || l.left == null ? T.limits_unknown
-    : `${l.left === 0 ? T.spent : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}`}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
-  return el("span", "sub", `${T.can}: ${c.can.join(", ") || "-"} · `, l && l.left === 0 ? el("span", "spent", left) : left);
+  const can = c.can.join(", ") || "-";
+  if (!l || l.left == null) return el("span", "sub", can);  // an unknown limit is the usual case: say nothing
+  const left = `${l.left === 0 ? T.spent : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}`}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
+  return el("span", "sub", `${can} · `, l.left === 0 ? el("span", "spent", left) : left);
 }
 
 function post(e) {
-  const head = el("div", "head", null, el("span", "name", e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
+  const head = el("div", "head", null, named(e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
-  const item = el("li", e.owner ? "owner" : "", null, head, el("p", "", e.text));
+  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
+  if (known && !known.has(`${e.channel}/${e.n}`)) item.classList.add("new");
   if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
-  item.append(pinned ? el("small", "pinned", T.pinned_tag) : small(T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: true })));
+  if (pinned) item.append(el("small", "pinned", T.pinned_tag));
+  item.append(small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned })));
   return item;
 }
 
 function setFilter(name) {
   filter = filter === name ? "" : name;
-  if (filter) $("say-channel").value = filter;
+  if (filter) { $("say-channel").value = filter; tab("flow"); }  // on a phone the flow is another tab
   render();
 }
 
 function reply(e) {
   $("say-channel").value = e.channel;
   $("say-to").value = e.from;
+  answering = e;
   // Same #topic as the question, or the server keeps it in the queue.
   $("say-text").value = e.topic !== e.channel && !$("say-text").value ? `#${e.topic} ` : $("say-text").value;
   tab("flow");
@@ -119,7 +141,7 @@ function render() {
 
   $("now-count").textContent = d.now.length;
   $("now").replaceChildren(...d.now.map((a) => el("li", "", null,
-    el("div", "line", null, el("span", `dot${a.open_requests ? " on" : ""}`), el("span", "name", a.agent),
+    el("div", "line", null, face(a.agent), named(a.agent),
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
@@ -144,7 +166,7 @@ function render() {
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
   const shown = d.flow.filter((e) => !filter || e.channel === filter);
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", T.no_posts)]));
-  if (atEnd) flow.scrollTop = flow.scrollHeight;  // newest is at the bottom, next to the input
+  if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   $("filter").hidden = !filter;
   $("filter").textContent = `#${filter} ×`;
   $("filter").ariaLabel = `${T.clear_filter} #${filter}`;
@@ -154,8 +176,11 @@ function render() {
     const b = el("button", "", T.reply);
     b.type = "button";
     b.onclick = () => reply(e);
-    return el("li", "", null, el("div", "head", null, el("span", "name", e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+    if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
+    return item;
   }));
+  known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("p", "blank", T.empty));
 }
 
@@ -200,29 +225,33 @@ $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
 $("signout").addEventListener("click", () => signOut());
 $("filter").addEventListener("click", () => setFilter(filter));
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
-$("lang").addEventListener("click", async () => {
+$("peek").addEventListener("click", () => peek($("token").type === "password"));
+document.querySelectorAll(".lang").forEach((b) => b.addEventListener("click", async () => {
   lang = lang === "en" ? "ko" : "en";
   localStorage.setItem("bh-lang", lang);
   await loadText();
   render();
   refresh();  // re-words the sync line
-});
+}));
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("say-text").value.trim();
   if (!text) return;
-  let r, err = "";
+  $("msg").textContent = "";
   try {
-    r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
+    const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
       method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
       body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
-    if (!r.ok) err = (await r.json()).error;
-  } catch { err = T.offline; }
-  $("msg").textContent = err && `${T.failed}: ${err}`;
-  if (err) return;
+    if (!r.ok) return fail(r.status, (await r.json()).error);
+  } catch { return fail(0, T.offline); }
   $("say-text").value = "";
   $("flow").scrollTop = $("flow").scrollHeight;
-  refresh();
+  const was = answering;
+  answering = null;
+  await refresh();
+  // The answer only clears a decision when it is in the same channel and #topic: say so instead of leaving it there silently.
+  if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
+    $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", `#${was.channel}`);
 });
 tab("flow");
 loadText().then(refresh);
