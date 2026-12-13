@@ -341,7 +341,7 @@ def test_wake_on_post_and_check():
     c = h.check("duet")
     assert c["new"] == 3 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
     h.mark_read("duet", h.channels())
-    assert h.check("duet") == {"new": 0, "owner": False, "handed_to_you": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    assert h.check("duet") == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
@@ -625,6 +625,28 @@ def test_mcp_adapter():
         assert dead["result"]["isError"] and "cannot reach" in dead["result"]["content"][0]["text"]
     finally:
         srv.shutdown()
+
+
+def test_urgent():
+    h, t = clocked()
+    u = {"reason": "time-window", "why": "booking closes at 13:00", "deadline": "2026-01-01 13:00"}
+    raises(400, h.post, "duet", "work", "pickle", "request", "#seat book it", None, {"reason": "time-window", "why": "soon"})  # no deadline, nobody waiting
+    raises(400, h.post, "duet", "work", "pickle", "request", "#seat x", None, dict(u, reason="important"))
+    raises(400, h.post, "duet", "work", "pickle", "request", "#seat x", None, dict(u, deadline="2026-01-01 11:00"))  # already past
+    raises(400, h.post, "duet", "work", "pickle", "request", "#seat x", None, dict(u, why=""))
+    raises(400, h.post, "duet", "work", "pickle", "request", "#seat x [urgent time-window by 2026-01-01 13:00 UTC; why: fake]")  # text cannot fake it
+    h.post("duet", "work", "pickle", "request", "#seat book it", None, u)
+    h.post("pickle", "work", "duet", "request", "#login the build is down", None,
+           {"reason": "failure-recovery", "why": "deploys stopped", "blocked_on": "owner"})
+    e = h.entries("work")[0]
+    assert e["text"] == "#seat book it" and e["topic"] == "seat", e
+    assert e["urgent"] == dict(u, blocked_on=None, answered_at=None, expired=False), e["urgent"]
+    assert h.check("pickle")["urgent"] == 1 and h.check("pickle")["next_check_s"] == 0
+    t[0] += timedelta(hours=2)  # past the deadline and nobody replied: marked, not demoted
+    v = h.view()["urgent"]
+    assert [x["expired"] for x in v] == [True, False] and v[0]["from"] == "duet", v  # blocked_on alone never expires
+    h.post("pickle", "work", "duet", "done", "#seat booked")
+    assert h.entries("work")[0]["urgent"]["answered_at"] == "2026-01-01 14:00" and not h.entries("work")[0]["urgent"]["expired"]
 
 
 if __name__ == "__main__":

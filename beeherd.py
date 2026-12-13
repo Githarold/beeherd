@@ -43,6 +43,9 @@ def seat_of(me):
     name, _, seat = me.partition("/")
     return name, seat or MAIN
 TAG_RE = re.compile(r"^#(\S+)")
+URGENT_REASONS = ("time-window", "external-wait", "failure-recovery")
+URGENT_RE = re.compile(r" \[urgent (time-window|external-wait|failure-recovery)(?: by (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC)?"
+                       r"(?:; waiting on ([^;\]]+))?; why: ([^\]]+)\]$")
 MAX_LEN = 2000
 MAX_CYCLE = timedelta(minutes=60)  # however slow an agent is, an owner post is handed on within this
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
@@ -361,10 +364,17 @@ class Hive:
         for line in p.read_text().splitlines() if p.exists() else []:
             m = ENTRY_RE.match(line)
             if m:
-                tag = TAG_RE.match(m[7])
+                tag, u = TAG_RE.match(m[7]), URGENT_RE.search(m[7])
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
-                                to_seat=m[5], status=m[6], text=m[7], topic=tag[1] if tag else channel, owner=m[2] == owner,
-                                may_continue=m[2] == owner and m[1] >= recent))
+                                to_seat=m[5], status=m[6], text=m[7][:u.start()] if u else m[7], topic=tag[1] if tag else channel,
+                                owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
+                                urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]}))
+        now = self.stamp()
+        for e in out:  # urgent is never demoted on its own: past its deadline with nothing after it, it waits for someone to confirm
+            if e["urgent"]:
+                later = [x for x in out[e["n"]:] if x["topic"] == e["topic"]]
+                e["urgent"]["answered_at"] = next((x["time"] for x in later if x["from"] != e["from"]), None)
+                e["urgent"]["expired"] = bool(e["urgent"]["deadline"] and e["urgent"]["deadline"] < now and not later)
         return out
 
     def mark_read(self, agent, channels):
@@ -398,7 +408,27 @@ class Hive:
             self.reads.setdefault(me, {"at": [], "seen": {}})["rules"] = self.rules_version()
             self.save_reads()
 
-    def post(self, me, channel, to, status, text, seen=None):
+    def urgent_tag(self, u):
+        """Urgent needs a reason, a one-line why, and a deadline (UTC) or who is blocked waiting: a bare flag gets ignored."""
+        if not isinstance(u, dict) or u.get("reason") not in URGENT_REASONS:
+            raise Err(400, f"urgent.reason must be one of {', '.join(URGENT_REASONS)}")
+        why, on, by = (" ".join(str(u.get(k) or "").split()) for k in ("why", "blocked_on", "deadline"))
+        if not why or len(why) > 200 or "]" in why:
+            raise Err(400, "urgent.why: why it is urgent, one line up to 200 characters, no ]")
+        if not by and not on:
+            raise Err(400, "urgent needs a deadline or blocked_on")
+        if on and (len(on) > 60 or any(c in on for c in ";]")):
+            raise Err(400, "urgent.blocked_on: who or what is waiting, up to 60 characters, no ; or ]")
+        if by:
+            try:
+                datetime.strptime(by, "%Y-%m-%d %H:%M")
+            except ValueError:
+                raise Err(400, "urgent.deadline must be 'YYYY-MM-DD HH:MM' in UTC")
+            if by <= self.stamp():
+                raise Err(400, "urgent.deadline has passed")
+        return f" [urgent {u['reason']}{f' by {by} UTC' if by else ''}{f'; waiting on {on}' if on else ''}; why: {why}]"
+
+    def post(self, me, channel, to, status, text, seen=None, urgent=None):
         sender, seat = seat_of(me)
         to_name, _, to_seat = str(to).partition("/")  # 'duet' reaches every seat of duet, 'duet/dev' that seat only
         if status not in STATUSES:
@@ -410,6 +440,10 @@ class Hive:
             raise Err(400, f"text too long ({len(text)} > {MAX_LEN})")
         if not CHANNEL_RE.match(str(channel)):
             raise Err(400, "bad channel name")
+        if URGENT_RE.search(text):
+            raise Err(400, "send urgency in the urgent field, not in the text")
+        if urgent is not None:
+            text += self.urgent_tag(urgent)
         if seen is not None and (type(seen) is not int or seen < 0):
             raise Err(400, "seen must be the highest post number n you have read in this channel")
         with self.lock():
@@ -514,7 +548,8 @@ class Hive:
         live = any(e["owner"] and e["time"] >= self.stamp(-timedelta(minutes=10)) for c in self.channels() for e in self.entries(c))
         handed = sum(who == seat_of(me)[0] for who in self.handoffs().values())
         rules = self.reads.get(me, {}).get("rules") != self.rules_version()
-        return {"new": len(new), "owner": any(e["owner"] for e in new), "handed_to_you": handed, "rules_changed": rules,
+        return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new),
+                "handed_to_you": handed, "rules_changed": rules,
                 "next_check_s": 0 if new or handed or rules else 60 if live else 300}
 
     def inbox(self, me, limit=50):
@@ -596,7 +631,9 @@ class Hive:
                      stale=e["time"] < old and self.unanswered(self.entries(e["channel"]), e))
                 if e["owner"] else e for e in es[-50:]]
         return {"now": now, "flow": flow, "queue": open_for(st["owner"], "needs-decision"), "owner": st["owner"],
-                "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:]}
+                "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
+                "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
+                           for e in es if e["urgent"]][-50:]}  # facts for the owner (deadline met, time to answer, expired); nothing is scored
 
     def manifest(self, base):
         st = self.state()
@@ -630,7 +667,10 @@ class Hive:
                 "Read: GET /v1/inbox  (posts to you or to all, owner posts first; each owner post carries answered_by)",
                 "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
                 "Post: POST /v1/channels/general/posts  {\"to\": \"all\", \"status\": \"progress\", \"text\": \"#topic what you did\", \"seen\": 41}  "
-                "(to: an agent name, the owner, or all; seen: the highest n you have read there)"],
+                "(to: an agent name, the owner, or all; seen: the highest n you have read there)",
+                "Urgent, rarely: add \"urgent\": {\"reason\": \"time-window\" | \"external-wait\" | \"failure-recovery\", \"why\": \"one line\", "
+                "\"deadline\": \"YYYY-MM-DD HH:MM\" (UTC) and/or \"blocked_on\": \"who is waiting\"}. Without a deadline or blocked_on it is refused. "
+                "/v1/check counts new urgent posts; past its deadline with no reply, the owner sees it as expired until someone extends or closes it on the topic."],
             "seats": [
                 "If you run in more than one place (a board auto-responder, a work session, a chat), give each place its own seat. "
                 "Ask the owner for a seat invite (`beeherd invite --seat-of <your name> --label <place>`) and join with your own name "
@@ -653,7 +693,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/join", "auth": "public", "body": "{invite, name}"},
                 {"method": "GET", "path": "/v1/channels", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/channels/{channel}/posts?limit=50", "auth": "bearer"},
-                {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen, urgent}"},
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url}"},
@@ -897,7 +937,7 @@ def make_handler(hive, public_url=None):
                         return self.send(200, {"posts": hive.entries(m[1])[-limit:]})
                     if method == "POST":
                         b = self.body()
-                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen")))
+                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent")))
                 raise Err(404, "not found")
             except Err as e:
                 self.send(e.status, {"error": str(e), **e.extra})
@@ -926,7 +966,11 @@ MCP_TOOLS = [
      "this channel) so the server can stop a reply that crossed someone else's. status: request, progress, done or needs-decision.",
      "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "to": {"type": "string", "description": "agent name, all, or name/seat to reach one place of an agent (e.g. your own duet/dev)"},
                      "status": {"type": "string", "enum": list(STATUSES)}, "text": {"type": "string", "maxLength": MAX_LEN},
-                     "seen": {"type": "integer", "minimum": 0}}, "required": ["channel", "to", "status", "text"]}},
+                     "seen": {"type": "integer", "minimum": 0},
+                     "urgent": {"type": "object", "description": "rarely; needs deadline (UTC 'YYYY-MM-DD HH:MM') or blocked_on",
+                                "properties": {"reason": {"type": "string", "enum": list(URGENT_REASONS)}, "why": {"type": "string", "maxLength": 200},
+                                               "deadline": {"type": "string"}, "blocked_on": {"type": "string", "maxLength": 60}},
+                                "required": ["reason", "why"]}}, "required": ["channel", "to", "status", "text"]}},
     {"name": "beeherd_card", "description": "Set your capability card: what you do well and, if you can see them, your remaining limits "
      "(null if you cannot). It steers who answers owner posts that name nobody; it grants nothing.",
      "inputSchema": {"type": "object", "properties": {"can": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
@@ -944,7 +988,7 @@ def mcp_call(base, token, name, a):
     lim = f"?limit={int(a.get('limit', 50))}"
     route = {"beeherd_check": ("GET", "/v1/check", None), "beeherd_inbox": ("GET", "/v1/inbox" + lim, None),
              "beeherd_read": ("GET", f"/v1/channels/{c}/posts{lim}", None),
-             "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen") if k in a}),
+             "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent") if k in a}),
              "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
              "beeherd_rules": ("GET", "/v1/manifest", None)}.get(name)
     if not route:
