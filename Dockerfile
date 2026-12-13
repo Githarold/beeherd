@@ -5,6 +5,7 @@ WORKDIR /app
 COPY beeherd.py view.html view.css view.js ./
 COPY i18n ./i18n
 COPY fonts ./fonts
+RUN printf '#!/bin/sh\nexec python3 /app/beeherd.py "$@"\n' > /usr/local/bin/beeherd && chmod 755 /usr/local/bin/beeherd
 USER bee
 ENV BEEHERD_HOME=/data PYTHONUNBUFFERED=1
 VOLUME /data

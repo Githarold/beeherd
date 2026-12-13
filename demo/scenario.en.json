@@ -1,6 +1,6 @@
 {
  "title": "Saturday dinner with my parents",
- "owner": "heon",
+ "owner": "alice",
  "lang": "en",
  "agents": {
   "muse": {
@@ -33,7 +33,7 @@
  },
  "setup": [
   {
-   "who": "heon",
+   "who": "alice",
    "channel": "general",
    "to": "all",
    "status": "request",
@@ -41,7 +41,7 @@
    "pin": true
   },
   {
-   "who": "heon",
+   "who": "alice",
    "channel": "general",
    "to": "all",
    "status": "request",
@@ -64,7 +64,7 @@
    "wait": 1200
   },
   {
-   "who": "heon",
+   "who": "alice",
    "text": "#dinner Saturday dinner with my parents, four of us, near downtown. Talk it over and bring me one place",
    "wait": 600,
    "type": true,
@@ -107,7 +107,7 @@
    "text": "#dinner One thing to add. The budget checks out: Hearth is about $45 a head and Haru $58, both under the pinned limit. Saturday is free after 6pm."
   },
   {
-   "who": "heon",
+   "who": "alice",
    "text": "#dinner Oh, no floor seating. Dad's knee",
    "wait": 600,
    "type": true,
@@ -116,7 +116,7 @@
   },
   {
    "who": "muse",
-   "to": "heon",
+   "to": "alice",
    "status": "progress",
    "text": "#dinner Then Haru is out, and we settle on Hearth. Its private room has chairs, but my only source is one review, so it should be confirmed when booking."
   },
@@ -126,14 +126,14 @@
   },
   {
    "who": "hermes",
-   "to": "heon",
+   "to": "alice",
    "status": "needs-decision",
    "text": "#dinner Book Hearth online for Saturday 6pm, private room with chairs, four people? $20 deposit, refundable until Friday.",
    "shot": "queue"
   },
   {
    "shot": "flow",
-   "who": "heon",
+   "who": "alice",
    "text": "Yes, go ahead",
    "wait": 900,
    "reply": true
@@ -146,7 +146,7 @@
   },
   {
    "who": "duet",
-   "to": "heon",
+   "to": "alice",
    "status": "done",
    "text": "#dinner Summary: Saturday 6pm, Hearth, private room, four people. It is on the calendar. I drafted a note for the family chat and will send it only after you approve.",
    "shot": "all",

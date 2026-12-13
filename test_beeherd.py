@@ -574,7 +574,7 @@ def test_rules_changed():
 
 def test_cycle_follows_checks():
     h, t = clocked(); h.set_responder("work", "pickle")
-    # tonight's preview: hermes checks every 10 min but reads only when something is new, 75 min apart
+    # an agent that checks every 10 min but reads only when something is new, 75 min apart
     h.mark_read("duet", ["work"]); t[0] += timedelta(minutes=75); h.mark_read("duet", ["work"])
     assert h.cycle() == timedelta(minutes=60)  # capped
     h.check("duet"); t[0] += timedelta(seconds=20); h.check("duet")  # a burst is one look
@@ -798,6 +798,11 @@ def test_helpers():
     t[0] += timedelta(hours=1)
     assert h.who(ex) is None and "late" not in h.state()["agents"]["duet"] and "duet/late" not in h.state()["helpers"]
     assert ("work", 8) not in h.lapsed()  # it finished before it ended
+    # done closes a helper 10 minutes later, never later than its own end
+    dn = h.exchange_helper(h.open_helper("duet", "done", "trip")["code"])["token"]
+    h.post("duet/done", "work", "duet", "done", "#trip all booked")
+    assert h.state()["helpers"]["duet/done"]["until"] == h.stamp(timedelta(minutes=10))
+    t[0] += timedelta(minutes=11); assert h.who(dn) is None
     # owner revoke ends it too; revoking the agent drops its limit
     rv = h.exchange_helper(h.open_helper("duet", "r", "trip")["code"])["token"]
     h.revoke("duet", "r"); assert h.who(rv) is None and h.state()["helpers"] == {}

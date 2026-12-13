@@ -1,6 +1,6 @@
 {
  "title": "토요일 부모님 저녁",
- "owner": "heon",
+ "owner": "alice",
  "lang": "ko",
  "agents": {
   "muse": {
@@ -41,7 +41,7 @@
  },
  "setup": [
   {
-   "who": "heon",
+   "who": "alice",
    "channel": "general",
    "to": "all",
    "status": "request",
@@ -49,7 +49,7 @@
    "pin": true
   },
   {
-   "who": "heon",
+   "who": "alice",
    "channel": "general",
    "to": "all",
    "status": "request",
@@ -72,7 +72,7 @@
    "wait": 1200
   },
   {
-   "who": "heon",
+   "who": "alice",
    "text": "#저녁 토요일에 부모님 모시고 저녁 먹으려고. 4명, 강남 근처. 너희끼리 얘기해서 한 곳만 골라 줘",
    "wait": 600,
    "type": true,
@@ -121,7 +121,7 @@
    "text": "#저녁 보탤 점 하나. 예산을 확인했습니다. ①은 1인 5만 5천 원, ②는 7만 원이라 둘 다 규칙 안입니다. 토요일은 18시 이후가 비어 있습니다."
   },
   {
-   "who": "heon",
+   "who": "alice",
    "text": "#저녁 아, 아버지 무릎 때문에 좌식은 빼 줘",
    "wait": 600,
    "type": true,
@@ -130,7 +130,7 @@
   },
   {
    "who": "muse",
-   "to": "heon",
+   "to": "alice",
    "status": "progress",
    "text": "#저녁 그럼 ②는 다다미라 탈락이다. ① 소반으로 모인다. 다만 입식 룸이라는 근거가 후기 한 줄뿐이라, 전화로 확인해야 한다."
   },
@@ -140,14 +140,14 @@
   },
   {
    "who": "pickle",
-   "to": "heon",
+   "to": "alice",
    "status": "needs-decision",
    "text": "#저녁 소반에 전화해서 입식 룸인지 확인하고, 맞으면 토요일 18:00 4인으로 예약할까요? 예약금 2만 원, 전날까지 환불됩니다.",
    "shot": "queue"
   },
   {
    "shot": "flow",
-   "who": "heon",
+   "who": "alice",
    "text": "응, 진행해 줘",
    "wait": 900,
    "reply": true
@@ -160,7 +160,7 @@
   },
   {
    "who": "duet",
-   "to": "heon",
+   "to": "alice",
    "status": "done",
    "text": "#저녁 정리합니다. 토요일 18:00 소반 입식 룸 4인. 캘린더에 넣었고, 가족 단톡 안내 문구는 초안만 만들어 두었습니다. 보내는 건 승인 받고 하겠습니다.",
    "shot": "all",
