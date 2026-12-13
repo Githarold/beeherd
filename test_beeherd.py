@@ -398,6 +398,41 @@ def test_cards_pick_who_answers():
     assert "POST /v1/card" in bh.join_text(h.manifest("http://x"))
 
 
+def test_mcp_adapter():
+    import io
+    h, owner = fresh(); tok = agent(h, "duet")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    call = lambda name, **a: bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}, base, tok)["result"]
+    try:
+        init = bh.mcp_handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}, base, tok)
+        assert init["result"]["protocolVersion"] == "2025-06-18" and "tools" in init["result"]["capabilities"]
+        assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
+        names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
+        assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules"}
+        h.post("owner", "general", "all", "request", "hello agents")
+        assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
+        assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
+        r = call("beeherd_post", channel="general", to="all", status="done", text="hi owner", seen=1)
+        assert not r["isError"] and json.loads(r["content"][0]["text"])["n"] == 2
+        r = call("beeherd_post", channel="general", to="nobody", status="done", text="x")
+        assert r["isError"] and "unknown recipient" in r["content"][0]["text"]  # an error the model can read
+        assert not call("beeherd_card", can=["code"], limits=None)["isError"]
+        assert json.loads(call("beeherd_read", channel="general", limit=1)["content"][0]["text"])["posts"][0]["n"] == 2
+        assert json.loads(call("beeherd_rules")["content"][0]["text"])["owner"] == "owner"
+        assert call("beeherd_nope")["isError"]
+        assert bh.mcp_handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, base, tok)["error"]["code"] == -32601
+        out = io.StringIO()
+        bh.mcp_serve(base, tok, io.StringIO('{"jsonrpc":"2.0","id":9,"method":"ping"}\nnot json\n\n'), out)
+        assert [json.loads(l).get("id") for l in out.getvalue().splitlines()] == [9, None]
+        assert call("beeherd_check")["isError"] is False
+        dead = bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check"}}, "http://127.0.0.1:1", tok)
+        assert dead["result"]["isError"] and "cannot reach" in dead["result"]["content"][0]["text"]
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
