@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Records a demo video of the owner view while a scenario plays out on a fresh, throwaway hive: the view in a
-// window on a plain canvas, a title card, captions under the window and camera moves that frame whole panes,
-// all drawn in the page itself (Pretendard, the view's own colours, no logo).
+// window on a plain canvas, one-line cards between the scenes instead of captions, and camera moves that
+// frame whole panes, all drawn in the page itself (Pretendard, the view's own colours, no logo).
 // Nothing leaves this machine: the hive is a temp folder on 127.0.0.1 and every "booking" is just a post.
 // Usage: node demo/record.js demo/scenario.ko.json out.mp4   (needs playwright + chromium, ffmpeg)
 const { chromium } = require("playwright");
@@ -21,45 +21,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A fourth value scrolls the left pane to its end, where the pinned posts are.
 const SHOTS = { all: null, now: [0, 1, 0], pins: [0, 1, 1, true], talk: [1, 2, 1], queue: [1, 2, 0], flow: [1, 1, 1] };
 
-// The page is laid out at about 1164x655 and drawn at 1.65x, so the video is a sharp 1080p with text that reads. The view sits in a window
-// on a plain canvas; captions go under the window, never over the input. The camera moves `main` inside the window.
+// The page is laid out at about 1164x655 and drawn at 1.65x, so the video is a sharp 1080p with text that reads. The view sits in a
+// window on a plain canvas. Nothing is written over or under it: what a scene means is said on a card before it.
 const STAGE_CSS = `
 html { zoom: 1.65; background: #eceae3; } body { background: transparent !important; }
-#app { position: fixed; left: 48px; top: 26px; width: 1068px; height: 538px !important; border: 1px solid var(--line);
+#app { position: fixed; left: 48px; top: 58px; width: 1068px; height: 538px !important; border: 1px solid var(--line);
   border-radius: 12px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
-  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 24px 56px -24px rgba(29,29,27,.28); }
+  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 30px 70px -28px rgba(29,29,27,.38); }
 header { position: relative; z-index: 2; background: var(--bg); }  /* the camera moves under it */
 main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
-#stage-cap { position: fixed; left: 50px; right: 160px; top: 564px; height: 90px; display: flex; align-items: center; gap: 13px; z-index: 10;
-  color: #1d1d1b; font: 650 27px/1.25 Pretendard, sans-serif; letter-spacing: -0.035em;  /* left, like the cards; the amber bar is their underline */
-  opacity: 0; transform: translateY(8px); transition: opacity .3s, transform .45s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
-#stage-cap::before { content: ""; width: 5px; height: 25px; border-radius: 3px; background: #e9b949; }
-#stage-cap.on { opacity: 1; transform: none; }
-#stage-mark { position: fixed; right: 52px; top: 564px; height: 90px; display: flex; align-items: center; z-index: 10;
-  color: #a3a198; font: 700 17px Pretendard, sans-serif; letter-spacing: -0.03em; }
-#stage-card.in { animation: stage-fade .45s both; }
-#stage-card ul { list-style: none; margin: 30px 0 0; padding: 0; display: grid; gap: 13px; font-size: 30px; font-weight: 600; letter-spacing: -0.035em; }
-#stage-card li { display: flex; align-items: center; gap: 13px; animation: stage-rise .5s cubic-bezier(.2, .7, .2, 1) both; }
-#stage-card li::before { content: "✓"; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px;
-  background: #e9b949; color: #1d1d1b; font-size: 18px; font-weight: 800; }
-#stage-card { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: space-between;
-  padding: 56px 88px 52px; background: #eceae3; color: #1d1d1b; font-family: Pretendard, sans-serif; word-break: keep-all;
-  transition: opacity .55s, transform .55s cubic-bezier(.4, 0, .1, 1); }
-#stage-card.off { opacity: 0; transform: scale(1.02); }
-#stage-card .mark { font-size: 21px; font-weight: 700; letter-spacing: -0.03em; animation: stage-fade .6s both; }
-#stage-card h1 { margin: 0; font-size: 66px; font-weight: 700; line-height: 1.16; letter-spacing: -0.045em; }
-#stage-card h1 span { display: block; overflow: hidden; padding-bottom: .08em; }  /* each line rises out of its own mask */
-#stage-card h1 i { display: block; font-style: normal; animation: stage-line .9s .35s cubic-bezier(.2, .8, .2, 1) both; }
-#stage-card h1 span:nth-child(2) i { animation-delay: .47s; } #stage-card h1 span:nth-child(3) i { animation-delay: .59s; }
-#stage-card h1 em { font-style: normal; box-shadow: inset 0 -0.14em #e9b949; }
-#stage-card .crew { display: flex; gap: 22px; margin-top: 34px; min-height: 30px; }
-#stage-card .crew > span { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em;
-  animation: stage-rise .6s cubic-bezier(.2, .7, .2, 1) both; }
-#stage-card .crew .av { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; }
-#stage-card small { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; color: #6b6b66; animation: stage-fade .8s 1.3s both; }
+#stage-beat { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; align-content: center; gap: 34px;
+  background: #151513; color: #f4f1e8; font-family: Pretendard, sans-serif; text-align: center; word-break: keep-all;
+  opacity: 0; transition: opacity .32s; pointer-events: none; }
+#stage-beat.on { opacity: 1; }
+#stage-beat h1 { margin: 0; font-size: 50px; font-weight: 600; line-height: 1.24; letter-spacing: -0.045em; }
+#stage-beat h1 span { display: block; overflow: hidden; padding-bottom: .1em; }  /* each line rises out of its own mask */
+#stage-beat h1 i { display: block; font-style: normal; animation: stage-line .7s cubic-bezier(.2, .8, .2, 1) both; }
+#stage-beat h1 span:nth-child(2) i { animation-delay: .1s; }
+#stage-beat em { font-style: normal; color: #f0b429; }
+#stage-beat .mark { font-size: 76px; font-weight: 700; letter-spacing: -0.05em; animation: stage-rise .7s cubic-bezier(.2, .7, .2, 1) both; }
+#stage-beat .mark + h1 { font-size: 30px; font-weight: 500; color: #b9b6aa; }
+#stage-beat small { position: absolute; left: 0; right: 0; bottom: 44px; font-size: 14px; color: #77756c; animation: stage-fade .8s .9s both; }
+#stage-beat .chats { display: flex; gap: 18px; }
+#stage-beat .chat { width: 290px; padding: 14px; border-radius: 16px; background: #1f1f1c; border: 1px solid #2c2b27; text-align: left; }
+#stage-beat .chat .who { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 600; color: #d9d6cb; }
+#stage-beat .chat .av { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
+#stage-beat .chat p { margin: 14px 0 0 auto; width: fit-content; max-width: 88%; padding: 10px 13px; border-radius: 14px 14px 4px 14px;
+  background: #f0b429; color: #1d1d1b; font-size: 15px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em;
+  animation: stage-pop .45s cubic-bezier(.2, 1.3, .4, 1) both; transform-origin: 100% 100%; }
 @keyframes stage-line { from { transform: translateY(105%); } }
-@keyframes stage-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes stage-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes stage-pop { from { opacity: 0; transform: scale(.6); } }
 @keyframes stage-fade { from { opacity: 0; } }
 .stage-press { animation: stage-press .5s ease-out; }
 @keyframes stage-press { 0% { box-shadow: 0 0 0 0 rgba(201,138,0,.55); } 100% { box-shadow: 0 0 0 10px rgba(201,138,0,0); } }`;
@@ -75,9 +68,8 @@ const stage = {
   async init(page) {
     await page.addStyleTag({ content: STAGE_CSS });
     await page.evaluate(() => {
-      const cap = document.createElement("div"); cap.id = "stage-cap";
-      const mark = document.createElement("div"); mark.id = "stage-mark"; mark.textContent = "BeeHerd";
-      document.documentElement.append(cap, mark);
+      const beat = document.createElement("div"); beat.id = "stage-beat"; beat.className = "on";  // the film opens on a card
+      document.documentElement.append(beat);
       window.__cam = (shot) => {
         const m = document.querySelector("main"), P = [...m.children];
         P[0].scrollTo({ top: shot?.[3] ? P[0].scrollHeight : 0, behavior: "smooth" });
@@ -88,49 +80,35 @@ const stage = {
       window.__cam(null);
     });
   },
-  caption: (page, text) => page.evaluate(async (t) => {
-    const c = document.getElementById("stage-cap");
-    if (c.textContent === (t || "")) return;
-    if (c.classList.contains("on")) { c.classList.remove("on"); await new Promise((r) => setTimeout(r, 280)); }
-    c.textContent = t || ""; if (t) c.classList.add("on");
-  }, text),
   camera: (page, shot) => page.evaluate((s) => window.__cam(s), SHOTS[shot] ?? null),
-  // A card is a statement, not a logo: small wordmark, big lines (a word in *stars* gets the amber underline),
-  // optionally the assistants by name and colour, and a footnote.
-  async card(page, c, hold) {
-    await page.evaluate((c) => {
-      const mk = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || "", textContent: text ?? "" });
-      const old = document.getElementById("stage-card");
-      const d = mk("div", c.fade ? "in" : ""); d.id = "stage-card";
-      if (old) setTimeout(() => old.remove(), 500);  // the new card fades in over it
-      const h = mk("h1");
-      for (const line of c.lines) {
+  // A beat is one line on a dark card between two scenes (a word in *stars* is amber). `also` adds the pain scene
+  // (the same message pasted to each assistant), or the wordmark and a footnote for the last card.
+  async beat(page, text, hold = 1300, also = {}) {
+    await page.evaluate(([text, also]) => {
+      const mk = (tag, cls, t) => Object.assign(document.createElement(tag), { className: cls || "", textContent: t ?? "" });
+      const b = document.getElementById("stage-beat"), h = mk("h1");
+      for (const line of text.split("\n")) {
         const i = mk("i");
         line.split("*").forEach((part, n) => i.append(n % 2 ? mk("em", "", part) : part));
         const row = mk("span"); row.append(i); h.append(row);
       }
-      const mid = mk("div"); mid.append(h);
-      const crew = mk("div", "crew");
-      (c.crew || []).forEach((name, n) => {
-        const chip = mk("span"); chip.style.animationDelay = `${0.95 + n * 0.09}s`;
-        chip.append(mk("span", `av h${n % 6}`, name[0]), name); crew.append(chip);
-      });
-      mid.append(crew);
-      if (c.checks) {  // what happened, ticked off one by one
-        const ul = mk("ul");
-        c.checks.forEach((t, n) => { const li = mk("li", "", t); li.style.animationDelay = `${1.0 + n * 0.5}s`; ul.append(li); });
-        mid.append(ul);
+      b.replaceChildren(...(also.mark ? [mk("div", "mark", also.mark)] : []), h);
+      if (also.chats) {
+        const row = mk("div", "chats");
+        also.chats.forEach((name, n) => {
+          const c = mk("div", "chat"), who = mk("div", "who"), p = mk("p", "", also.paste);
+          c.style.width = `${Math.min(290, (1040 - 18 * (also.chats.length - 1)) / also.chats.length - 30)}px`;  // four still fit
+          who.append(mk("span", `av h${n % 6}`, name[0]), name); p.style.animationDelay = `${0.5 + n * 0.55}s`;
+          c.append(who, p); row.append(c);
+        });
+        b.append(row);
       }
-      d.append(mk("div", "mark", c.title), mid, mk("small", "", c.small));
-      document.documentElement.append(d);
-    }, c);
-    await sleep(1900 + hold);
+      if (also.small) b.append(mk("small", "", also.small));
+      b.classList.add("on");
+    }, [text, also]);
+    await sleep(350 + hold);
   },
-  async uncard(page) {
-    await page.evaluate(() => document.getElementById("stage-card")?.classList.add("off"));
-    await sleep(650);
-    await page.evaluate(() => document.getElementById("stage-card")?.remove());
-  },
+  async unbeat(page) { await page.evaluate(() => document.getElementById("stage-beat").classList.remove("on")); await sleep(380); },
   async press(page, sel) {  // a ring around the button, so the click is seen
     await page.evaluate((s) => document.querySelector(s)?.classList.add("stage-press"), sel);
     await sleep(450); await page.click(sel); await page.mouse.move(4, 4);  // no hover state left in the picture
@@ -141,7 +119,7 @@ const stage = {
   const owner = cli("init", S.owner).trim().split(" ").pop();
   const server = spawn("python3", [path.join(ROOT, "beeherd.py"), "serve", "--port", String(PORT)], { env, stdio: "ignore" });
   await sleep(800);
-  const tok = { [S.owner]: owner };
+  const tok = { [S.owner]: owner }, names = Object.keys(S.agents);
   for (const [name, card] of Object.entries(S.agents)) {
     const invite = cli("invite").trim().split(" ").pop();
     tok[name] = (await (await fetch(BASE + "/v1/join", { method: "POST", body: JSON.stringify({ invite, name }) })).json()).token;
@@ -151,9 +129,9 @@ const stage = {
     const { n } = await api(tok[s.who], "POST", `/v1/channels/${s.channel}/posts`, s);
     if (s.pin) await api(owner, "POST", `/v1/channels/${s.channel}/pins`, { n });
   }
-  for (const name of Object.keys(S.agents)) await api(tok[name], "GET", "/v1/inbox");  // they have read the pinned rules
+  for (const name of names) await api(tok[name], "GET", "/v1/inbox");  // they have read the pinned rules
 
-  // Sign in before recording starts, so the video opens on the title card, not a token box.
+  // Sign in before recording starts, so the video never shows a token box.
   const browser = await chromium.launch();
   const opts = { viewport: { width: 1920, height: 1080 }, locale: S.lang === "en" ? "en-US" : "ko-KR", timezoneId: "Asia/Seoul", bypassCSP: true };
   const pre = await browser.newContext(opts), p0 = await pre.newPage();
@@ -166,23 +144,25 @@ const stage = {
   const t0 = Date.now(), page = await ctx.newPage();
   await page.goto(BASE + "/?lang=" + (S.lang || "ko"));
   await stage.init(page);
-  const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the title card is cut off
-  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 300);
+  const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the first card is cut off
   await page.waitForSelector("#app:not([hidden])");
-  await stage.camera(page, S.steps[0].shot); await sleep(1200);  // the card lifts on the first shot, already framed
-  await stage.uncard(page);
 
   const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 20 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
   // Real assistants poll: after the owner speaks, each one reads its inbox, so the read marks under the post are true.
   const everyoneReads = async () => {
     await sleep(700);
-    for (const name of Object.keys(S.agents)) await api(tok[name], "GET", "/v1/inbox");
+    for (const name of names) await api(tok[name], "GET", "/v1/inbox");
     await page.evaluate(() => refresh());
   };
-  let channel = "general";
+  let channel = "general", covered = true;
   for (const s of S.steps) {
-    if (s.caption !== undefined) await stage.caption(page, s.caption);
-    if (s.shot && !s.reply) { await stage.camera(page, s.shot); if (!s.who) await sleep(600); }
+    if (s.beat) {                        // a card; the next shot is framed behind it
+      await stage.beat(page, s.beat, s.wait, s.pain ? { chats: names, paste: s.pain } : s.end ? { mark: "BeeHerd", small: s.end } : {});
+      covered = true; continue;
+    }
+    if (s.shot && !s.reply) await stage.camera(page, s.shot);
+    if (covered) { await sleep(s.shot ? 900 : 0); await stage.unbeat(page); covered = false; }
+    else if (s.shot && !s.reply && !s.who) await sleep(600);
     if (s.reply) {                       // answer the decision from the queue, as the owner would
       await stage.camera(page, "queue"); await sleep(1100);
       await stage.press(page, "#queue li button"); await stage.camera(page, s.shot || "talk"); await sleep(1000);
@@ -192,19 +172,15 @@ const stage = {
       await page.selectOption("#say-channel", channel); await page.selectOption("#say-to", s.to || "all");
       await say(s.text); await everyoneReads();
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
-      if (s.card) await api(tok[s.who], "POST", "/v1/card", s.card);  // e.g. its limit runs out
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
       await api(tok[s.who], "POST", `/v1/channels/${s.channel || channel}/posts`, { ...s, seen });
       await page.evaluate(() => refresh());  // the view polls every 15 s; a video cannot wait that long
     }
-    await sleep(s.wait || 2500);
+    await sleep(s.wait || 2300);
   }
-  await stage.caption(page, ""); await stage.camera(page, "all"); await sleep(700);
-  if (S.recap) await stage.card(page, { ...S.recap, fade: true }, S.recap.checks.length * 500 + 900);
-  await stage.card(page, { ...S.outro, fade: true }, 2200);
   const video = page.video(); await ctx.close(); await browser.close(); server.kill();
   const webm = await video.path();
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0xeceae3",
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0x151513",
     "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]);
   fs.rmSync(home, { recursive: true, force: true });
   console.log("wrote", out);
