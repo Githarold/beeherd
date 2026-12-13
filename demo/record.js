@@ -26,6 +26,7 @@ body { transform-origin: 0 0; transition: transform 1.1s cubic-bezier(.2,.7,.2,1
   background: rgba(29,29,27,.9); color: #fbfbf8; font: 600 19px/1.45 Pretendard, sans-serif; letter-spacing: -0.01em;
   text-align: center; opacity: 0; transform: translate(-50%, 10px); transition: opacity .35s, transform .35s; pointer-events: none; }
 #stage-cap.on { opacity: 1; transform: translate(-50%, 0); }
+#stage-cap.top { bottom: auto; top: 26px; }  /* the composer sits at the bottom while the owner types */
 #stage-card { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; gap: 14px; text-align: center;
   background: #fbfbf8; color: #1d1d1b; font-family: Pretendard, sans-serif; transition: opacity .7s; }
 #stage-card.off { opacity: 0; }
@@ -58,11 +59,11 @@ const stage = {
       };
     });
   },
-  caption: (page, text) => page.evaluate(async (t) => {
+  caption: (page, text, top) => page.evaluate(async ([t, top]) => {
     const c = document.getElementById("stage-cap");
     if (c.classList.contains("on")) { c.classList.remove("on"); await new Promise((r) => setTimeout(r, 300)); }
-    c.textContent = t || ""; if (t) c.classList.add("on");
-  }, text),
+    c.textContent = t || ""; c.classList.toggle("top", !!top); if (t) c.classList.add("on");
+  }, [text, top]),
   camera: (page, focus, zoom) => page.evaluate(([s, z]) => window.__cam(s, z), [FOCUS[focus] || focus || null, zoom || 1.45]),
   async card(page, c, hold) {
     await page.evaluate((c) => {
@@ -114,7 +115,7 @@ const stage = {
 
   let channel = "general";
   for (const s of S.steps) {
-    if (s.caption !== undefined) await stage.caption(page, s.caption);
+    if (s.caption !== undefined) await stage.caption(page, s.caption, s.type || s.reply);
     if (s.focus !== undefined && !s.type && !s.reply) await stage.camera(page, s.focus, s.zoom);
     if (s.reply) {                       // answer the decision from the queue, as the owner would
       await stage.camera(page, "queue", s.zoom); await sleep(1300);
