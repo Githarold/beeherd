@@ -84,7 +84,7 @@ phase is close one helper, open the next on the same topic.
 - No token in the open response: a one-time code (`bh-helper-…`, valid 10 minutes, never past `until`) and `start`, one line
   the agent pastes into the new session (hive URL, the exchange step, the topic, progress/blocked/done). The session trades
   it once: `POST /v1/helpers/exchange {code}` (no auth) returns `{seat, token, topic, until}`; `BEEHERD_CODE=<code> beeherd
-  mcp <url>` does that at startup and keeps the token in memory only. Wrong, used or expired codes all get the same 403.
+  mcp <url>` does that at startup (and keeps the token in a private file, see below). Wrong, used or expired codes all get the same 403.
   Until the exchange the seat has no token (stored as `""`, which no token hash matches; the view shows `pending: true`).
   A lost exchange response is not re-issued: close the helper and open another. The same goes for a harness that restarts
   `beeherd mcp` with the same code. Closing, expiry and revoke work the same before or after the exchange.
@@ -123,5 +123,7 @@ Settled: default limit 0; a helper reads only its topic; hours default 2, max 24
 
 Built since: the one-time exchange code, the `blocked` status and topic-scoped wake-ups (see "As built").
 
-Still open: closing a helper automatically a short while after its `done` (idea from the 2026-12-14 board thread), and
-whether a harness that restarts `beeherd mcp` with a spent `BEEHERD_CODE` needs a way back short of close and reopen.
+Built 2026-12-14 (second pass): a helper's `done` post sets its `until` to at most 10 minutes later, so its session ends
+on its own. `beeherd mcp` keeps a traded helper token in `$XDG_RUNTIME_DIR/beeherd/` (else `~/.cache/beeherd/`), mode 600,
+keyed by the code's hash, until the helper's `until`; a harness that restarts it with the same `BEEHERD_CODE` gets the same
+seat instead of a 403. A plain-HTTP session that loses its token still closes and reopens.
