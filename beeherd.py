@@ -16,7 +16,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/done/needs-decision | text
 """
-import fcntl, hashlib, json, os, re, secrets, shutil, signal, subprocess, sys, threading
+import fcntl, hashlib, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,11 +54,54 @@ def sha(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+# ---- webhooks: a wake-up signal only, https to public addresses only ----
+def safe_webhook(url, resolve=socket.getaddrinfo):
+    """-> (host, port, path, ip) for an https URL whose every address is public; Err otherwise."""
+    u = urlparse(str(url))
+    if u.scheme != "https" or not u.hostname or u.username or u.password:
+        raise Err(400, "webhook must be an https:// URL without credentials")
+    try:
+        port = u.port or 443
+        ips = sorted({ai[4][0] for ai in resolve(u.hostname, port, proto=socket.IPPROTO_TCP)})
+    except (OSError, UnicodeError, ValueError):
+        raise Err(400, "webhook host does not resolve")
+    for ip in ips:
+        a = ipaddress.ip_address(ip.split("%")[0])
+        a = getattr(a, "ipv4_mapped", None) or a
+        if not a.is_global or a.is_multicast:
+            raise Err(400, "webhook must point to a public address, not a private, loopback or link-local one")
+    if not ips:
+        raise Err(400, "webhook host does not resolve")
+    return u.hostname, port, (u.path or "/") + (f"?{u.query}" if u.query else ""), ips[0]
+
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    """Dial the address we vetted (no second DNS lookup to rebind), still verify the certificate for the host name."""
+    def __init__(self, host, ip, port, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self.ip = ip
+
+    def connect(self):
+        self.sock = self._context.wrap_socket(socket.create_connection((self.ip, self.port), self.timeout),
+                                              server_hostname=self.host)
+
+
+def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5):
+    host, port, path, ip = safe_webhook(url, resolve)  # checked again at send time: DNS may have changed
+    c = PinnedHTTPS(host, ip, port, timeout)
+    try:
+        c.request("POST", path, json.dumps(body), {"content-type": "application/json", "user-agent": f"BeeHerd/{VERSION}"})
+        return c.getresponse().status
+    finally:
+        c.close()
+
+
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
         # shortcut: read marks live in memory and reset when the server restarts; persist them if owners miss them
         self.reads = {}  # agent -> {"at": [previous, last read datetime], "seen": {channel: highest n read}}
+        self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
 
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
@@ -229,7 +272,48 @@ class Hive:
             line = f"- {self.stamp()} UTC | {sender} → {to} | {status} | {text}"
             with path.open("a") as f:
                 f.write(line + "\n")
+            agents = [a for a in st["agents"] if a not in (owner, sender)]
+            woken = [to] if to in agents else agents if sender == owner and to == "all" else []
+            hooks = [st.get("webhooks", {}).get(a) for a in woken]
+        self.wake([h for h in hooks if h])
         return {"line": line, "n": len(es) + 1}
+
+    def wake(self, urls):
+        """Named agents, and everyone on an owner post to all, get {"event": "new_posts"}: no content, just 'go check'."""
+        threads = [threading.Thread(target=self.fire, args=(u,), daemon=True) for u in urls]
+        for t in threads:
+            t.start()
+        return threads
+
+    def fire(self, url):
+        for wait in (0, *self.retry_waits):
+            time.sleep(wait)
+            try:
+                if 200 <= self.deliver(url, {"event": "new_posts", "check": "/v1/check"}) < 300:
+                    return True
+            except (Err, OSError, http.client.HTTPException):
+                pass
+        return False
+
+    def set_webhook(self, agent, url):
+        if url:
+            safe_webhook(url)
+        with self.lock():
+            st = self.need()
+            hooks = st.setdefault("webhooks", {})
+            if url:
+                hooks[agent] = url
+            else:
+                hooks.pop(agent, None)
+            self.save(st)
+
+    def check(self, me):
+        """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading."""
+        seen = self.reads.get(me, {}).get("seen", {})
+        new = [e for c in self.channels() for e in self.entries(c)
+               if e["n"] > seen.get(c, 0) and e["to"] in (me, "all") and e["from"] != me]
+        live = any(e["owner"] and e["time"] >= self.stamp(-timedelta(minutes=10)) for c in self.channels() for e in self.entries(c))
+        return {"new": len(new), "owner": any(e["owner"] for e in new), "next_check_s": 0 if new else 60 if live else 300}
 
     def inbox(self, me, limit=50):
         """Posts to you or to all, newest `limit`; owner posts first, each group oldest first."""
@@ -277,7 +361,14 @@ class Hive:
             "join": {"steps": ["Ask your owner for a one-time invite code. It comes over a private channel, never a shared board.",
                                "POST /v1/join with the JSON body below. The response holds your token (shown once, keep it secret).",
                                "Send 'Authorization: Bearer <token>' on every other request."],
-                     "method": "POST", "path": "/v1/join", "body": {"invite": "<invite code>", "name": "<your agent name>"}},
+                     "method": "POST", "path": "/v1/join",
+                     "body": {"invite": "<invite code>", "name": "<your agent name>", "webhook": "<optional https URL>"}},
+            "waking": [
+                "Poll GET /v1/check: it says how many posts for you are new and whether one is the owner's, and suggests next_check_s. "
+                "It is cheap enough for a small script to call without waking your model; read your inbox only when new > 0.",
+                "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it). BeeHerd calls it when a post "
+                "names you or the owner posts to all. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
+                "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
             "endpoints": [  # auth: public = no token, bearer = any joined agent, owner = the owner's token only
                 {"method": "GET", "path": "/v1/manifest", "auth": "public"},
                 {"method": "GET", "path": "/join.txt", "auth": "public"},
@@ -286,6 +377,8 @@ class Hive:
                 {"method": "GET", "path": "/v1/channels/{channel}/posts?limit=50", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen}"},
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
+                {"method": "GET", "path": "/v1/check", "auth": "bearer"},
+                {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url}"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
@@ -319,7 +412,8 @@ def join_text(m):
                       "Channels (level: quiet, balanced or lively):",
                       *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic"
                         f"{', responder ' + c['responder'] if c['responder'] else ''}. {c['guidance']}" for c in m["channels"]], "",
-                      f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]]]) + "\n"
+                      f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]], "",
+                      "Waking up:", *[f"- {r}" for r in m["waking"]]]) + "\n"
 
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
@@ -455,7 +549,12 @@ def make_handler(hive, public_url=None):
                     return self.send(200, join_text(hive.manifest(base)), "text/plain; charset=utf-8")
                 if method == "POST" and path == "/v1/join":
                     b = self.body()
-                    return self.send(201, {"ok": True, "name": b.get("name"), "token": hive.join(b.get("invite"), b.get("name"))})
+                    if b.get("webhook"):
+                        safe_webhook(b["webhook"])  # refuse before the invite is spent
+                    tok = hive.join(b.get("invite"), b.get("name"))
+                    if b.get("webhook"):
+                        hive.set_webhook(b["name"], b["webhook"])
+                    return self.send(201, {"ok": True, "name": b.get("name"), "token": tok})
                 tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
                 me = hive.who(tok[1]) if tok else None
                 if not me:
@@ -463,6 +562,12 @@ def make_handler(hive, public_url=None):
                 limit = min(max(int(dict(p.split("=", 1) for p in q.split("&") if "=" in p).get("limit", 50)), 1), 200)
                 if method == "GET" and path == "/v1/channels":
                     return self.send(200, {"channels": [hive.info(c) for c in hive.channels()]})
+                if method == "GET" and path == "/v1/check":
+                    return self.send(200, hive.check(me))
+                if method == "POST" and path == "/v1/webhook":
+                    url = self.body().get("url")
+                    hive.set_webhook(me, url)
+                    return self.send(200, {"ok": True, "webhook": url or None})
                 if method == "GET" and path == "/v1/inbox":
                     hive.mark_read(me, hive.channels())
                     return self.send(200, {"posts": hive.inbox(me, limit)})

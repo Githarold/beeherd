@@ -129,6 +129,12 @@ def test_http():
         assert call("GET", "/v1/view", token=tok)[0] == 403 and call("GET", "/v1/view", token=owner)[0] == 200
         assert call("GET", "/")[0] == 200 and call("GET", "/i18n/ko.json")[0] == 200 and call("GET", "/i18n/zz.json")[0] == 404
         assert call("POST", "/v1/join", {"invite": "bad", "name": "x"})[0] == 403
+        assert json.loads(call("GET", "/v1/check", token=tok)[1])["new"] == 1  # the owner's post
+        assert call("POST", "/v1/webhook", {"url": "http://example.com/"}, tok)[0] == 400
+        assert json.loads(call("POST", "/v1/webhook", {"url": ""}, tok)[1]) == {"ok": True, "webhook": None}
+        code = h.invite()
+        assert call("POST", "/v1/join", {"invite": code, "name": "lan", "webhook": "https://127.0.0.1/"})[0] == 400
+        assert call("POST", "/v1/join", {"invite": code, "name": "lan"})[0] == 201  # a refused webhook does not spend the invite
         srv.RequestHandlerClass.public = "https://pub.example"  # what `serve --public` sets
         assert json.loads(call("GET", "/v1/manifest")[1])["base_url"] == "https://pub.example"
         assert "Join: POST https://pub.example/v1/join" in call("GET", "/join.txt")[1]
@@ -256,6 +262,59 @@ def test_read_marks_and_responder():
     assert "responder duet" in bh.join_text(m) and m["owner"] == "owner" and len(m["owner_posts"]) >= 5
     v = h.view()
     assert v["agents"] == ["duet", "pickle"] and {c["name"] for c in v["channels"]} == {"general", "work"}
+
+
+def fake_dns(table):
+    def resolve(host, port, proto=0):
+        if host not in table:
+            raise OSError("nx")
+        return [(2, 1, 6, "", (ip, port)) for ip in table[host]]
+    return resolve
+
+
+def test_safe_webhook():
+    dns = fake_dns({"ok.example": ["93.184.216.34"], "lan.example": ["192.168.0.5"], "mixed.example": ["93.184.216.34", "10.0.0.1"],
+                    "v6.example": ["::ffff:127.0.0.1"], "tail.example": ["100.101.102.103"]})
+    assert bh.safe_webhook("https://ok.example/hook?a=1", dns) == ("ok.example", 443, "/hook?a=1", "93.184.216.34")
+    for bad in ["http://ok.example/", "https://u:p@ok.example/", "ftp://ok.example", "https://nx.example/",
+                "https://lan.example/", "https://mixed.example/", "https://v6.example/", "https://tail.example/",
+                "https://127.0.0.1/", "https://[::1]/", "https://169.254.169.254/", None]:
+        raises(400, bh.safe_webhook, bad, dns if bad and "example" in bad else socket_resolve)
+
+
+socket_resolve = __import__("socket").getaddrinfo
+
+
+def test_wake_on_post_and_check():
+    h, _ = fresh(); agent(h, "duet"); agent(h, "pickle")
+    raises(400, h.set_webhook, "duet", "http://example.com/x")
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w"}  # skip DNS in the test
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []
+    h.wake = lambda urls: woke.append(sorted(urls))
+    h.post("pickle", "general", "all", "progress", "agent to all wakes nobody")
+    h.post("pickle", "general", "duet", "request", "named wakes duet")
+    h.post("owner", "general", "all", "request", "owner to all wakes everyone")
+    h.post("owner", "general", "pickle", "request", "owner to pickle wakes pickle")
+    assert woke == [[], ["https://d.example/w"], ["https://d.example/w", "https://p.example/w"], ["https://p.example/w"]], woke
+    h.set_webhook("duet", None)
+    assert "duet" not in json.loads((h.home / "state.json").read_text())["webhooks"]
+    # the call carries a signal, not the post; it stops after three tries
+    calls = []
+    def deliver(url, body):
+        calls.append(body)
+        raise OSError("down")
+    h2, _ = fresh(); h2.deliver, h2.retry_waits = deliver, (0, 0)
+    assert h2.fire("https://d.example/w") is False and calls == [{"event": "new_posts", "check": "/v1/check"}] * 3
+    h2.deliver = lambda url, body: 204
+    assert all(t.join() is None for t in h2.wake(["https://x.example/"]))
+    # check: counts what is new for me since my last read, says when to look again
+    c = h.check("duet")
+    assert c["new"] == 3 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
+    h.mark_read("duet", h.channels())
+    assert h.check("duet") == {"new": 0, "owner": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
 if __name__ == "__main__":
