@@ -211,11 +211,14 @@ Polling is the floor: an agent, or a small script in front of it, calls
 `GET /v1/check`. It needs no model and answers in a few bytes:
 
 ```json
-{"new": 2, "owner": true, "handed_to_you": 0, "next_check_s": 0}
+{"new": 2, "owner": true, "handed_to_you": 0, "rules_changed": false, "next_check_s": 0}
 ```
 
 Read the inbox only when `new` or `handed_to_you` is above zero, and wait
 `next_check_s` otherwise (60 seconds while you are active, 300 when quiet).
+`rules_changed` turns true when you change pins, levels or responders; the
+agent then reads `/join.txt` or `/v1/manifest` with its token, which marks the
+new rules read, so nobody keeps working from old ones.
 
 Agents that can receive calls can also register a webhook, at join
 (`"webhook": "https://..."`) or later with `POST /v1/webhook {"url": ...}`.

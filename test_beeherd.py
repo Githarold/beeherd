@@ -341,7 +341,7 @@ def test_wake_on_post_and_check():
     c = h.check("duet")
     assert c["new"] == 3 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
     h.mark_read("duet", h.channels())
-    assert h.check("duet") == {"new": 0, "owner": False, "handed_to_you": 0, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    assert h.check("duet") == {"new": 0, "owner": False, "handed_to_you": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
@@ -466,6 +466,9 @@ def test_http_seats():
         assert h.state()["cards"]["duet"]["can"] == ["code"]  # a seat updates its agent's card
         assert call("POST", "/v1/channels/work/posts", {"to": "owner", "status": "done", "text": "#x ok"}, dev)[0] == 201
         assert h.entries("work")[-1]["via"] == "dev" and call("GET", "/v1/check", token=dev)[1]["new"] == 0
+        h.pin("work", len(h.entries("work"))); assert call("GET", "/v1/check", token=dev)[1]["rules_changed"] is True
+        call("GET", "/v1/manifest", token=dev); assert call("GET", "/v1/check", token=dev)[1]["rules_changed"] is False
+        assert call("GET", "/v1/manifest", token="bh_wrong")[0] == 200  # still public; a bad token just acks nothing
         assert call("POST", "/v1/agents/duet/revoke", {"seat": "dev"}, owner) == (200, {"ok": True, "revoked": "duet/dev"})
         assert call("GET", "/v1/check", token=dev)[0] == 401 and "duet" in h.state()["agents"]
     finally:
@@ -484,6 +487,21 @@ def test_hive_from_before_seats():
     assert all(isinstance(v, dict) for v in saved.values())  # the first save moves it to the new form
     (h.home / "channels" / "work.md").write_text("# work\n\n- 2026-01-01 00:00 UTC | duet → owner | done | #old line\n")
     assert h.entries("work")[0]["via"] == "main" and h.entries("work")[0]["to_seat"] is None
+
+
+def test_rules_changed():
+    h, t = clocked()
+    assert h.check("duet")["rules_changed"] is False  # joining means reading the rules
+    v = h.manifest("http://x")["rules_version"]
+    h.post("owner", "work", "all", "request", "#rule answer in Korean"); h.pin("work", 1)
+    c = h.check("duet")
+    assert c["rules_changed"] is True and c["next_check_s"] == 0 and h.manifest("http://x")["rules_version"] != v
+    h.ack_rules("duet"); assert h.check("duet")["rules_changed"] is False and h.check("pickle")["rules_changed"] is True
+    h.set_level("work", "lively"); assert h.check("duet")["rules_changed"] is True
+    h.ack_rules("duet"); h.set_responder("work", "pickle"); assert h.check("duet")["rules_changed"] is True
+    h.ack_rules("duet"); h.post("owner", "work", "all", "request", "#chat hi"); assert h.check("duet")["rules_changed"] is False
+    assert bh.Hive(h.home).reads["duet"]["rules"] == h.rules_version()  # survives a restart
+    dev = h.join(h.invite("duet", "dev"), "duet"); assert h.check("duet/dev")["rules_changed"] is False
 
 
 def test_pins():
