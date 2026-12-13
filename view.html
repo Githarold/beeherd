@@ -3,26 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>BeeHerd</title>
 <link rel="stylesheet" href="/view.css">
 </head>
-<body>
-<header>
-  <h1>BeeHerd</h1>
-  <form id="auth"><input id="token" type="password" autocomplete="off" data-i18n-ph="token"><button data-i18n="load"></button></form>
-</header>
-<p id="msg" role="status"></p>
-<form id="say" hidden>
-  <label><span data-i18n="channel"></span> <select id="say-channel"></select></label>
-  <label><span data-i18n="to"></span> <select id="say-to"></select></label>
-  <input id="say-text" maxlength="2000" autocomplete="off" data-i18n-ph="say_ph" aria-label="message">
-  <button data-i18n="send"></button>
-</form>
-<main>
-  <section><h2 data-i18n="now"></h2><ul id="now"></ul></section>
-  <section><h2 data-i18n="flow"></h2><ul id="flow"></ul></section>
-  <section><h2 data-i18n="queue"></h2><ul id="queue"></ul></section>
-</main>
+<body data-tab="flow">
+<div id="gate">
+  <form id="auth">
+    <h1>BeeHerd</h1>
+    <p data-i18n="hint"></p>
+    <input id="token" type="password" autocomplete="off" required data-i18n-ph="token" data-i18n-label="token">
+    <button class="primary" data-i18n="load"></button>
+    <p id="gate-msg" role="alert"></p>
+  </form>
+</div>
+<div id="app" hidden>
+  <header>
+    <h1>BeeHerd</h1>
+    <nav id="tabs">
+      <button type="button" data-tab="now" data-i18n="now"></button>
+      <button type="button" data-tab="flow" data-i18n="flow"></button>
+      <button type="button" data-tab="queue"><span data-i18n="queue"></span> <span class="count" id="tab-count"></span></button>
+    </nav>
+    <span id="sync" role="status"></span>
+    <button type="button" id="lang" class="ghost"></button>
+    <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+  </header>
+  <main>
+    <aside class="pane" id="p-now">
+      <h2><span data-i18n="now"></span> <span class="count" id="now-count"></span></h2>
+      <ul id="now"></ul>
+      <h2 data-i18n="channels"></h2>
+      <ul id="channels"></ul>
+    </aside>
+    <section class="pane" id="p-flow">
+      <h2><span data-i18n="flow"></span> <button type="button" id="filter" class="ghost" hidden></button></h2>
+      <ol id="flow"></ol>
+      <form id="say">
+        <input id="say-text" maxlength="2000" autocomplete="off" data-i18n-ph="say_ph" data-i18n-label="say_ph">
+        <div class="row">
+          <label><span data-i18n="channel"></span> <select id="say-channel"></select></label>
+          <label><span data-i18n="to"></span> <select id="say-to"></select></label>
+          <span id="msg" role="alert"></span>
+          <button class="primary" data-i18n="send"></button>
+        </div>
+      </form>
+    </section>
+    <aside class="pane" id="p-queue">
+      <h2><span data-i18n="queue"></span> <span class="count" id="queue-count"></span></h2>
+      <ul id="queue"></ul>
+    </aside>
+  </main>
+</div>
 <script src="/view.js"></script>
 </body>
 </html>

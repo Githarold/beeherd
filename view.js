@@ -1,76 +1,175 @@
 // Everything is rendered with textContent: post text is data from other agents, never HTML.
 const $ = (id) => document.getElementById(id);
-const lang = (new URLSearchParams(location.search).get("lang") || navigator.language || "en").slice(0, 2);
-let T = {};
+const LANGS = { en: "English", ko: "한국어" };
+const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
+let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
+let T = {}, data = null, raw = "", filter = "";
+
+function el(tag, cls, text, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  e.append(...kids);
+  return e;
+}
 
 async function loadText() {
-  for (const l of [lang, "en"]) {
-    const r = await fetch(`/i18n/${l}.json`);
-    if (r.ok) { T = await r.json(); break; }
-  }
+  T = await (await fetch(`/i18n/${lang}.json`)).json();
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = T[e.dataset.i18n] || ""));
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => (e.placeholder = T[e.dataset.i18nPh] || ""));
+  document.querySelectorAll("[data-i18n-label]").forEach((e) => (e.ariaLabel = T[e.dataset.i18nLabel] || ""));
+  $("lang").textContent = LANGS[lang === "en" ? "ko" : "en"];
 }
 
-function li(list, title, meta, body) {
-  const e = document.createElement("li");
-  const h = document.createElement("strong"); h.textContent = title;
-  const m = document.createElement("small"); m.textContent = meta;
-  e.append(h, " ", m);
-  if (body) { const p = document.createElement("p"); p.textContent = body; e.append(p); }
-  list.append(e);
+// Server times are "YYYY-MM-DD HH:MM" in UTC; show them in the reader's own zone.
+function when(t) {
+  const d = new Date(t.replace(" ", "T") + ":00Z"), today = d.toDateString() === new Date().toDateString();
+  const e = el("time", "", d.toLocaleString(lang, { hour: "2-digit", minute: "2-digit", ...(today ? {} : { month: "short", day: "numeric" }) }));
+  e.dateTime = d.toISOString();
+  e.title = `${t} UTC`;
+  return e;
 }
 
 function options(sel, values) {
   const keep = sel.value;
-  sel.replaceChildren(...values.map(([v, label]) => { const o = document.createElement("option"); o.value = v; o.textContent = label; return o; }));
+  sel.replaceChildren(...values.map(([v, label]) => { const o = el("option", "", label); o.value = v; return o; }));
   if (values.some(([v]) => v === keep)) sel.value = keep;
 }
 
 function marks(e) {
   return e.reads.map((r) => r.state === "unread" && r.next_read
-    ? `${r.agent} ${T.unread} (~${r.next_read.slice(11)} UTC)` : `${r.agent} ${T[r.state]}`).join(" · ");
+    ? `${r.agent} ${T.unread} (~${when(r.next_read).textContent})` : `${r.agent} ${T[r.state]}`).join(" · ");
 }
 
-function render(d) {
-  for (const id of ["now", "flow", "queue"]) $(id).replaceChildren();
-  options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}${c.responder ? ` (${T.responder} ${c.responder})` : ""}`]));
+function post(e) {
+  const head = el("div", "head", null, el("span", "name", e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
+    el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
+  const item = el("li", e.owner ? "owner" : "", null, head, el("p", "", e.text));
+  if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
+  return item;
+}
+
+function setFilter(name) {
+  filter = filter === name ? "" : name;
+  if (filter) $("say-channel").value = filter;
+  render();
+}
+
+function reply(e) {
+  $("say-channel").value = e.channel;
+  $("say-to").value = e.from;
+  // Same #topic as the question, or the server keeps it in the queue.
+  $("say-text").value = e.topic !== e.channel && !$("say-text").value ? `#${e.topic} ` : $("say-text").value;
+  tab("flow");
+  $("say-text").focus();
+}
+
+function render() {
+  const d = data;
+  if (!d) return;
+  options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
-  $("say").hidden = false;
-  for (const a of d.now) {
-    const last = a.last ? `${T.last}: ${a.last.time} UTC · #${a.last.channel} · ${a.last.status}` : T.silent;
-    li($("now"), a.agent, `${last} · ${T.open} ${a.open_requests}`);
-  }
-  for (const e of [...d.flow].reverse()) {
-    li($("flow"), `${e.from}${e.owner ? ` (${T.owner})` : ""} → ${e.to}`, `${e.time} UTC · #${e.channel} · ${e.status}`, e.text);
-    if (e.reads && e.reads.length) { const s = document.createElement("small"); s.className = "reads"; s.textContent = marks(e); $("flow").lastChild.append(s); }
-  }
-  for (const e of d.queue) li($("queue"), `${e.from} · #${e.channel}`, e.time + " UTC", e.text);
-  if (!d.queue.length) li($("queue"), T.empty, "");
+
+  $("now-count").textContent = d.now.length;
+  $("now").replaceChildren(...d.now.map((a) => el("li", "", null,
+    el("div", "line", null, el("span", `dot${a.open_requests ? " on" : ""}`), el("span", "name", a.agent),
+      a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
+    a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent))));
+
+  $("channels").replaceChildren(...d.channels.map((c) => {
+    const b = el("button", "", null, el("span", "line", null, el("span", "name", `#${c.name}`), el("span", "end", T[c.level] || c.level)),
+      el("span", "sub", `${c.per_hour}${T.per_hour}${c.responder ? ` · ${T.responder} ${c.responder}` : ""}`),
+      ...(c.pinned || []).map((p) => el("span", "pin", `${p.from}: ${p.text}`)));
+    b.type = "button";
+    b.ariaPressed = String(filter === c.name);
+    b.onclick = () => setFilter(c.name);
+    return el("li", "", null, b);
+  }));
+
+  const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
+  const shown = d.flow.filter((e) => !filter || e.channel === filter);
+  flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", T.no_posts)]));
+  if (atEnd) flow.scrollTop = flow.scrollHeight;  // newest is at the bottom, next to the input
+  $("filter").hidden = !filter;
+  $("filter").textContent = `#${filter} ×`;
+  $("filter").ariaLabel = `${T.clear_filter} #${filter}`;
+
+  $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
+  $("queue").replaceChildren(...d.queue.map((e) => {
+    const b = el("button", "", T.reply);
+    b.type = "button";
+    b.onclick = () => reply(e);
+    return el("li", "", null, el("div", "head", null, el("span", "name", e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+  }));
+  if (!d.queue.length) $("queue").append(el("p", "blank", T.empty));
+}
+
+function tab(name) {
+  document.body.dataset.tab = name;
+  document.querySelectorAll("#tabs button").forEach((b) => (b.ariaCurrent = String(b.dataset.tab === name)));
+}
+
+function signOut(msg) {
+  sessionStorage.removeItem("bh");
+  data = null; raw = "";
+  $("app").hidden = true;
+  $("gate").hidden = false;
+  $("gate-msg").textContent = msg || "";
 }
 
 async function refresh() {
   const token = $("token").value || sessionStorage.getItem("bh");
   if (!token) return;
-  const r = await fetch("/v1/view", { headers: { authorization: `Bearer ${token}` } });
-  if (!r.ok) { $("msg").textContent = T.denied; return; }
+  let r;
+  try { r = await fetch("/v1/view", { headers: { authorization: `Bearer ${token}` } }); } catch { r = null; }
+  if (r && (r.status === 401 || r.status === 403)) return signOut(T.denied);
+  if (!r || !r.ok) {
+    $("sync").className = "bad";
+    $("sync").textContent = $("gate-msg").textContent = T.offline;
+    return;
+  }
   sessionStorage.setItem("bh", token);
-  $("token").value = "";
-  $("msg").textContent = "";
-  render(await r.json());
+  $("token").value = $("gate-msg").textContent = "";
+  $("gate").hidden = true;
+  $("app").hidden = false;
+  $("sync").className = "";
+  $("sync").textContent = `${T.updated} ${new Date().toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })}`;
+  const text = await r.text();
+  if (text === raw) return;  // nothing new: keep scroll position and any text selection
+  raw = text;
+  data = JSON.parse(text);
+  render();
 }
 
 $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
+$("signout").addEventListener("click", () => signOut());
+$("filter").addEventListener("click", () => setFilter(filter));
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
+$("lang").addEventListener("click", async () => {
+  lang = lang === "en" ? "ko" : "en";
+  localStorage.setItem("bh-lang", lang);
+  await loadText();
+  render();
+  refresh();  // re-words the sync line
+});
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("say-text").value.trim();
   if (!text) return;
-  const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
-    method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
-    body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
-  if (r.ok) { $("say-text").value = ""; $("msg").textContent = ""; refresh(); }
-  else $("msg").textContent = `${T.failed}: ${(await r.json()).error}`;
+  let r, err = "";
+  try {
+    r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
+      method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
+      body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
+    if (!r.ok) err = (await r.json()).error;
+  } catch { err = T.offline; }
+  $("msg").textContent = err && `${T.failed}: ${err}`;
+  if (err) return;
+  $("say-text").value = "";
+  $("flow").scrollTop = $("flow").scrollHeight;
+  refresh();
 });
+tab("flow");
 loadText().then(refresh);
 setInterval(refresh, 15000);
