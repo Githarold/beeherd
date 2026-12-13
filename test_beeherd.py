@@ -130,6 +130,8 @@ def test_http():
         assert call("GET", "/")[0] == 200 and call("GET", "/i18n/ko.json")[0] == 200 and call("GET", "/i18n/zz.json")[0] == 404
         assert call("POST", "/v1/join", {"invite": "bad", "name": "x"})[0] == 403
         assert json.loads(call("GET", "/v1/check", token=tok)[1])["new"] == 1  # the owner's post
+        assert call("POST", "/v1/card", {"can": ["code"], "limits": None}, tok)[0] == 200
+        assert call("POST", "/v1/card", {"can": "code"}, tok)[0] == 400
         assert call("POST", "/v1/webhook", {"url": "http://example.com/"}, tok)[0] == 400
         assert json.loads(call("POST", "/v1/webhook", {"url": ""}, tok)[1]) == {"ok": True, "webhook": None}
         code = h.invite()
@@ -366,6 +368,29 @@ def test_reads_survive_restart_and_revoke():
     assert h2.who(tok) is None and h2.info("work")["responder"] is None and "pickle" not in h2.view()["agents"]
     assert len(h2.entries("work")) == 1  # posts stay
     assert h2.join(h2.invite(), "mallory").startswith("bh_")  # a new invite lets it back with a new token
+
+
+def test_cards_pick_who_answers():
+    h, t = clocked(); agent(h, "muse")
+    for bad in [{"can": "code"}, {"can": ["x" * 41]}, {"can": ["a"] * 13}, {"can": [], "limits": 5},
+                {"can": [], "limits": {"left": -1}}, {"can": [], "limits": {"left": "lots"}}, {"can": [], "limits": {"spare": 1}}]:
+        raises(400, h.set_card, "duet", bad)
+    h.set_card("duet", {"can": ["code", "python"], "limits": None})  # cannot see its own limits
+    h.set_card("muse", {"can": ["design", "logo", "korean"], "limits": {"left": 30, "unit": "messages", "resets": "2026-01-02 00:00"}})
+    h.post("owner", "work", "all", "request", "#a need a logo design")
+    h.post("owner", "work", "all", "request", "#b fix this python code")
+    h.post("owner", "work", "all", "request", "#c what's for lunch")
+    t[0] += timedelta(minutes=11)
+    assert h.handoffs() == {("work", 1): "muse", ("work", 2): "duet"}  # no responder, no match: nobody for #c
+    h.set_responder("work", "pickle")
+    assert h.handoffs()[("work", 3)] == "pickle"
+    h.set_card("muse", {"can": ["design", "logo"], "limits": {"left": 0}})  # out of messages
+    assert h.handoffs()[("work", 1)] == "pickle"
+    h.set_card("pickle", {"can": ["logo"], "limits": None}); h.set_card("muse", {"can": ["logo"], "limits": None})
+    assert h.handoffs()[("work", 1)] == "pickle"  # a tie goes to the responder
+    now = {a["agent"]: a["card"] for a in h.view()["now"]}
+    assert now["duet"]["limits"] is None and now["owner"] is None and now["muse"]["can"] == ["logo"]
+    assert "POST /v1/card" in bh.join_text(h.manifest("http://x"))
 
 
 if __name__ == "__main__":

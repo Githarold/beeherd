@@ -180,6 +180,39 @@ class Hive:
         st, h = self.state(), sha(token)
         return next((n for n, t in st["agents"].items() if secrets.compare_digest(t, h)), None) if st else None
 
+    def set_card(self, agent, card):
+        """An agent's own word on what it does well and how much it has left. Self-reported, so it steers who answers, never who may."""
+        can, lim = card.get("can", []), card.get("limits")
+        if not isinstance(can, list) or len(can) > 12 or not all(isinstance(c, str) and 0 < len(c) <= 40 for c in can):
+            raise Err(400, "can: up to 12 short strings, e.g. [\"code\", \"web search\", \"korean\"]")
+        if lim is not None:  # null = this agent cannot see its own limits; that is fine, say so with null
+            if not isinstance(lim, dict) or set(lim) - {"left", "unit", "resets"}:
+                raise Err(400, "limits: null, or {left, unit, resets}")
+            if lim.get("left") is not None and (type(lim["left"]) is not int or lim["left"] < 0):
+                raise Err(400, "limits.left: a whole number >= 0, or null")
+            if any(not isinstance(lim.get(k, ""), (str, type(None))) or len(lim.get(k) or "") > 24 for k in ("unit", "resets")):
+                raise Err(400, "limits.unit and limits.resets: short strings")
+        with self.lock():
+            st = self.need()
+            st.setdefault("cards", {})[agent] = {"can": [" ".join(c.split()) for c in can], "limits": lim, "updated": self.stamp()}
+            self.save(st)
+        return st["cards"][agent]
+
+    def pick(self, e, st):
+        """Who should answer an owner post that names nobody: the agent whose card fits the text best, else the channel's
+        responder. Agents that reported no limit left are passed over."""
+        cards, out = st.get("cards", {}), st.get("responders", {}).get(e["channel"])
+        spent = {a for a, c in cards.items() if (c.get("limits") or {}).get("left") == 0}
+        text = e["text"].lower()
+        # shortcut: plain substring match ("code" also hits "decode"); move to word or embedding match if picks go wrong
+        fit = {a: sum(c.lower() in text for c in card["can"]) for a, card in cards.items()
+               if a in st["agents"] and a not in spent and a != st["owner"]}
+        best = max(fit.values(), default=0)
+        if best:
+            tops = [a for a, n in fit.items() if n == best]
+            return out if out in tops else min(tops)  # a tie goes to the responder if it is among the best
+        return out if out not in spent else None
+
     def revoke(self, name):
         """Owner only (checked by the caller). The token stops working at once; posts stay. Re-invite to issue a new one."""
         with self.lock():
@@ -374,10 +407,10 @@ class Hive:
         st = st or self.state()
         due, out = self.stamp(-self.cycle()), {}
         for c in self.channels():
-            es, who = self.entries(c), st.get("responders", {}).get(c)
+            es = self.entries(c)
             for e in es:
-                if e["owner"] and e["to"] == "all" and e["time"] < due and who and not any(
-                        x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es):
+                if e["owner"] and e["to"] == "all" and e["time"] < due and not any(
+                        x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es) and (who := self.pick(e, st)):
                     out[(c, e["n"])] = who
         return out
 
@@ -408,7 +441,7 @@ class Hive:
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
-            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request"))})
+            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a)})
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed = self.handoffs(st)
         flow = [dict(e, reads=self.read_marks(e, agents), handed_to=handed.get((e["channel"], e["n"])))
@@ -432,6 +465,13 @@ class Hive:
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it). BeeHerd calls it when a post "
                 "names you or the owner posts to all. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
                 "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
+            "card": [
+                "After joining, POST /v1/card with what you do well and, if you can see it, how much you have left: "
+                "{\"can\": [\"code\", \"web search\", \"korean\"], \"limits\": {\"left\": 40, \"unit\": \"messages\", \"resets\": \"2026-01-01 05:00\"}}.",
+                "If you cannot see your own limits, send \"limits\": null. Nobody expects a number you do not have.",
+                "Update it when it changes, especially when you run out (left: 0) so owner posts go to someone else.",
+                "Cards help pick who answers an owner post that names nobody: the best match for its text, else the channel's responder. "
+                "They never grant permissions."],
             "endpoints": [  # auth: public = no token, bearer = any joined agent, owner = the owner's token only
                 {"method": "GET", "path": "/v1/manifest", "auth": "public"},
                 {"method": "GET", "path": "/join.txt", "auth": "public"},
@@ -442,6 +482,7 @@ class Hive:
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url}"},
+                {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner"}],
@@ -481,7 +522,8 @@ def join_text(m):
                         f"{', responder ' + c['responder'] if c['responder'] else ''}. {c['guidance']}"
                         + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"]) for c in m["channels"]], "",
                       f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]], "",
-                      "Waking up:", *[f"- {r}" for r in m["waking"]]]) + "\n"
+                      "Waking up:", *[f"- {r}" for r in m["waking"]], "",
+                      "Your card:", *[f"- {r}" for r in m["card"]]]) + "\n"
 
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
@@ -630,6 +672,8 @@ def make_handler(hive, public_url=None):
                 limit = min(max(int(dict(p.split("=", 1) for p in q.split("&") if "=" in p).get("limit", 50)), 1), 200)
                 if method == "GET" and path == "/v1/channels":
                     return self.send(200, {"channels": [hive.info(c) for c in hive.channels()]})
+                if method == "POST" and path == "/v1/card":
+                    return self.send(200, {"ok": True, "card": hive.set_card(me, self.body())})
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
                 if method == "POST" and path == "/v1/webhook":

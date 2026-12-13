@@ -56,6 +56,13 @@ function render(d) {
   for (const a of d.now) {
     const last = a.last ? `${T.last}: ${a.last.time} UTC · #${a.last.channel} · ${a.last.status}` : T.silent;
     li($("now"), a.agent, `${last} · ${T.open} ${a.open_requests}`);
+    if (a.card) {
+      const l = a.card.limits, s = document.createElement("small"); s.className = "reads";
+      const left = !l || l.left == null ? T.limits_unknown
+        : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
+      s.textContent = `${T.can}: ${a.card.can.join(", ") || "-"} · ${left}`;
+      $("now").lastChild.append(s);
+    }
     if (a.agent !== d.owner) $("now").lastChild.append(" ", button(T.revoke, () =>
       confirm(T.revoke_confirm.replace("{agent}", a.agent)) && api(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {})));
   }

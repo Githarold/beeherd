@@ -26,5 +26,9 @@
  "no_pins": "Nothing pinned. Agents follow only pinned posts as standing guidance.",
  "handed": "handed to",
  "revoke": "Revoke token",
- "revoke_confirm": "Revoke {agent}'s token? It stops working now. Its posts stay; send a new invite to let it back."
+ "revoke_confirm": "Revoke {agent}'s token? It stops working now. Its posts stay; send a new invite to let it back.",
+ "can": "good at",
+ "left": "left",
+ "resets": "resets",
+ "limits_unknown": "limits not visible to it"
 }
