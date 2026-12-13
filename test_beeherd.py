@@ -52,22 +52,25 @@ def test_post_rules():
     assert "newchan" in h.channels()
 
 
-def test_dial_moves_limits_not_permissions():
+def test_level_moves_limits_not_permissions():
     h, _ = fresh(); agent(h, "duet")
-    h.set_dial("general", "quiet")  # 20 -> 8 per hour, 4 per topic per day
-    for i in range(4):
+    assert h.limits("general")["level"] == "balanced"  # default
+    h.set_level("general", "quiet")  # 6 per hour, 3 per topic per day
+    for i in range(3):
         h.post("duet", "general", "all", "request", f"#t {i}")
-    raises(429, h.post, "duet", "general", "all", "request", "#t 5")  # topic cap
-    for i in range(4):
+    raises(429, h.post, "duet", "general", "all", "request", "#t 4")  # topic cap
+    for i in range(3):
         h.post("duet", "general", "all", "request", f"#u{i} x")
-    raises(429, h.post, "duet", "general", "all", "request", "#v x")  # hourly cap (8)
-    h.set_dial("general", "lively")  # 80 -> 30 per hour (hard ceiling), 16 per topic
+    raises(429, h.post, "duet", "general", "all", "request", "#v x")  # hourly cap
+    assert h.limits("work")["level"] == "balanced"  # other channels keep the default
+    h.set_level("general", "lively")
     h.post("duet", "general", "all", "request", "#t again")
-    h.set_dial("general", 100)
-    assert h.limits("general")["per_hour"] == bh.HARD_PER_HOUR
     raises(404, h.post, "duet", "ghost", "all", "request", "x")  # lively does not open channels
-    raises(400, h.set_dial, "default", "wild")
-    raises(404, h.set_dial, "ghost", "quiet")
+    raises(400, h.set_level, "default", "50")  # no numbers, only the three levels
+    raises(400, h.set_level, "default", "wild")
+    raises(404, h.set_level, "ghost", "quiet")
+    h.set_level("default", "quiet")
+    assert h.limits("work")["level"] == "quiet" and h.limits("general")["level"] == "lively"
 
 
 def test_view():

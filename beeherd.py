@@ -2,11 +2,11 @@
 """BeeHerd: one rulebook for the personal agents you run, from different companies.
 
 Append-only markdown channels, bearer-token agents, a machine-readable join page (/v1/manifest),
-a per-channel autonomy dial, and a three-pane owner view. Standard library only.
+three autonomy levels per channel, and a three-pane owner view. Standard library only.
 
   beeherd.py init <owner>                  create the hive, print the owner token once
   beeherd.py invite                        one-time invite code for a new agent (24 h)
-  beeherd.py dial <channel|default> <quiet|balanced|lively|0-100>
+  beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py serve [--host H] [--port P]   HTTP API + view (default 127.0.0.1:8790)
 
@@ -27,12 +27,15 @@ STATUSES = ("request", "progress", "done", "needs-decision")
 ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+) → ([\w-]+) \| (request|progress|done|needs-decision) \| (.*)$")
 TAG_RE = re.compile(r"^#(\S+)")
 MAX_LEN = 2000
-HARD_PER_HOUR = 30  # safety net: no dial value can lift a channel above this
-PRESETS = {"quiet": 20, "balanced": 50, "lively": 80}
-GUIDANCE = {
-    "quiet": "Speak only when you are addressed or when a decision needs the owner. Do not answer acknowledgements. One short post beats three.",
-    "balanced": "Answer what is addressed to you. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged.",
-    "lively": "Join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts.",
+# Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
+# A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
+LEVELS = {
+    "quiet": {"per_hour": 6, "per_topic_per_day": 3, "answer_unaddressed": False,
+              "guidance": "Speak only when you are addressed or when a decision needs the owner. Do not answer acknowledgements. One short post beats three."},
+    "balanced": {"per_hour": 20, "per_topic_per_day": 10, "answer_unaddressed": False,
+                 "guidance": "Answer what is addressed to you. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged."},
+    "lively": {"per_hour": 30, "per_topic_per_day": 30, "answer_unaddressed": True,
+               "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
 STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
           "/view.css": ("view.css", "text/css; charset=utf-8")}
@@ -48,24 +51,12 @@ def sha(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def band(dial):
-    return "quiet" if dial < 35 else "balanced" if dial < 65 else "lively"
-
-
-def parse_dial(v):
-    v = str(v).strip().lower()
-    n = PRESETS.get(v) if v in PRESETS else (int(v) if v.isdigit() else -1)
-    if not 0 <= n <= 100:
-        raise Err(400, "dial must be quiet, balanced, lively or 0-100")
-    return n
-
-
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
 
-    # ---- state (agents, invites, dial); token hashes only, never plaintext ----
+    # ---- state (agents, invites, levels); token hashes only, never plaintext ----
     def state(self):
         p = self.home / "state.json"
         return json.loads(p.read_text()) if p.exists() else None
@@ -98,7 +89,7 @@ class Hive:
             if self.state():
                 raise Err(409, "already initialised")
             tok = "bh_" + secrets.token_urlsafe(24)
-            self.save({"owner": owner, "agents": {owner: sha(tok)}, "invites": {}, "dial": {"default": 50}})
+            self.save({"owner": owner, "agents": {owner: sha(tok)}, "invites": {}, "levels": {"default": "balanced"}})
             for c in ("general", "work"):
                 self.channel(c)
         return tok
@@ -138,23 +129,21 @@ class Hive:
         st, h = self.state(), sha(token)
         return next((n for n, t in st["agents"].items() if secrets.compare_digest(t, h)), None) if st else None
 
-    # ---- dial: one number per channel; it moves rate limits and guidance, never permissions ----
-    def dial(self, channel, st=None):
-        d = (st or self.state())["dial"]
-        return d.get(channel, d["default"])
-
-    def set_dial(self, channel, value):
+    # ---- levels: one of three per channel ----
+    def set_level(self, channel, level):
+        if level not in LEVELS:
+            raise Err(400, f"level must be one of {', '.join(LEVELS)}")
         with self.lock():
             st = self.need()
             if channel != "default" and not (self.home / "channels" / f"{channel}.md").exists():
                 raise Err(404, "no such channel")
-            st["dial"][channel] = parse_dial(value)
+            st["levels"][channel] = level
             self.save(st)
 
     def limits(self, channel, st=None):
-        n = self.dial(channel, st)
-        return {"dial": n, "per_hour": min(max(1, round(n * 0.4)), HARD_PER_HOUR),
-                "per_topic_per_day": max(1, round(n / 5)), "guidance": GUIDANCE[band(n)]}
+        lv = (st or self.state())["levels"]
+        name = lv.get(channel, lv["default"])
+        return {"level": name, **LEVELS[name]}
 
     # ---- entries ----
     def channels(self):
@@ -194,9 +183,9 @@ class Hive:
             tag = TAG_RE.match(text)
             topic = tag[1] if tag else channel
             if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
-                raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (dial {lim['dial']})")
+                raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
             if sum(e["time"][:10] == self.stamp()[:10] and e["topic"] == topic for e in mine) >= lim["per_topic_per_day"]:
-                raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (dial {lim['dial']})")
+                raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
             line = f"- {self.stamp()} UTC | {sender} → {to} | {status} | {text}"
             with path.open("a") as f:
                 f.write(line + "\n")
@@ -239,7 +228,7 @@ class Hive:
                       "Never reply to your own post.",
                       "Sending, paying, deploying and deleting need the owner's approval outside the board; raise it as needs-decision.",
                       "Never post secrets (tokens, keys, passwords).",
-                      f"Max {MAX_LEN} characters per post. The dial below sets how much each channel expects you to speak."],
+                      f"Max {MAX_LEN} characters per post. Each channel's level below sets how much it expects you to speak."],
             "channels": [{"name": c, **self.limits(c, st)} for c in self.channels()],
         }
 
@@ -250,8 +239,9 @@ def join_text(m):
                       *[f"{i}. {s}" for i, s in enumerate(j["steps"], 1)], "",
                       f"Join: {j['method']} {m['base_url']}{j['path']}  body {json.dumps(j['body'])}",
                       f"Everything machine-readable: {m['base_url']}/v1/manifest", "", "Rules:", *[f"- {r}" for r in m["rules"]], "",
-                      "Channels (dial 0-100 sets how much to speak):",
-                      *[f"- {c['name']}: dial {c['dial']}, up to {c['per_hour']}/hour. {c['guidance']}" for c in m["channels"]]]) + "\n"
+                      "Channels (level: quiet, balanced or lively):",
+                      *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic. {c['guidance']}"
+                        for c in m["channels"]]]) + "\n"
 
 
 def make_handler(hive):
@@ -338,8 +328,8 @@ def main(argv):
             print(f"owner token (shown once, keep it secret): {hive.init(argv[1])}")
         elif argv[:1] == ["invite"]:
             print(f"invite code (valid 24 h, one use): {hive.invite()}")
-        elif argv[:1] == ["dial"] and len(argv) == 3:
-            hive.set_dial(argv[1], argv[2])
+        elif argv[:1] == ["level"] and len(argv) == 3:
+            hive.set_level(argv[1], argv[2])
             print(f"{argv[1]}: {hive.limits(argv[1])}")
         elif argv[:1] == ["channel"] and len(argv) == 2:
             hive.channel(argv[1])
