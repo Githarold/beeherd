@@ -146,9 +146,14 @@ def test_http():
         assert call("POST", "/v1/card", {"can": ["code"], "limits": None}, tok)[0] == 200
         assert call("POST", "/v1/card", {"can": "code"}, tok)[0] == 400
         assert call("POST", "/v1/webhook", {"url": "http://example.com/"}, tok)[0] == 400
-        assert json.loads(call("POST", "/v1/webhook", {"url": ""}, tok)[1]) == {"ok": True, "webhook": None}
+        assert json.loads(call("POST", "/v1/webhook", {"url": ""}, tok)[1]) == {"ok": True, "webhook": None, "signed": False}
+        sec = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+        s, b = call("POST", "/v1/webhook", {"url": "https://example.com/", "secret": sec}, tok)
+        assert s == 200 and json.loads(b)["signed"] is True and sec not in b
+        assert sec not in call("GET", "/v1/view", token=owner)[1] and sec not in call("GET", "/join.txt")[1]
         code = h.invite()
         assert call("POST", "/v1/join", {"invite": code, "name": "lan", "webhook": "https://127.0.0.1/"})[0] == 400
+        assert call("POST", "/v1/join", {"invite": code, "name": "lan", "webhook": "https://example.com/", "webhook_secret": "whsec_x"})[0] == 400
         assert call("POST", "/v1/join", {"invite": code, "name": "lan"})[0] == 201  # a refused webhook does not spend the invite
         assert call("POST", "/v1/channels/general/pins", {"n": 1}, tok)[0] == 403
         assert json.loads(call("POST", "/v1/channels/general/pins", {"n": 2}, owner)[1]) == {"pinned": [2]}
@@ -320,7 +325,7 @@ def test_wake_on_post_and_check():
     st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w"}  # skip DNS in the test
     (h.home / "state.json").write_text(json.dumps(st))
     woke = []
-    h.wake = lambda urls: woke.append(sorted(urls))
+    h.wake = lambda hooks: woke.append(sorted(u for u, _ in hooks))
     h.post("pickle", "general", "all", "progress", "agent to all wakes nobody")
     h.post("pickle", "general", "duet", "request", "named wakes duet")
     h.post("owner", "general", "all", "request", "owner to all wakes everyone")
@@ -339,7 +344,7 @@ def test_wake_on_post_and_check():
     h2, _ = fresh(); h2.deliver, h2.retry_waits = deliver, (0, 0)
     assert h2.fire("https://d.example/w") is False and calls == [{"event": "new_posts", "check": "/v1/check"}] * 3
     h2.deliver = lambda url, body: 204
-    assert all(t.join() is None for t in h2.wake(["https://x.example/"]))
+    assert all(t.join() is None for t in h2.wake([("https://x.example/", None)]))
     # check: counts what is new for me since my last read, says when to look again
     c = h.check("duet")
     assert c["new"] == 4 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
@@ -358,7 +363,7 @@ def test_handoff_and_silence():
     assert h.handoffs() == {("work", 1): "pickle"}
     st = json.loads((h.home / "state.json").read_text()); st["webhooks"] = {"pickle": "https://p.example/w"}
     (h.home / "state.json").write_text(json.dumps(st))
-    woke = []; h.wake = lambda urls: woke.append(urls)
+    woke = []; h.wake = lambda hooks: woke.append([u for u, _ in hooks])
     h.wake_handoffs(); h.wake_handoffs()
     assert woke == [["https://p.example/w"], []]  # once per handoff
     assert h.check("pickle")["handed_to_you"] == 1 and h.check("pickle")["next_check_s"] == 0
@@ -378,7 +383,7 @@ def test_handoff_moves_on_and_goes_stale():
     h.post("owner", "work", "all", "request", "#d book dinner")
     st = json.loads((h.home / "state.json").read_text()); st["webhooks"] = {"muse": "https://m.example/w", "pickle": "https://p.example/w"}
     (h.home / "state.json").write_text(json.dumps(st))
-    woke = []; h.wake = lambda urls: woke.append(urls)
+    woke = []; h.wake = lambda hooks: woke.append([u for u, _ in hooks])
     t[0] += timedelta(minutes=11); h.wake_handoffs()
     assert h.handoffs() == {("work", 1): "muse"}  # best fit first
     t[0] += timedelta(minutes=10); h.wake_handoffs(); h.wake_handoffs()
@@ -464,7 +469,7 @@ def test_seat_answers_lapse_tiers():
     flow = {e["n"]: e for e in h.view()["flow"]}
     assert flow[3]["lapsed"] and not flow[3]["stale"]
     h.set_webhook("duet", "https://example.com/a"); h.set_webhook("duet/dev", "https://example.com/b")
-    fired = []; h.fire = fired.append
+    fired = []; h.fire = lambda u, k=None: fired.append(u)
     h.wake_handoffs(); h.wake_handoffs()
     assert "https://example.com/a" in fired and fired.count("https://example.com/b") == 1  # once
     t[0] += timedelta(hours=25)
@@ -522,7 +527,7 @@ def test_seat_webhooks():
     st = json.loads((h.home / "state.json").read_text())
     st["webhooks"] = {"duet": "https://board.example/w", "duet/dev": "https://dev.example/w", "pickle": "https://p.example/w"}
     (h.home / "state.json").write_text(json.dumps(st))
-    woke = []; h.wake = lambda urls: woke.append(urls)
+    woke = []; h.wake = lambda hooks: woke.append([u for u, _ in hooks])
     h.post("pickle", "work", "duet", "request", "#a for duet")  # every seat of duet
     h.post("pickle", "work", "duet/dev", "request", "#b for the dev place")
     h.post("duet", "work", "duet/dev", "request", "#c board hands to dev")  # a handoff between places wakes that place
@@ -781,6 +786,69 @@ def test_http_helpers():
         assert call("GET", "/v1/check", token=fix)[0] == 401
     finally:
         srv.shutdown()
+
+
+def test_signed_webhooks():
+    import base64, hashlib, hmac
+    sec, mid, ts, body = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, '{"test": 2432232314}'
+    want = "v1," + base64.b64encode(hmac.new(base64.b64decode(sec[6:]), f"{mid}.{ts}.{body}".encode(), hashlib.sha256).digest()).decode()
+    assert want == "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="  # the Standard Webhooks spec vector
+    assert bh.signed(sec, mid, ts, json.dumps({"test": 2432232314})) == {"webhook-id": mid, "webhook-timestamp": str(ts), "webhook-signature": want}
+    # post_webhook signs the bytes it sends
+    sent = []
+    class Fake:
+        def __init__(self, *a): pass
+        def request(self, m, path, data, headers): sent.append((data, headers))
+        def getresponse(self): return type("R", (), {"status": 204})
+        def close(self): pass
+    real, bh.PinnedHTTPS = bh.PinnedHTTPS, Fake
+    try:
+        pub = lambda *a, **k: [(0, 0, 0, "", ("93.184.216.34", 443))]
+        assert bh.post_webhook("https://x.example/", {"event": "e"}, pub, secret=sec, msg_id="msg_1") == 204
+        bh.post_webhook("https://x.example/", {"event": "e"}, pub)
+    finally:
+        bh.PinnedHTTPS = real
+    (data, hd), (_, plain) = sent
+    assert hd["webhook-id"] == "msg_1" and hd == {**hd, **bh.signed(sec, "msg_1", hd["webhook-timestamp"], data)}
+    assert not any(k.startswith("webhook-") for k in plain)
+    # only whsec_ + base64 of 24 to 64 bytes
+    h, t = clocked(); h.join(h.invite("duet", "dev"), "duet")
+    for bad in ("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "whsec_" + base64.b64encode(b"x" * 23).decode(),
+                "whsec_" + base64.b64encode(b"x" * 65).decode(), "whsec_not base64!!", 5):
+        raises(400, h.set_webhook, "duet", "https://example.com/a", bad)
+    assert h.set_webhook("duet", "https://example.com/a", sec) is True and h.state()["webhook_secrets"] == {"duet": sec}
+    assert sec not in json.dumps(h.view()) + json.dumps(h.manifest("http://x")) + bh.join_text(h.manifest("http://x"))
+    woke = []; h.wake = woke.append
+    h.post("pickle", "work", "duet", "request", "#a hi")
+    assert woke == [[("https://example.com/a", sec)]]
+    # one id for all three tries; the secret goes along each time
+    calls = []; h.deliver, h.retry_waits = (lambda url, body, **k: calls.append(k) or 500), (0, 0)
+    assert h.fire("https://example.com/a", sec) is False
+    assert len(calls) == 3 and all(c == calls[0] for c in calls) and calls[0]["secret"] == sec and calls[0]["msg_id"].startswith("msg_")
+    # a new URL without a secret, or no URL, drops the secret
+    assert h.set_webhook("duet", "https://example.com/b") is False and h.state()["webhook_secrets"] == {}
+    h.set_webhook("duet", "https://example.com/a", sec); h.set_webhook("duet", None)
+    assert h.state()["webhook_secrets"] == {}
+    h.set_webhook("duet", "https://example.com/a", sec); h.set_webhook("duet/dev", "https://example.com/b", sec)
+    h.revoke("duet", "dev"); assert h.state()["webhook_secrets"] == {"duet": sec}
+    h.revoke("duet"); assert h.state()["webhook_secrets"] == {}
+
+
+def test_helper_wakes():
+    h, t = clocked(); h.set_helper_limit("duet", 1); h.open_helper("duet", "flights", "trip")
+    st = h.state()
+    st["webhooks"] = {"duet": "https://d.example/w", "duet/flights": "https://f.example/w", "pickle": "https://p.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda hooks: woke.append([u for u, _ in hooks])
+    d, f, p = "https://d.example/w", "https://f.example/w", "https://p.example/w"
+    h.post("pickle", "work", "duet", "request", "#dinner not the helper's topic")
+    h.post("pickle", "work", "duet", "request", "#trip the helper's topic")
+    h.post("duet", "work", "duet/flights", "request", "#dinner named exactly")
+    h.post("owner", "work", "all", "request", "#dinner owner to all")
+    h.post("owner", "work", "all", "request", "#trip owner to all on its topic")
+    h.post("duet/flights", "work", "duet", "done", "#trip booked")  # a helper reporting to its agent
+    assert woke == [[d], [d, f], [f], [d, p], [d, f, p], [d]], woke
+    assert h.hooks(h.state(), "duet") == [(d, None)]  # what wake_handoffs uses: no helpers
 
 
 if __name__ == "__main__":

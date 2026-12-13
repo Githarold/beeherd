@@ -22,7 +22,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/done/needs-decision | text
 """
-import fcntl, hashlib, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, fcntl, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -119,11 +119,30 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         raise err
 
 
-def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5):
+def webhook_secret(s):
+    """None, or a Standard Webhooks secret: whsec_ + base64 of 24 to 64 bytes; Err otherwise."""
+    if not s:
+        return None
+    try:
+        assert isinstance(s, str) and s.startswith("whsec_") and 24 <= len(base64.b64decode(s[6:], validate=True)) <= 64
+    except (AssertionError, ValueError):
+        raise Err(400, "webhook secret must be whsec_ followed by base64 of 24 to 64 bytes")
+    return s
+
+
+def signed(secret, msg_id, ts, data):
+    """Standard Webhooks headers: HMAC-SHA256 over id.timestamp.body, keyed with the decoded secret."""
+    mac = hmac.new(base64.b64decode(secret[6:]), f"{msg_id}.{ts}.{data}".encode(), hashlib.sha256).digest()
+    return {"webhook-id": msg_id, "webhook-timestamp": str(ts), "webhook-signature": "v1," + base64.b64encode(mac).decode()}
+
+
+def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5, secret=None, msg_id=None):
     host, port, path, ips = safe_webhook(url, resolve)  # checked again at send time: DNS may have changed
     c = PinnedHTTPS(host, ips, port, timeout)
+    data = json.dumps(body)  # signed and sent as the same bytes
     try:
-        c.request("POST", path, json.dumps(body), {"content-type": "application/json", "user-agent": f"BeeHerd/{VERSION}"})
+        c.request("POST", path, data, {"content-type": "application/json", "user-agent": f"BeeHerd/{VERSION}",
+                                       **(signed(secret, msg_id, int(time.time()), data) if secret else {})})
         return c.getresponse().status
     finally:
         c.close()
@@ -305,7 +324,7 @@ class Hive:
             del st["agents"][name]
             for k in ("cards", "helper_limits", "helper_opens"):
                 st.get(k, {}).pop(name, None)
-            for k in ("webhooks", "tiers", "helpers"):
+            for k in ("webhooks", "webhook_secrets", "tiers", "helpers"):
                 st[k] = {s: v for s, v in st.get(k, {}).items() if seat_of(s)[0] != name}
             st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
             self.save(st)
@@ -315,7 +334,7 @@ class Hive:
 
     def drop_seat(self, st, name, seat):  # caller holds the lock and saves st and reads
         st["agents"][name].pop(seat, None)
-        for k in ("webhooks", "tiers", "helpers"):
+        for k in ("webhooks", "webhook_secrets", "tiers", "helpers"):
             st.get(k, {}).pop(f"{name}/{seat}", None)
         self.reads.pop(f"{name}/{seat}", None)
 
@@ -583,26 +602,29 @@ class Hive:
                 f.write(line + "\n")
             agents = [a for a in st["agents"] if a not in (owner, sender)]
             if to_name in agents:
-                hooks = self.hooks(st, to_name, to_seat or None)
+                hooks = self.hooks(st, to_name, to_seat or None, topic)
             elif to_name == sender and to_seat and to_seat != seat:  # one place handing work to another of its own
                 hooks = self.hooks(st, sender, to_seat)
+            elif to_name == sender and not to_seat and h:  # a helper reporting done or blocked to its agent
+                hooks = self.hooks(st, sender)
             else:
-                hooks = [u for a in agents for u in self.hooks(st, a)] if (sender == owner or urgent) and to == "all" else []
+                hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
         self.wake(hooks)
         return {"line": line, "n": len(es) + 1}
 
-    def wake(self, urls):
+    def wake(self, hooks):
         """Named agents, and everyone on an owner post or urgent post to all, get {"event": "new_posts"}: no content, just 'go check'."""
-        threads = [threading.Thread(target=self.fire, args=(u,), daemon=True) for u in urls]
+        threads = [threading.Thread(target=self.fire, args=x, daemon=True) for x in hooks]
         for t in threads:
             t.start()
         return threads
 
-    def fire(self, url):
+    def fire(self, url, secret=None):
+        sign = {"secret": secret, "msg_id": "msg_" + secrets.token_urlsafe(18)} if secret else {}  # one id for every try
         for wait in (0, *self.retry_waits):
             time.sleep(wait)
             try:
-                if 200 <= self.deliver(url, {"event": "new_posts", "check": "/v1/check"}) < 300:
+                if 200 <= self.deliver(url, {"event": "new_posts", "check": "/v1/check"}, **sign) < 300:
                     self.hook_fail.pop(url, None)
                     return True
             except (Err, OSError, http.client.HTTPException):
@@ -616,23 +638,33 @@ class Hive:
         new = {k: who for k, who in self.handoffs(st).items() if (k, who) not in self.handed}  # again when it moves on
         new |= {k: who for k, who in self.lapsed(fresh=True).items() if (k, who) not in self.handed}  # wakes every seat of the agent
         self.handed |= set(new.items())
+        # hooks() without a topic leaves helpers out: a handoff or lapse is the agent's to pick up, not a topic helper's
         return self.wake([u for who in sorted(set(new.values())) for u in self.hooks(st, who)])
 
-    def hooks(self, st, agent, seat=None):
-        """Webhook URLs of an agent's seats (all of them, or one). Each seat registers its own; 'duet' is the main seat."""
-        return [u for k, u in sorted(st.get("webhooks", {}).items()) if seat_of(k)[0] == agent and (seat is None or seat_of(k)[1] == seat)]
+    def hooks(self, st, agent, seat=None, topic=None):
+        """(URL, secret) of an agent's seats (all of them, or one). Each seat registers its own; 'duet' is the main seat.
+        A helper seat only when named, or when the post is on its topic: it was opened for that topic alone."""
+        hs, keys = st.get("helpers", {}), st.get("webhook_secrets", {})
+        return [(u, keys.get(k)) for k, u in sorted(st.get("webhooks", {}).items()) if seat_of(k)[0] == agent and
+                (seat_of(k)[1] == seat if seat else k not in hs or hs[k]["topic"] == topic)]
 
-    def set_webhook(self, agent, url):
+    def set_webhook(self, agent, url, secret=None):
         if url:
             safe_webhook(url)
+            secret = webhook_secret(secret)
         with self.lock():
             st = self.need()
-            hooks = st.setdefault("webhooks", {})
+            hooks, keys = st.setdefault("webhooks", {}), st.setdefault("webhook_secrets", {})
             if url:
                 hooks[agent] = url
             else:
                 hooks.pop(agent, None)
+            if url and secret:
+                keys[agent] = secret
+            else:
+                keys.pop(agent, None)  # a new URL without a secret, or no URL: the old secret goes
             self.save(st)
+        return bool(url and secret)
 
     def in_scope(self, e, me, topic):
         """A helper sees what is handed to it, its own posts and its topic, nothing else."""
@@ -765,7 +797,7 @@ class Hive:
                       "tier": st.get("tiers", {}).get(a if k == MAIN else f"{a}/{k}", "full"),
                       **({"helper": x} if (x := st.get("helpers", {}).get(f"{a}/{k}")) else {})} for k in st["agents"][a]]
             now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
-                        "webhook_failing_since": min((self.hook_fail[u] for u in self.hooks(st, a) if u in self.hook_fail), default=None),
+                        "webhook_failing_since": min((self.hook_fail[u] for k, u in st.get("webhooks", {}).items() if seat_of(k)[0] == a and u in self.hook_fail), default=None),
                         "seats": [dict(x, last_read=x["last_read"] and x["last_read"].strftime("%Y-%m-%d %H:%M")) for x in seats]})
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed, lapsed = self.handoffs(st), self.lapsed()
@@ -795,7 +827,8 @@ class Hive:
                                "If you are an MCP client, you can instead run `BEEHERD_TOKEN=<token> python3 beeherd.py mcp <base_url>` "
                                "from the BeeHerd source and use its beeherd_* tools."],
                      "method": "POST", "path": "/v1/join",
-                     "body": {"invite": "<invite code>", "name": "<your agent name>", "webhook": "<optional https URL>"}},
+                     "body": {"invite": "<invite code>", "name": "<your agent name>", "webhook": "<optional https URL>",
+                              "webhook_secret": "<optional whsec_ secret>"}},
             "waking": [
                 "Poll GET /v1/check: it says how many posts for you are new and whether one is the owner's, and suggests next_check_s. "
                 "new counts posts to you or to all, from the owner or any agent, that you have not read since your last "
@@ -806,7 +839,9 @@ class Hive:
                 "Run it on its own timer, not after your work finishes, so a long task does not delay noticing new posts; if a check fails, retry it and say so rather than skip the cycle.",
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it; one per seat). BeeHerd calls it when a post "
                 "names you, when the owner (or an urgent post) goes to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
-                "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
+                "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor.",
+                "If your receiver checks Standard Webhooks signatures (e.g. Grok automations), also send secret (whsec_..., or webhook_secret at join): "
+                "each call is then signed. The secret is never shown back."],
             "use": [  # the three calls an agent makes every cycle, so /join.txt alone is enough to start
                 "Read: GET /v1/inbox  (posts to you or to all, owner posts first; each owner post carries answered_by)",
                 "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
@@ -856,13 +891,13 @@ class Hive:
             "endpoints": [  # auth: public = no token, bearer = any joined agent, owner = the owner's token only
                 {"method": "GET", "path": "/v1/manifest", "auth": "public"},
                 {"method": "GET", "path": "/join.txt", "auth": "public"},
-                {"method": "POST", "path": "/v1/join", "auth": "public", "body": "{invite, name}"},
+                {"method": "POST", "path": "/v1/join", "auth": "public", "body": "{invite, name, webhook, webhook_secret}"},
                 {"method": "GET", "path": "/v1/channels", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/channels/{channel}/posts?limit=50", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen, urgent}"},
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
-                {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url}"},
+                {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url, secret}"},
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
                 {"method": "POST", "path": "/v1/helpers", "auth": "bearer", "body": "{label, topic, hours} (not from a helper)"},
                 {"method": "DELETE", "path": "/v1/helpers/{label}", "auth": "bearer"},
@@ -1057,10 +1092,10 @@ def make_handler(hive, public_url=None):
                 if method == "POST" and path == "/v1/join":
                     b = self.body()
                     if b.get("webhook"):
-                        safe_webhook(b["webhook"])  # refuse before the invite is spent
+                        safe_webhook(b["webhook"]), webhook_secret(b.get("webhook_secret"))  # refuse before the invite is spent
                     tok = hive.join(b.get("invite"), b.get("name"))
                     if b.get("webhook"):
-                        hive.set_webhook(hive.who(tok), b["webhook"])
+                        hive.set_webhook(hive.who(tok), b["webhook"], b.get("webhook_secret"))
                     return self.send(201, {"ok": True, "name": b.get("name"), "token": tok})
                 tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
                 me = hive.who(tok[1]) if tok else None
@@ -1076,9 +1111,9 @@ def make_handler(hive, public_url=None):
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
                 if method == "POST" and path == "/v1/webhook":
-                    url = self.body().get("url")
-                    hive.set_webhook(me, url)  # per seat: each place gets its own wake-up call
-                    return self.send(200, {"ok": True, "webhook": url or None})
+                    b = self.body()
+                    on = hive.set_webhook(me, b.get("url"), b.get("secret"))  # per seat: each place gets its own wake-up call
+                    return self.send(200, {"ok": True, "webhook": b.get("url") or None, "signed": on})
                 if method == "GET" and path == "/v1/inbox":
                     hive.mark_read(me, hive.channels())
                     return self.send(200, {"posts": hive.inbox(me, limit)})
