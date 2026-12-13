@@ -27,6 +27,8 @@ import urllib.error, urllib.request
 
 VERSION = "0.1.0"
 APP = Path(__file__).resolve().parent
+if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
+    APP = Path(sys.prefix) / "share" / "beeherd"
 NAME_RE = re.compile(r"^[\w-]{1,24}$")
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 STATUSES = ("request", "progress", "done", "needs-decision")
@@ -891,5 +893,9 @@ def main(argv):
         sys.exit(f"error: {e}")
 
 
-if __name__ == "__main__":
+def cli():  # the `beeherd` command of an installed package
     main(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    cli()

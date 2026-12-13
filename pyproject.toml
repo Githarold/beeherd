@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "beeherd"
+version = "0.1.0"
+description = "One rulebook for the personal agents you run, from different companies."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []  # standard library only
+
+[project.scripts]
+beeherd = "beeherd:cli"
+
+[tool.setuptools]
+py-modules = ["beeherd"]
+
+# The view lives next to beeherd.py in a checkout; an install puts it under <prefix>/share/beeherd.
+[tool.setuptools.data-files]
+"share/beeherd" = ["view.html", "view.css", "view.js"]
+"share/beeherd/i18n" = ["i18n/en.json", "i18n/ko.json"]
+"share/beeherd/fonts" = ["fonts/Pretendard-Regular.woff2", "fonts/Pretendard-Medium.woff2", "fonts/Pretendard-SemiBold.woff2",
+                         "fonts/Pretendard-Bold.woff2", "fonts/LICENSE-Pretendard.txt"]
