@@ -291,7 +291,9 @@ def fake_dns(table):
 def test_safe_webhook():
     dns = fake_dns({"ok.example": ["93.184.216.34"], "lan.example": ["192.168.0.5"], "mixed.example": ["93.184.216.34", "10.0.0.1"],
                     "v6.example": ["::ffff:127.0.0.1"], "tail.example": ["100.101.102.103"]})
-    assert bh.safe_webhook("https://ok.example/hook?a=1", dns) == ("ok.example", 443, "/hook?a=1", "93.184.216.34")
+    assert bh.safe_webhook("https://ok.example/hook?a=1", dns) == ("ok.example", 443, "/hook?a=1", ["93.184.216.34"])
+    both = fake_dns({"two.example": ["2606:2800:220:1::1", "93.184.216.34"]})
+    assert bh.safe_webhook("https://two.example/", both)[3] == ["93.184.216.34", "2606:2800:220:1::1"]  # IPv4 first
     for bad in ["http://ok.example/", "https://u:p@ok.example/", "ftp://ok.example", "https://nx.example/",
                 "https://lan.example/", "https://mixed.example/", "https://v6.example/", "https://tail.example/",
                 "https://127.0.0.1/", "https://[::1]/", "https://169.254.169.254/", None]:

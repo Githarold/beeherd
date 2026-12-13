@@ -61,13 +61,13 @@ def sha(s):
 
 # ---- webhooks: a wake-up signal only, https to public addresses only ----
 def safe_webhook(url, resolve=socket.getaddrinfo):
-    """-> (host, port, path, ip) for an https URL whose every address is public; Err otherwise."""
+    """-> (host, port, path, ips) for an https URL whose every address is public; Err otherwise. IPv4 first."""
     u = urlparse(str(url))
     if u.scheme != "https" or not u.hostname or u.username or u.password:
         raise Err(400, "webhook must be an https:// URL without credentials")
     try:
         port = u.port or 443
-        ips = sorted({ai[4][0] for ai in resolve(u.hostname, port, proto=socket.IPPROTO_TCP)})
+        ips = sorted({ai[4][0] for ai in resolve(u.hostname, port, proto=socket.IPPROTO_TCP)}, key=lambda a: (":" in a, a))
     except (OSError, UnicodeError, ValueError):
         raise Err(400, "webhook host does not resolve")
     for ip in ips:
@@ -77,23 +77,31 @@ def safe_webhook(url, resolve=socket.getaddrinfo):
             raise Err(400, "webhook must point to a public address, not a private, loopback or link-local one")
     if not ips:
         raise Err(400, "webhook host does not resolve")
-    return u.hostname, port, (u.path or "/") + (f"?{u.query}" if u.query else ""), ips[0]
+    return u.hostname, port, (u.path or "/") + (f"?{u.query}" if u.query else ""), ips
 
 
 class PinnedHTTPS(http.client.HTTPSConnection):
     """Dial the address we vetted (no second DNS lookup to rebind), still verify the certificate for the host name."""
-    def __init__(self, host, ip, port, timeout):
+    def __init__(self, host, ips, port, timeout):
         super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
-        self.ip = ip
+        self.ips = ips
 
     def connect(self):
-        self.sock = self._context.wrap_socket(socket.create_connection((self.ip, self.port), self.timeout),
-                                              server_hostname=self.host)
+        err = None
+        for ip in self.ips:  # each one was vetted; a host without IPv6 must still reach the IPv4 ones
+            try:
+                raw = socket.create_connection((ip, self.port), self.timeout)
+            except OSError as e:
+                err = e
+                continue
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+            return
+        raise err
 
 
 def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5):
-    host, port, path, ip = safe_webhook(url, resolve)  # checked again at send time: DNS may have changed
-    c = PinnedHTTPS(host, ip, port, timeout)
+    host, port, path, ips = safe_webhook(url, resolve)  # checked again at send time: DNS may have changed
+    c = PinnedHTTPS(host, ips, port, timeout)
     try:
         c.request("POST", path, json.dumps(body), {"content-type": "application/json", "user-agent": f"BeeHerd/{VERSION}"})
         return c.getresponse().status
