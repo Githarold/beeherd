@@ -124,6 +124,6 @@ Settled: default limit 0; a helper reads only its topic; hours default 2, max 24
 Built since: the one-time exchange code, the `blocked` status and topic-scoped wake-ups (see "As built").
 
 Built 2026-12-14 (second pass): a helper's `done` post sets its `until` to at most 10 minutes later, so its session ends
-on its own. `beeherd mcp` keeps a traded helper token in `$XDG_RUNTIME_DIR/beeherd/` (else `~/.cache/beeherd/`), mode 600,
+on its own. `beeherd mcp` keeps a traded helper token in `$BEEHERD_CACHE` (else `$XDG_CACHE_HOME/beeherd/` or `~/.cache/beeherd/`), mode 600,
 keyed by the code's hash, until the helper's `until`; a harness that restarts it with the same `BEEHERD_CODE` gets the same
 seat instead of a 403. A plain-HTTP session that loses its token still closes and reopens.

@@ -100,7 +100,9 @@ select.mini { font-size: 11px; padding: 1px 4px; border: 1px solid var(--line); 
   #flow li > button.mini { position: absolute; right: 16px; bottom: 8px; margin: 0; background: var(--bg); opacity: 0; transition: opacity .12s; }
   #flow li:hover > button.mini, #flow li > button.mini:focus-visible { opacity: 1; }
   #now li { position: relative; }
-  #now button.mini { position: absolute; right: 12px; bottom: 4px; margin: 0; background: var(--side); opacity: 0; transition: opacity .12s; }  /* revoke: same, and it takes no room */
+  #now li > button.mini { position: absolute; right: 12px; bottom: 4px; margin: 0; background: var(--side); }  /* revoke: same, and it takes no room */
+  #now button.mini { opacity: 0; transition: opacity .12s; }
+  #now li:has(.seatrow) { padding-bottom: 26px; }  /* room for the agent-wide revoke under the seat rows */
   #now li:hover button.mini, #now button.mini:focus-visible { opacity: 1; }
 }
 button.mini.quiet { border-color: transparent; padding-left: 0; }  /* revoke: rare and destructive, so it stays low-key */
@@ -135,7 +137,7 @@ time { margin-left: auto; font: 11px var(--mono); color: var(--mute); white-spac
 .row .primary { margin-left: auto; }
 
 /* queue */
-#queue li { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+#queue li, #blocked li { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 #queue button { margin-top: 8px; font-size: 12px; padding: 3px 10px; }
 
 @media (max-width: 900px) {
@@ -162,3 +164,10 @@ time { margin-left: auto; font: 11px var(--mono); color: var(--mute); white-spac
 #flow small.urgent, #flow small.stale { display: block; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
 #flow small.urgent b { color: var(--accent); font-weight: 600; }
 #flow small.urgent.late b, #flow small.stale { color: var(--bad); }
+.tag.blocked { color: var(--bad); }
+.seatrow b { font-weight: 600; color: var(--fg); }
+.seatrow { display: flex; align-items: baseline; gap: 6px; }
+.seatrow > span { flex: 1; min-width: 0; }
+.seatrow .mini { flex: none; margin: 0; }
+#blocked-title { margin-top: 12px; }
+#blocked p { margin: 4px 0 0; }

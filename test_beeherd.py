@@ -651,6 +651,9 @@ def test_mcp_adapter():
     try:
         init = bh.mcp_handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}, base, tok)
         assert init["result"]["protocolVersion"] == "2025-06-18" and "tools" in init["result"]["capabilities"]
+        for asked, got in (("2024-11-05", "2024-11-05"), ("2026-07-28", "2025-06-18"), (None, "2025-06-18")):  # never claim an unknown version
+            assert bh.mcp_handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": asked}}, base, tok)["result"]["protocolVersion"] == got
+        assert '"type": [' not in json.dumps(bh.MCP_TOOLS)  # type lists break some clients' schema converters
         assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
@@ -675,6 +678,43 @@ def test_mcp_adapter():
         assert dead["result"]["isError"] and "cannot reach" in dead["result"]["content"][0]["text"]
     finally:
         srv.shutdown()
+
+
+def test_harness_side():
+    """agent_token survives a harness restarting `beeherd mcp` with the same spent code; watch runs once per change."""
+    import os, stat
+    h, owner = fresh(); tok = agent(h, "duet"); h.set_helper_limit("duet", 1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base, cache = f"http://127.0.0.1:{srv.server_address[1]}", tempfile.mkdtemp()
+    env = {k: os.environ.pop(k, None) for k in ("BEEHERD_TOKEN", "BEEHERD_CODE")}
+    try:
+        os.environ["BEEHERD_CODE"] = h.open_helper("duet", "x", "trip")["code"]
+        t1 = bh.agent_token(base, cache)
+        assert h.who(t1) == "duet/x" and bh.agent_token(base, cache) == t1  # second start: from the file, no second exchange
+        f = next(Path(cache).glob("helper-*.json"))
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600 and os.environ["BEEHERD_CODE"] not in f.read_text()
+        f.write_text(json.dumps({"token": t1, "until": "2000-01-01 00:00"}))  # an ended helper's file is removed
+        try:
+            bh.agent_token(base, cache)
+            raise AssertionError("a spent code without a cache must fail")
+        except SystemExit:
+            pass
+        assert not f.exists()
+        os.environ["BEEHERD_TOKEN"] = tok
+        assert bh.agent_token(base, cache) == tok
+        runs, py = [], f"import os,json; open({str(Path(cache) / 'w')!r}, 'a').write(os.environ['BEEHERD_CHECK'] + chr(10))"
+        bh.watch(base, tok, ["python3", "-c", py], rounds=2, sleep=lambda s: runs.append(s))  # nothing new: no run
+        h.post("owner", "general", "all", "request", "hello")
+        bh.watch(base, tok, ["python3", "-c", py], rounds=3, sleep=lambda s: runs.append(s))  # same news three times: one run
+        lines = (Path(cache) / "w").read_text().splitlines()
+        assert len(lines) == 1 and json.loads(lines[0])["new"] == 1 and min(runs) >= 30
+    finally:
+        srv.shutdown()
+        for k, v in env.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
 
 
 def test_urgent():
@@ -814,15 +854,6 @@ def test_http_helpers():
         assert s == 200 and x["seat"] == "duet/fix"
         assert call("POST", "/v1/helpers/exchange", {"code": b["code"]})[0] == 403
         fix = x["token"]
-        # `beeherd mcp` restarted with the same, now spent code gets the same seat from its private file
-        with tempfile.TemporaryDirectory() as d:
-            h.set_helper_limit("duet", 2)
-            c = call("POST", "/v1/helpers", {"label": "mcp", "topic": "bug"}, duet)[1]["code"]
-            tok = bh.helper_token(base, c, d)
-            assert bh.helper_token(base, c, d) == tok and h.who(tok) == "duet/mcp"
-            f = next(Path(d, "beeherd").iterdir()); assert f.stat().st_mode & 0o777 == 0o600
-            assert call("DELETE", "/v1/helpers/mcp", token=duet)[0] == 200
-            h.set_helper_limit("duet", 1)
         assert call("POST", "/v1/helpers", {"label": "two", "topic": "bug"}, duet)[0] == 429
         assert call("POST", "/v1/card", {"can": ["x"]}, fix)[0] == 403  # a helper never changes its agent's card
         h.post("owner", "work", "all", "request", "#bug it crashes"); h.post("owner", "work", "all", "request", "#tax file it")

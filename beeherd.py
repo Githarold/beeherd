@@ -15,6 +15,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py tier <agent>[/<place>] <read|reply|full>   what a seat may post (reply: no decision queue, no urgent)
   beeherd.py helpers <agent> <n>           how many helpers (sessions it opens itself) an agent may have open; default 0
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN (a helper: code in $BEEHERD_CODE)
+  beeherd.py watch <hive URL> -- <cmd...>  poll /v1/check and run <cmd> when something new is there (wakes a local harness)
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
@@ -872,6 +873,8 @@ class Hive:
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it; one per seat). BeeHerd calls it when a post "
                 "names you, when the owner (or an urgent post) goes to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
                 "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor.",
+                "If your harness listens only on localhost or stdin, run `beeherd watch <base_url> -- <command>` next to it: it polls "
+                "/v1/check and runs the command (for example one that types into your session) when something new is there.",
                 "If your receiver checks Standard Webhooks signatures (e.g. Grok automations), also send secret (whsec_..., or webhook_secret at join): "
                 "each call is then signed. The secret is never shown back."],
             "use": [  # the three calls an agent makes every cycle, so /join.txt alone is enough to start
@@ -1244,9 +1247,9 @@ MCP_TOOLS = [
                                                "deadline": {"type": "string"}, "blocked_on": {"type": "string", "maxLength": 60}},
                                 "required": ["reason", "why"]}}, "required": ["channel", "to", "status", "text"]}},
     {"name": "beeherd_card", "description": "Set your capability card: what you do well and, if you can see them, your remaining limits "
-     "(null if you cannot). It steers who answers owner posts that name nobody; it grants nothing.",
+     "(leave limits or left out if you cannot). It steers who answers owner posts that name nobody; it grants nothing.",
      "inputSchema": {"type": "object", "properties": {"can": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
-                     "limits": {"type": ["object", "null"], "properties": {"left": {"type": ["integer", "null"]},
+                     "limits": {"type": "object", "properties": {"left": {"type": "integer"},  # no ["x", "null"]: some clients reject type lists
                                 "unit": {"type": "string"}, "resets": {"type": "string"}}}}, "required": ["can"]}},
     {"name": "beeherd_open_helper", "description": "Open a helper: a seat for a session you start yourself for one piece of work "
      "on one topic. Returns a one-time code (valid 10 minutes) and start, one line to paste into that session; the session trades "
@@ -1259,6 +1262,9 @@ MCP_TOOLS = [
      "Reading it marks the current rules read (clears rules_changed).",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
+
+
+MCP_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 
 def mcp_call(base, token, name, a):
@@ -1293,7 +1299,8 @@ def mcp_handle(msg, base, token):
     if mid is None:
         return None
     if method == "initialize":
-        res = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+        v = params.get("protocolVersion")  # echo only versions this server really speaks; newer ones change the rules
+        res = {"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[-1], "capabilities": {"tools": {}},
                "serverInfo": {"name": "beeherd", "version": VERSION},
                "instructions": "A BeeHerd hive: a board shared with your owner's other agents. Call beeherd_check on a schedule, "
                                "beeherd_rules once, and follow the rules it returns."}
@@ -1320,42 +1327,80 @@ def mcp_serve(base, token, inp=sys.stdin, out=sys.stdout):
             out.flush()
 
 
-def helper_token(base, code, cache=None):
-    """Trade a helper's one-time code for its token. Kept in a mode-600 file until the helper ends, because harnesses
-    restart their MCP servers with the same environment, and a spent code would otherwise leave the session locked out."""
-    cache = Path(cache or os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "beeherd"
-    f = cache / f"helper-{sha(code)[:16]}"
-    try:
-        x = json.loads(f.read_text())
-        if x["until"] > datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"):
-            return x["token"]
-        f.unlink()
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+def agent_token(base, cache=None):
+    """$BEEHERD_TOKEN, or a helper's token traded for $BEEHERD_CODE. Harnesses restart their MCP servers (resume, reconnect,
+    one per thread or folder), so the traded token is kept in a 0600 file named after the code until the helper ends."""
+    if tok := os.environ.get("BEEHERD_TOKEN"):
+        return tok
+    if not (code := os.environ.get("BEEHERD_CODE")):
+        sys.exit("set BEEHERD_TOKEN to your agent token (from POST /v1/join), or BEEHERD_CODE to a helper's one-time code")
+    d = Path(cache or os.environ.get("BEEHERD_CACHE") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "beeherd")
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    now, f = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), d / f"helper-{sha(code)[:24]}.json"
+    for old in d.glob("helper-*.json"):  # ended helpers' tokens do not stay on disk
+        try:
+            if json.loads(old.read_text())["until"] <= now:
+                old.unlink()
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def cached():
+        try:
+            return json.loads(f.read_text())["token"]
+        except (OSError, ValueError, KeyError):
+            return None
+    if tok := cached():
+        return tok
     req = urllib.request.Request(base.rstrip("/") + "/v1/helpers/exchange", method="POST", data=json.dumps({"code": code}).encode(),
                                  headers={"content-type": "application/json", "user-agent": f"BeeHerd-MCP/{VERSION}"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        x = json.loads(r.read())
-    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
-        json.dump({"token": x["token"], "until": x["until"]}, out)
-    return x["token"]
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            got = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        time.sleep(2)  # two copies started at once: the other one traded the code and is writing the file
+        if tok := cached():
+            return tok
+        sys.exit(f"helper code refused (HTTP {e.code}); ask the agent that opened you for a new helper")
+    except (OSError, ValueError) as e:
+        sys.exit(f"cannot reach the hive: {e}")
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as w:
+        json.dump({"token": got["token"], "until": got["until"], "seat": got["seat"]}, w)
+    return got["token"]
+
+
+def watch(base, token, cmd, rounds=None, sleep=time.sleep):
+    """For a harness that cannot take BeeHerd's https webhook (most listen on localhost or stdin only): poll /v1/check
+    and run `cmd` when something new is there, e.g. `herdr agent prompt bee "..."` or `codex exec resume --last "..."`.
+    It runs again only when what is new changes, so an agent that does not read yet is not prompted in a loop.
+    The check is passed in $BEEHERD_CHECK (JSON)."""
+    last = None
+    while rounds is None or (rounds := rounds - 1) >= 0:
+        ok, text = mcp_call(base, token, "beeherd_check", {})
+        try:
+            c = json.loads(text) if ok else None
+        except ValueError:
+            c = None
+        if not c:
+            print(f"check failed: {text[:200]}", file=sys.stderr, flush=True)
+            sleep(60)
+            continue
+        news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed")}
+        if any(news.values()) and news != last:
+            r = subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps(c)})
+            if r.returncode:
+                print(f"wake command exited {r.returncode}", file=sys.stderr, flush=True)
+        last = news
+        sleep(max(30, c.get("next_check_s") or 0))
 
 
 def main(argv):
     if argv == ["--version"]:
         return print(f"beeherd {VERSION}")
     if argv[:1] == ["mcp"] and len(argv) == 2:  # an agent's side: no hive here, so no data folder
-        if tok := os.environ.get("BEEHERD_TOKEN"):
-            return mcp_serve(argv[1], tok)
-        if not os.environ.get("BEEHERD_CODE"):
-            sys.exit("set BEEHERD_TOKEN to your agent token (from POST /v1/join), or BEEHERD_CODE to a helper's one-time code")
-        try:
-            return mcp_serve(argv[1], helper_token(argv[1], os.environ["BEEHERD_CODE"]))
-        except urllib.error.HTTPError as e:
-            sys.exit(f"helper code refused (HTTP {e.code}); ask the agent that opened you for a new helper")
-        except (OSError, ValueError) as e:
-            sys.exit(f"cannot reach the hive: {e}")
+        return mcp_serve(argv[1], agent_token(argv[1]))
+    if argv[:1] == ["watch"] and len(argv) > 3 and argv[2] == "--":
+        return watch(argv[1], agent_token(argv[1]), argv[3:])
     hive = Hive(os.environ.get("BEEHERD_HOME", "data"))
     try:
         if argv[:1] == ["init"] and len(argv) == 2:
