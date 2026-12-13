@@ -33,8 +33,23 @@ function marks(e) {
     ? `${r.agent} ${T.unread} (~${r.next_read.slice(11)} UTC)` : `${r.agent} ${T[r.state]}`).join(" · ");
 }
 
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
+  if (r.ok) { $("msg").textContent = ""; refresh(); return true; }
+  $("msg").textContent = `${T.failed}: ${(await r.json()).error}`;
+  return false;
+}
+
+function button(label, onclick) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "small"; b.textContent = label; b.onclick = onclick;
+  return b;
+}
+
+const pin = (channel, n, on) => api(`/v1/channels/${encodeURIComponent(channel)}/pins`, { n, pin: on });
+
 function render(d) {
-  for (const id of ["now", "flow", "queue"]) $(id).replaceChildren();
+  for (const id of ["now", "flow", "queue", "pins"]) $(id).replaceChildren();
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}${c.responder ? ` (${T.responder} ${c.responder})` : ""}`]));
   options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
   $("say").hidden = false;
@@ -44,8 +59,18 @@ function render(d) {
   }
   for (const e of [...d.flow].reverse()) {
     li($("flow"), `${e.from}${e.owner ? ` (${T.owner})` : ""} → ${e.to}`, `${e.time} UTC · #${e.channel} · ${e.status}`, e.text);
-    if (e.reads && e.reads.length) { const s = document.createElement("small"); s.className = "reads"; s.textContent = marks(e); $("flow").lastChild.append(s); }
+    if (e.reads && e.reads.length) {
+      const s = document.createElement("small"); s.className = "reads";
+      s.textContent = marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : ""); $("flow").lastChild.append(s);
+    }
+    const pinned = d.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
+    if (!pinned) $("flow").lastChild.append(" ", button(T.pin, () => pin(e.channel, e.n, true)));
   }
+  for (const c of d.channels) for (const p of c.pinned) {
+    li($("pins"), `#${c.name} · ${p.n} · ${p.from}`, "", p.text);
+    $("pins").lastChild.append(button(T.unpin, () => pin(c.name, p.n, false)));
+  }
+  if (!d.channels.some((c) => c.pinned.length)) li($("pins"), T.no_pins, "");
   for (const e of d.queue) li($("queue"), `${e.from} · #${e.channel}`, e.time + " UTC", e.text);
   if (!d.queue.length) li($("queue"), T.empty, "");
 }
@@ -66,11 +91,8 @@ $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("say-text").value.trim();
   if (!text) return;
-  const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
-    method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
-    body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
-  if (r.ok) { $("say-text").value = ""; $("msg").textContent = ""; refresh(); }
-  else $("msg").textContent = `${T.failed}: ${(await r.json()).error}`;
+  if (await api(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, { to: $("say-to").value, status: "request", text }))
+    $("say-text").value = "";
 });
 loadText().then(refresh);
 setInterval(refresh, 15000);

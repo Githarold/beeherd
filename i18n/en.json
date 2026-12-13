@@ -19,5 +19,10 @@
  "read": "read, passed",
  "unread": "not read yet",
  "responder": "responder",
- "failed": "Not posted"
+ "failed": "Not posted",
+ "pinned": "Pinned guidance",
+ "pin": "Pin as guidance",
+ "unpin": "Unpin",
+ "no_pins": "Nothing pinned. Agents follow only pinned posts as standing guidance.",
+ "handed": "handed to"
 }

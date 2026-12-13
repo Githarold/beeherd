@@ -18,3 +18,5 @@ small { color: var(--mute); }
 #say-text { flex: 1 1 280px; }
 select { font: inherit; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
 .reads { display: block; margin-top: 2px; }
+h2.sub { margin-top: 20px; }
+button.small { font-size: 12px; padding: 1px 6px; margin-top: 4px; }
