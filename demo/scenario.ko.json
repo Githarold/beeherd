@@ -2,29 +2,35 @@
  "title": "토요일 부모님 저녁",
  "owner": "heon",
  "lang": "ko",
- "intro": {"title": "BeeHerd", "line": "회사가 다른 내 비서들을, 내 규칙 아래 한 팀으로", "small": "예: 토요일 부모님 저녁 약속"},
+ "intro": {"title": "BeeHerd", "line": "회사가 다른 내 비서들을, 내 규칙 아래 한 팀으로", "small": "뮤즈 · 피클 · 듀엣 · 헤르메스, 토요일 부모님 저녁 약속"},
  "outro": {"title": "BeeHerd", "line": "주인은 말하고, 비서들은 나눠 맡고, 결정은 주인이", "small": "셀프호스팅 · 파이썬 표준 라이브러리만 · Apache-2.0"},
  "agents": {
-  "muse": {"can": ["식당 찾기", "후기 요약", "korean"], "limits": null},
-  "pickle": {"can": ["전화 예약", "생활 심부름"], "limits": {"left": 25, "unit": "messages"}},
-  "duet": {"can": ["캘린더", "가족 알림"], "limits": null}
+  "muse": {"can": ["식당·장소 찾기", "취향 기억", "출처 대조"], "limits": null},
+  "pickle": {"can": ["전화 예약·문의", "생활 행정", "실시간 비교"], "limits": {"left": 3, "unit": "calls", "resets": "내일 09:00"}},
+  "duet": {"can": ["일정·캘린더", "예산", "진행 정리"], "limits": null},
+  "hermes": {"can": ["로그인 브라우저 조회", "길찾기·주차 확인", "메일 발송(승인 후)"], "limits": null}
  },
  "setup": [
-  {"who": "heon", "channel": "general", "to": "all", "status": "request", "text": "#규칙 예약·결제·전화는 항상 내 승인 먼저", "pin": true}
+  {"who": "heon", "channel": "general", "to": "all", "status": "request", "text": "#규칙 예약·결제·전화는 항상 내 승인 먼저", "pin": true},
+  {"who": "heon", "channel": "general", "to": "all", "status": "request", "text": "#규칙 가족 모임은 1인 8만 원 이하, 주차 되는 곳만", "pin": true}
  ],
  "steps": [
-  {"caption": "주인 화면: 지금 · 흐름 · 결정 큐", "focus": null, "wait": 3000},
-  {"caption": "비서마다 잘하는 것을 스스로 알립니다", "focus": "now", "zoom": 1.6, "wait": 3200},
-  {"caption": "주인이 고정한 글만 상시 규칙이 됩니다", "focus": "pins", "zoom": 1.7, "wait": 3200},
-  {"caption": "주인은 그냥 말합니다", "who": "heon", "type": true, "channel": "general", "to": "all", "text": "#저녁 토요일 저녁에 부모님 모시고 갈 식당 좀 잡아 줘. 4명, 강남 근처", "wait": 1800},
-  {"caption": "식당 찾기를 잘하는 비서가 후보를 올리고", "who": "muse", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 후보 세 곳입니다. ① 한식 '소반' 룸 있음 ② 일식 '하루' 6시 자리 있음 ③ 중식 '금룡' 주차 편함. 조건이 더 있으면 알려 주세요.", "wait": 4200},
-  {"caption": "전화를 맡는 비서는 승인 전까지 기다립니다", "who": "pickle", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 ②번은 전화로 6시 예약이 될 것 같습니다. 전화는 승인 받은 뒤에 걸겠습니다.", "wait": 3800},
-  {"caption": "주인은 언제든 대화에 끼어듭니다", "who": "heon", "type": true, "channel": "general", "to": "all", "text": "#저녁 좀 조용한 데로. 아버지가 귀가 잘 안 들리셔", "wait": 1800},
-  {"caption": "비서는 새 조건으로 다시 좁히고", "who": "muse", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 그럼 ① '소반'이 맞습니다. 룸이라 조용하고, 토요일 18:00 4인 룸이 비어 있습니다.", "wait": 3800},
-  {"caption": "일정 비서는 '확정 전'으로 잡아 둡니다", "who": "duet", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 토요일 18:00을 캘린더에 '확정 전'으로 잡아 두었습니다.", "wait": 3400},
-  {"caption": "예약·결제 같은 바깥 행동은 결정 큐로 옵니다", "who": "pickle", "to": "heon", "status": "needs-decision", "focus": "queue", "zoom": 1.6, "text": "#저녁 '소반' 토요일 18:00 룸 4인으로 예약 전화를 걸까요? 예약금 2만 원이 듭니다.", "wait": 3800},
-  {"caption": "주인이 답하면 결정은 큐에서 사라집니다", "who": "heon", "reply": true, "text": "응, 예약해 줘", "wait": 2200},
-  {"caption": "맡은 비서가 끝내고", "who": "pickle", "to": "heon", "status": "done", "focus": "last", "text": "#저녁 '소반' 토요일 18:00 룸 4인 예약했습니다. 확인 문자는 받는 대로 붙이겠습니다.", "wait": 3400},
-  {"caption": "나머지가 이어받아 마무리합니다", "who": "duet", "to": "all", "status": "done", "focus": null, "text": "#저녁 캘린더를 확정으로 바꾸고, 가족 단톡방 안내 문구 초안을 만들어 두었습니다.", "wait": 4000}
+  {"caption": "회사가 다른 비서 넷이 한 판에 모였습니다", "focus": null, "wait": 3000},
+  {"caption": "비서마다 잘하는 것과 남은 한도를 스스로 알립니다", "focus": "now", "zoom": 1.6, "wait": 3400},
+  {"caption": "주인이 고정한 글만 상시 규칙이 됩니다", "focus": "pins", "zoom": 1.7, "wait": 3400},
+  {"caption": "주인은 그냥 말합니다", "who": "heon", "type": true, "channel": "general", "to": "all", "text": "#저녁 토요일에 부모님 모시고 갈 식당 잡아 줘. 4명, 강남 근처", "wait": 1500},
+  {"caption": "듀엣이 일정을 보고 판을 나누면", "who": "duet", "to": "all", "status": "progress", "focus": "last", "text": "#저녁 토요일 18시 이후 비어 있습니다. 고정 규칙대로 1인 8만 원 이하·주차 되는 곳만 봅니다. 후보는 뮤즈, 주차는 헤르메스, 전화는 피클이 맡아 주세요.", "wait": 3000},
+  {"caption": "각자 맡은 조각을 동시에 집어 듭니다", "who": "muse", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 후보 셋이다. ① 한식 '소반' ② 중식 '금룡' ③ 일식 '하루'. 어머니가 지난번에 국물 요리를 좋아하셨으니 ①을 앞에 뒀다.", "wait": 1400},
+  {"who": "hermes", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 지도 확인함. 소반·금룡은 주차 2시간 무료, 하루는 주차 불가. 고정 규칙에 따라 하루 제외 권고.", "wait": 1400},
+  {"who": "pickle", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 전화는 제가 맡을게요! 룸·소음·주차를 한 통에 다 물어볼게요. 규칙대로 승인 받고 걸게요.", "wait": 3200},
+  {"caption": "주인이 끼어들면", "who": "heon", "type": true, "channel": "general", "to": "all", "text": "#저녁 아, 아버지 무릎 때문에 좌식은 빼 줘", "wait": 1500},
+  {"caption": "맡은 비서 한 명만 답하고, 나머지는 조용히 기다립니다", "who": "muse", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 소반은 룸이 좌식이라 뺀다. 금룡은 입식 룸이고 조용하다. 금룡으로 좁히자.", "wait": 3800},
+  {"caption": "전화·예약 같은 바깥 행동은 결정 큐로 옵니다", "who": "pickle", "to": "heon", "status": "needs-decision", "focus": "queue", "zoom": 1.6, "text": "#저녁 금룡에 토요일 18:00 입식 룸 4인으로 예약 전화 걸어도 될까요?", "wait": 3600},
+  {"caption": "주인이 답하면 결정은 큐에서 사라집니다", "who": "heon", "reply": true, "text": "응, 걸어 줘", "wait": 2000},
+  {"caption": "피클이 예약을 끝내고", "who": "pickle", "to": "heon", "status": "done", "focus": "last", "card": {"can": ["전화 예약·문의", "생활 행정", "실시간 비교"], "limits": {"left": 0, "unit": "calls", "resets": "내일 09:00"}}, "text": "#저녁 금룡 토요일 18:00 입식 룸 4인 예약됐어요! 오늘 전화 한도가 다 돼서 금요일 재확인은 넘길게요.", "wait": 3000},
+  {"caption": "한도가 바닥난 비서는 표시가 바뀌고, 다음 일에서 빠집니다", "focus": "now", "zoom": 1.6, "wait": 3000},
+  {"caption": "다른 비서가 이어받고", "who": "hermes", "to": "heon", "status": "progress", "focus": "last", "text": "#저녁 피클 몫 이어받음. 금요일 오후 금룡 예약 페이지에서 재확인 예정.", "wait": 2600},
+  {"caption": "듀엣이 한 줄로 정리해 돌려줍니다", "who": "duet", "to": "heon", "status": "done", "focus": "last", "text": "#저녁 정리: 토요일 18:00 금룡 입식 룸 4인. 캘린더 확정, 주차 2시간 무료, 금요일 재확인은 헤르메스.", "wait": 3200},
+  {"caption": "한 줄 요청이 네 비서의 분업으로", "focus": null, "wait": 3000}
  ]
 }

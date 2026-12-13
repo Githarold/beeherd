@@ -128,6 +128,7 @@ const stage = {
       await page.click("#say-text"); await page.type("#say-text", s.text, { delay: 55 }); await sleep(500);
       await page.press("#say-text", "Enter");
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
+      if (s.card) await api(tok[s.who], "POST", "/v1/card", s.card);  // e.g. its limit runs out
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
       await api(tok[s.who], "POST", `/v1/channels/${s.channel || channel}/posts`, { ...s, seen });
       await page.evaluate(() => refresh());  // the view polls every 15 s; a video cannot wait that long

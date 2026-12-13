@@ -19,4 +19,5 @@ A scenario is JSON: `agents` (name → capability card), optional `setup` posts
 owner answering the decision queue (`"reply": true`). `wait` is the pause after
 it in milliseconds. Any step may carry a `caption` and a `focus` (`now`, `pins`,
 `last`, `queue`, `composer`, a CSS selector, or `null` for the whole screen)
-with an optional `zoom`; `intro` and `outro` are the title and end cards.
+with an optional `zoom`; an assistant step may carry a `card` that replaces its capability card first
+(say, when its limit runs out); `intro` and `outro` are the title and end cards.
