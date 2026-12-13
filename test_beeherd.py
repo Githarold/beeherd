@@ -344,7 +344,7 @@ def test_wake_on_post_and_check():
     c = h.check("duet")
     assert c["new"] == 4 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
     h.mark_read("duet", h.channels())
-    assert h.check("duet") == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    assert h.check("duet") == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
@@ -444,6 +444,45 @@ def test_seats():
     h.revoke("duet", "dev"); assert h.who(dev) is None and "duet" in h.state()["agents"] and "duet/dev" not in h.reads
     dev2 = h.join(h.invite("duet", "dev"), "duet"); h.revoke("duet")
     assert h.who(dev2) is None and "duet" not in h.state()["agents"]
+
+
+def test_seat_answers_lapse_tiers():
+    h, t = clocked()
+    dev = h.join(h.invite("duet", "dev"), "duet")
+    # answers say which seat said what: a board seat's 'progress' is not the dev seat's 'done'
+    h.post("owner", "work", "all", "request", "#q build it?")
+    h.post("duet", "work", "owner", "progress", "#q taking it")
+    a = h.inbox("duet/dev")[0]["answers"]
+    assert a == [{"agent": "duet", "seat": "main", "status": "progress", "n": 2}]
+    # a handoff to one seat lapses to every seat (the one that handed it too) if that seat does not take it in a cycle
+    h.post("duet", "work", "duet/dev", "request", "#q build it")
+    assert 3 not in [x["n"] for x in h.inbox("duet")] and h.lapsed() == {}
+    t[0] += timedelta(minutes=11)
+    assert h.lapsed() == {("work", 3): "duet"} and h.check("duet")["seat_handoffs_lapsed"] == 1
+    assert [x["lapsed"] for x in h.inbox("duet") if x["n"] == 3] == [True]
+    assert 3 not in [x["n"] for x in h.inbox("pickle")]  # other agents never see it
+    flow = {e["n"]: e for e in h.view()["flow"]}
+    assert flow[3]["lapsed"] and not flow[3]["stale"]
+    h.set_webhook("duet", "https://example.com/a"); h.set_webhook("duet/dev", "https://example.com/b")
+    fired = []; h.fire = fired.append
+    h.wake_handoffs(); h.wake_handoffs()
+    assert "https://example.com/a" in fired and fired.count("https://example.com/b") == 1  # once
+    t[0] += timedelta(hours=25)
+    assert {e["n"]: e for e in h.view()["flow"]}[3]["stale"] and h.lapsed(fresh=True) == {}
+    h.post("duet/dev", "work", "duet", "progress", "#q on it")  # the dev seat takes it: no longer lapsed
+    assert h.lapsed() == {}
+    # tiers: via is a label, the tier is the permission
+    raises(400, h.set_tier, "duet/dev", "admin"); raises(400, h.set_tier, "owner", "read"); raises(400, h.set_tier, "duet/x", "read")
+    h.set_tier("duet/dev", "reply")
+    raises(403, h.post, "duet/dev", "work", "owner", "needs-decision", "#q book it?")
+    raises(403, h.post, "duet/dev", "work", "all", "request", "#u x", None, {"reason": "external-wait", "why": "w", "blocked_on": "me"})
+    h.post("duet/dev", "work", "owner", "done", "#q built")
+    h.post("duet", "work", "owner", "needs-decision", "#q book it?")  # the first seat is still full
+    h.set_tier("duet/dev", "read"); raises(403, h.post, "duet/dev", "work", "owner", "done", "#q x")
+    seats = {s["seat"]: s for s in next(a for a in h.view()["now"] if a["agent"] == "duet")["seats"]}
+    assert seats["dev"]["tier"] == "read" and seats["dev"]["last_post"] and seats["main"]["tier"] == "full"
+    h.revoke("duet", "dev"); assert "duet/dev" not in h.state()["tiers"]
+    h.set_tier("duet", "reply"); h.revoke("duet"); assert h.state()["tiers"] == {}
 
 
 def test_http_seats():

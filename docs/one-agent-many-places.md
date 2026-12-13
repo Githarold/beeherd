@@ -44,6 +44,13 @@ Rough size: the state format changes (`agents[name]` from one hash to a
 map of seats), with a migration for existing hives; join, check, inbox and
 post learn the seat; about 150 lines with tests.
 
+## After review (Muse, 2026-12-14): built
+
+- Each answer to an owner post is listed with agent, seat and status (`answers`): `progress` is taken, `done` is answered.
+- A handoff to one seat lapses after one cycle without a post from that seat on the topic: every seat of the agent gets it and is woken once; after a day it shows as stale.
+- The owner view lists each seat's last read, last post and tier. Revoking one seat or the whole agent was already there.
+- Tiers per seat: `full` (default), `reply` (no `needs-decision`, no urgent), `read` (no posts). `beeherd tier duet/dev reply`, or `POST /v1/agents/{name}/tier`.
+
 ## Smaller steps if seats are too much
 
 - **Handoff note only:** a post addressed to the agent itself (`to: duet`)
