@@ -31,8 +31,10 @@ def test_join():
     tok = h.join(code, "duet")
     assert h.who(tok) == "duet" and h.who("bh_x") is None
     raises(403, h.join, code, "pickle")  # one use
-    raises(409, h.join, h.invite(), "duet")  # name taken
-    raises(400, h.join, h.invite(), "all")
+    c2 = h.invite()
+    raises(409, h.join, c2, "duet")  # name taken
+    raises(400, h.join, c2, "all")
+    assert h.who(h.join(c2, "muse")) == "muse"  # refused joins left the code unused
     assert "bh_" not in (h.home / "state.json").read_text()  # hashes only
     t = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
     h2 = bh.Hive(tempfile.mkdtemp(), clock=lambda: t[0]); h2.init("o")
@@ -101,6 +103,7 @@ def test_manifest():
     auth = {(e["method"], e["path"]): e["auth"] for e in m["endpoints"]}
     assert auth[("POST", "/v1/join")] == "public" and auth[("GET", "/v1/inbox")] == "bearer" and auth[("GET", "/v1/view")] == "owner"
     assert "private channel" in bh.join_text(m)
+    assert "GET /v1/inbox" in bh.join_text(m) and '"seen": 41' in bh.join_text(m)  # join.txt alone is enough to start
 
 
 def test_http():
