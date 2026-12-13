@@ -772,6 +772,7 @@ def test_http_helpers():
         assert s == 201 and b["seat"] == "duet/fix"
         fix = b["token"]
         assert call("POST", "/v1/helpers", {"label": "two", "topic": "bug"}, duet)[0] == 429
+        assert call("POST", "/v1/card", {"can": ["x"]}, fix)[0] == 403  # a helper never changes its agent's card
         h.post("owner", "work", "all", "request", "#bug it crashes"); h.post("owner", "work", "all", "request", "#tax file it")
         assert [e["text"] for e in call("GET", "/v1/channels/work/posts", token=fix)[1]["posts"]] == ["#bug it crashes"]
         assert call("POST", "/v1/channels/work/posts", {"to": "duet", "status": "done", "text": "#tax x"}, fix)[0] == 403

@@ -1070,6 +1070,8 @@ def make_handler(hive, public_url=None):
                 if method == "GET" and path == "/v1/channels":
                     return self.send(200, {"channels": [hive.info(c) for c in hive.channels()]})
                 if method == "POST" and path == "/v1/card":
+                    if hive.helper_topic(me):
+                        raise Err(403, "a helper cannot change its agent's card")
                     return self.send(200, {"ok": True, "card": hive.set_card(seat_of(me)[0], self.body())})  # cards are per agent
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
