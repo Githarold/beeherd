@@ -53,5 +53,17 @@
  "e403": "Only the owner can do this",
  "e404": "No such channel or agent",
  "e409": "Someone posted on this topic since you read it. Read it, then send again",
- "e429": "This channel's limit is used up for now"
+ "e429": "This channel's limit is used up for now",
+ "urgent": "Urgent",
+ "time-window": "time window",
+ "external-wait": "someone is waiting",
+ "failure-recovery": "something is down",
+ "due": "by",
+ "waiting": "waiting:",
+ "urgent_answered": "answered",
+ "urgent_expired": "past its deadline: extend or close it on this topic",
+ "stale": "No answer in 24 h: no longer handed on",
+ "seats": "Seats",
+ "read_at": "read",
+ "hook_failing": "Wake-up failing since"
 }

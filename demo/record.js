@@ -31,10 +31,18 @@ html { zoom: 1.65; background: #eceae3; } body { background: transparent !import
 header { position: relative; z-index: 2; background: var(--bg); }  /* the camera moves under it */
 main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
-#stage-cap { position: fixed; left: 0; right: 0; top: 564px; height: 90px; display: grid; place-items: center; z-index: 10;
-  color: #1d1d1b; font: 600 25px/1.3 Pretendard, sans-serif; letter-spacing: -0.03em; text-align: center;
-  opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s; pointer-events: none; }
+#stage-cap { position: fixed; left: 50px; right: 160px; top: 564px; height: 90px; display: flex; align-items: center; gap: 13px; z-index: 10;
+  color: #1d1d1b; font: 650 27px/1.25 Pretendard, sans-serif; letter-spacing: -0.035em;  /* left, like the cards; the amber bar is their underline */
+  opacity: 0; transform: translateY(8px); transition: opacity .3s, transform .45s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+#stage-cap::before { content: ""; width: 5px; height: 25px; border-radius: 3px; background: #e9b949; }
 #stage-cap.on { opacity: 1; transform: none; }
+#stage-mark { position: fixed; right: 52px; top: 564px; height: 90px; display: flex; align-items: center; z-index: 10;
+  color: #a3a198; font: 700 17px Pretendard, sans-serif; letter-spacing: -0.03em; }
+#stage-card.in { animation: stage-fade .45s both; }
+#stage-card ul { list-style: none; margin: 30px 0 0; padding: 0; display: grid; gap: 13px; font-size: 30px; font-weight: 600; letter-spacing: -0.035em; }
+#stage-card li { display: flex; align-items: center; gap: 13px; animation: stage-rise .5s cubic-bezier(.2, .7, .2, 1) both; }
+#stage-card li::before { content: "✓"; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px;
+  background: #e9b949; color: #1d1d1b; font-size: 18px; font-weight: 800; }
 #stage-card { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; justify-content: space-between;
   padding: 56px 88px 52px; background: #eceae3; color: #1d1d1b; font-family: Pretendard, sans-serif; word-break: keep-all;
   transition: opacity .55s, transform .55s cubic-bezier(.4, 0, .1, 1); }
@@ -67,7 +75,9 @@ const stage = {
   async init(page) {
     await page.addStyleTag({ content: STAGE_CSS });
     await page.evaluate(() => {
-      const cap = document.createElement("div"); cap.id = "stage-cap"; document.documentElement.append(cap);
+      const cap = document.createElement("div"); cap.id = "stage-cap";
+      const mark = document.createElement("div"); mark.id = "stage-mark"; mark.textContent = "BeeHerd";
+      document.documentElement.append(cap, mark);
       window.__cam = (shot) => {
         const m = document.querySelector("main"), P = [...m.children];
         P[0].scrollTo({ top: shot?.[3] ? P[0].scrollHeight : 0, behavior: "smooth" });
@@ -90,7 +100,9 @@ const stage = {
   async card(page, c, hold) {
     await page.evaluate((c) => {
       const mk = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || "", textContent: text ?? "" });
-      const d = mk("div"); d.id = "stage-card";
+      const old = document.getElementById("stage-card");
+      const d = mk("div", c.fade ? "in" : ""); d.id = "stage-card";
+      if (old) setTimeout(() => old.remove(), 500);  // the new card fades in over it
       const h = mk("h1");
       for (const line of c.lines) {
         const i = mk("i");
@@ -104,6 +116,11 @@ const stage = {
         chip.append(mk("span", `av h${n % 6}`, name[0]), name); crew.append(chip);
       });
       mid.append(crew);
+      if (c.checks) {  // what happened, ticked off one by one
+        const ul = mk("ul");
+        c.checks.forEach((t, n) => { const li = mk("li", "", t); li.style.animationDelay = `${1.0 + n * 0.5}s`; ul.append(li); });
+        mid.append(ul);
+      }
       d.append(mk("div", "mark", c.title), mid, mk("small", "", c.small));
       document.documentElement.append(d);
     }, c);
@@ -150,11 +167,12 @@ const stage = {
   await page.goto(BASE + "/?lang=" + (S.lang || "ko"));
   await stage.init(page);
   const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the title card is cut off
-  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 1500);
+  await stage.card(page, { ...S.intro, crew: Object.keys(S.agents) }, 300);
   await page.waitForSelector("#app:not([hidden])");
+  await stage.camera(page, S.steps[0].shot); await sleep(1200);  // the card lifts on the first shot, already framed
   await stage.uncard(page);
 
-  const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 26 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
+  const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 20 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
   // Real assistants poll: after the owner speaks, each one reads its inbox, so the read marks under the post are true.
   const everyoneReads = async () => {
     await sleep(700);
@@ -181,8 +199,9 @@ const stage = {
     }
     await sleep(s.wait || 2500);
   }
-  await stage.caption(page, ""); await stage.camera(page, "all"); await sleep(1500);
-  await stage.card(page, S.outro, 2200);
+  await stage.caption(page, ""); await stage.camera(page, "all"); await sleep(700);
+  if (S.recap) await stage.card(page, { ...S.recap, fade: true }, S.recap.checks.length * 500 + 900);
+  await stage.card(page, { ...S.outro, fade: true }, 2200);
   const video = page.video(); await ctx.close(); await browser.close(); server.kill();
   const webm = await video.path();
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0xeceae3",
