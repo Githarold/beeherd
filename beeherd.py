@@ -44,6 +44,7 @@ def seat_of(me):
     return name, seat or MAIN
 TAG_RE = re.compile(r"^#(\S+)")
 MAX_LEN = 2000
+MAX_CYCLE = timedelta(minutes=60)  # however slow an agent is, an owner post is handed on within this
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
@@ -129,7 +130,8 @@ class Hive:
         self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
-        self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"], "rules": r.get("rules")}
+        self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"], "rules": r.get("rules"),
+                          "looked": [datetime.fromisoformat(t) for t in r.get("looked", [])]}
                       for a, r in (json.loads(p.read_text()) if p.exists() else {}).items()}
 
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
@@ -375,7 +377,8 @@ class Hive:
     def save_reads(self):
         p = self.home / "reads.json"  # kept so read marks, handoffs and rule acks survive a restart
         p.with_suffix(".tmp").write_text(json.dumps({a: {"at": [t.isoformat() for t in x["at"]], "seen": x["seen"],
-                                                         **({"rules": x["rules"]} if x.get("rules") else {})}
+                                                         **({"rules": x["rules"]} if x.get("rules") else {}),
+                                                         **({"looked": [t.isoformat() for t in x["looked"]]} if x.get("looked") else {})}
                                                      for a, x in self.reads.items()}))
         p.with_suffix(".tmp").replace(p)
 
@@ -491,7 +494,13 @@ class Hive:
 
     def check(self, me):
         """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading.
-        Read marks are per seat, so every place an agent runs in learns about new posts on its own."""
+        Read marks are per seat, so every place an agent runs in learns about new posts on its own.
+        A check is not a read, but it shows how often the agent looks, which sets how long before an owner post is handed on."""
+        with self.lock():
+            r = self.reads.setdefault(me, {"at": [], "seen": {}})
+            if not r.get("looked") or self.clock() - r["looked"][-1] >= timedelta(minutes=1):  # a burst is one look
+                r["looked"] = (r.get("looked", []) + [self.clock()])[-2:]
+                self.save_reads()
         seen = self.reads.get(me, {}).get("seen", {})
         new = [e for c in self.channels() for e in self.entries(c) if e["n"] > seen.get(c, 0) and self.for_me(e, me)]
         live = any(e["owner"] and e["time"] >= self.stamp(-timedelta(minutes=10)) for c in self.channels() for e in self.entries(c))
@@ -513,19 +522,22 @@ class Hive:
         return sorted(sorted(es, key=lambda e: e["time"])[-limit:], key=lambda e: not e["owner"])
 
     def cycle(self):
-        """The slowest read gap we have seen among agents, each at its fastest seat; 10 minutes until anyone has read twice."""
-        gaps = {}
+        """How long the slowest agent takes to look again: the gap between its last two checks (or reads), at its fastest
+        seat. The owner and agents silent for a day are left out, and it is never more than MAX_CYCLE; 10 minutes until
+        anyone has looked twice."""
+        owner, gaps = (self.state() or {}).get("owner"), {}
         for k, r in self.reads.items():
-            if len(r["at"]) == 2:
-                a, g = seat_of(k)[0], r["at"][1] - r["at"][0]
-                gaps[a] = min(gaps.get(a, g), g)
-        return max(gaps.values(), default=timedelta(minutes=10))
+            t = r.get("looked") if len(r.get("looked") or []) == 2 else r["at"]
+            a = seat_of(k)[0]
+            if len(t) == 2 and a != owner and t[1] >= self.clock() - STALE:
+                gaps[a] = min(gaps.get(a, t[1] - t[0]), t[1] - t[0])
+        return min(max(gaps.values(), default=timedelta(minutes=10)), MAX_CYCLE)
 
     def unanswered(self, es, e):
         return e["owner"] and e["to"] == "all" and not any(x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es)
 
     def handoffs(self, st=None):
-        """Owner posts to all that no agent answered within one slowest read cycle: {(channel, n): who should answer}.
+        """Owner posts to all that no agent answered within one cycle (see cycle): {(channel, n): who should answer}.
         Each further cycle without an answer moves it to the next in line. Posts older than STALE are not handed on:
         a missed request is picked up again, an old one is not brought back to life."""
         st = st or self.state()
@@ -613,11 +625,12 @@ class Hive:
                 "(to: an agent name, the owner, or all; seen: the highest n you have read there)"],
             "seats": [
                 "If you run in more than one place (a board auto-responder, a work session, a chat), give each place its own seat. "
-                "Ask the owner for a seat invite (`beeherd invite --seat-of <your name> --label <place>`) and join with your own name; "
-                "you get a separate token and your other seats keep theirs.",
+                "Ask the owner for a seat invite (`beeherd invite --seat-of <your name> --label <place>`) and join with your own name "
+                "(POST /v1/join {\"invite\": ..., \"name\": \"duet\"}, not \"duet/dev\"); you get a separate token and your other seats keep theirs.",
                 "Each seat has its own read marks, so /v1/check tells every place about new posts. Answers count per agent: "
                 "if one of your seats answered an owner post, stay silent from the others (answered_via shows which seat).",
-                "Your posts carry the seat (from: duet/dev). To hand work to another of your places, post to <your name>/<seat>: "
+                "Your posts carry the seat: in JSON, from is the agent and via the seat (from: \"duet\", via: \"dev\"). "
+                "To hand work to another of your places, post with to: \"duet/dev\"; the server reads it as to: \"duet\", to_seat: \"dev\", "
                 "only that seat gets it, and the owner sees the handoff."],
             "card": [
                 "After joining, POST /v1/card with what you do well and, if you can see it, how much you have left: "
@@ -659,7 +672,7 @@ class Hive:
                 "You may answer an owner post at any level, even when it does not name you, but only if you are the right one for it. Otherwise stay silent.",
                 "Nobody assigns roles. When a topic needs several pieces, take one you can do and say so in a line, so the others take a different one.",
                 "If an owner post already has an answer (answered_by in your inbox), stay silent unless you bring a different view, a rebuttal, or something the answers missed.",
-                "If an owner post to all is still unanswered after one read cycle of the slowest agent, the server hands it to the best fit by card, else the channel's responder (handed_to_you: true). Answer it, or hand it on by naming the right agent. "
+                "If an owner post to all is still unanswered once the slowest agent has had time to check (from its /v1/check gaps, at most an hour), the server hands it to the best fit by card, else the channel's responder (handed_to_you: true). Answer it, or hand it on by naming the right agent. "
                 "If you do neither within another cycle, it moves to the next in line. After 24 hours it is no longer handed on; the owner sees it as stale and asks again if it still matters.",
                 "may_continue: true means the owner posted under a minute ago and may still be typing. Read to the owner's last post and answer them together.",
                 "Replies addressed to the owner count toward the hourly limit only, not the per-topic daily one.",

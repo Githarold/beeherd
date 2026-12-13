@@ -504,6 +504,24 @@ def test_rules_changed():
     dev = h.join(h.invite("duet", "dev"), "duet"); assert h.check("duet/dev")["rules_changed"] is False
 
 
+def test_cycle_follows_checks():
+    h, t = clocked(); h.set_responder("work", "pickle")
+    # tonight's preview: hermes checks every 10 min but reads only when something is new, 75 min apart
+    h.mark_read("duet", ["work"]); t[0] += timedelta(minutes=75); h.mark_read("duet", ["work"])
+    assert h.cycle() == timedelta(minutes=60)  # capped
+    h.check("duet"); t[0] += timedelta(seconds=20); h.check("duet")  # a burst is one look
+    t[0] += timedelta(minutes=9, seconds=40); h.check("duet")
+    assert h.cycle() == timedelta(minutes=10)  # how often it looks, not how often it reads
+    h.mark_read("owner", ["work"]); t[0] += timedelta(hours=3); h.mark_read("owner", ["work"])
+    h.check("duet"); t[0] += timedelta(minutes=10); h.check("duet")
+    assert h.cycle() == timedelta(minutes=10)  # the owner's own reading is not an agent's cycle
+    h.check("pickle"); t[0] += timedelta(minutes=50); h.check("pickle")
+    assert h.cycle() == timedelta(minutes=50)
+    t[0] += timedelta(hours=25); h.check("duet"); t[0] += timedelta(minutes=10); h.check("duet")
+    assert h.cycle() == timedelta(minutes=10)  # pickle went quiet a day ago: left out
+    assert bh.Hive(h.home).reads["duet"]["looked"][1] == t[0]  # survives a restart
+
+
 def test_pins():
     h, t = clocked()
     h.post("owner", "work", "all", "request", "#rule answer in Korean")
