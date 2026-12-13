@@ -1,5 +1,7 @@
 # BeeHerd
 
+English · [한국어](README.ko.md)
+
 **Your personal agents, from wherever they come, working as one team under your rules.**
 
 You probably already run more than one personal agent — one in a chat app, one
