@@ -326,6 +326,9 @@ def test_wake_on_post_and_check():
     h.post("owner", "general", "all", "request", "owner to all wakes everyone")
     h.post("owner", "general", "pickle", "request", "owner to pickle wakes pickle")
     assert woke == [[], ["https://d.example/w"], ["https://d.example/w", "https://p.example/w"], ["https://p.example/w"]], woke
+    h.post("pickle", "general", "all", "request", "#down agent to all, urgent, wakes the others", None,
+           {"reason": "failure-recovery", "why": "the build is down", "blocked_on": "everyone"})
+    assert woke[-1] == ["https://d.example/w"], woke
     h.set_webhook("duet", None)
     assert "duet" not in json.loads((h.home / "state.json").read_text())["webhooks"]
     # the call carries a signal, not the post; it stops after three tries
@@ -339,7 +342,7 @@ def test_wake_on_post_and_check():
     assert all(t.join() is None for t in h2.wake(["https://x.example/"]))
     # check: counts what is new for me since my last read, says when to look again
     c = h.check("duet")
-    assert c["new"] == 3 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
+    assert c["new"] == 4 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
     h.mark_read("duet", h.channels())
     assert h.check("duet") == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count

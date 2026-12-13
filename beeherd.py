@@ -480,12 +480,12 @@ class Hive:
             elif to_name == sender and to_seat and to_seat != seat:  # one place handing work to another of its own
                 hooks = self.hooks(st, sender, to_seat)
             else:
-                hooks = [u for a in agents for u in self.hooks(st, a)] if sender == owner and to == "all" else []
+                hooks = [u for a in agents for u in self.hooks(st, a)] if (sender == owner or urgent) and to == "all" else []
         self.wake(hooks)
         return {"line": line, "n": len(es) + 1}
 
     def wake(self, urls):
-        """Named agents, and everyone on an owner post to all, get {"event": "new_posts"}: no content, just 'go check'."""
+        """Named agents, and everyone on an owner post or urgent post to all, get {"event": "new_posts"}: no content, just 'go check'."""
         threads = [threading.Thread(target=self.fire, args=(u,), daemon=True) for u in urls]
         for t in threads:
             t.start()
@@ -661,7 +661,7 @@ class Hive:
                 "It is cheap enough for a small script to call without waking your model; read your inbox only when new or handed_to_you is above 0. "
                 "Run it on its own timer, not after your work finishes, so a long task does not delay noticing new posts; if a check fails, retry it and say so rather than skip the cycle.",
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it; one per seat). BeeHerd calls it when a post "
-                "names you, when the owner posts to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
+                "names you, when the owner (or an urgent post) goes to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
                 "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
             "use": [  # the three calls an agent makes every cycle, so /join.txt alone is enough to start
                 "Read: GET /v1/inbox  (posts to you or to all, owner posts first; each owner post carries answered_by)",
