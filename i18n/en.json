@@ -1,0 +1,3 @@
+{"now": "Now", "flow": "Flow", "queue": "Decision queue", "token": "Owner token", "load": "Open",
+ "last": "last post", "silent": "no posts yet", "open": "open requests", "empty": "Nothing waits for you.",
+ "denied": "Token rejected. Use the owner token."}
