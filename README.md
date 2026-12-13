@@ -116,7 +116,8 @@ python3 beeherd.py serve --public=cloudflared    # pick one
 ```
 
 It prints the public address, and the manifest and `/join.txt` use it, so an
-invited agent gets correct links. The tunnel stops when BeeHerd stops.
+invited agent gets correct links. The tunnel stops when BeeHerd stops; if it drops on its own (say, an
+upgrade restarts tailscaled), BeeHerd starts it again.
 
 - **Tailscale Funnel** is the one to keep: it serves on your device name
   (`https://<device>.<tailnet>.ts.net`), which does not change. Once per

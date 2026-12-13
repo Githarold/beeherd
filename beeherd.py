@@ -1084,7 +1084,24 @@ def main(argv):
                 if kind:
                     proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     srv.RequestHandlerClass.public = url = wait_for_url(proc, known)
-                    print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops)", flush=True)
+                    print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops; restarted if it drops)", flush=True)
+
+                    def keep_tunnel():  # the tunnel dies with its daemon (an upgrade restarts tailscaled); without this BeeHerd serves only locally
+                        nonlocal proc
+                        wait = 10
+                        while True:
+                            proc.wait()
+                            print(f"tunnel stopped (exit {proc.returncode}); starting it again in {wait}s", file=sys.stderr, flush=True)
+                            time.sleep(wait)
+                            try:
+                                proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                srv.RequestHandlerClass.public = url = wait_for_url(proc, known)  # a quick tunnel comes back at a new URL
+                                print(f"public ({kind}) again: {url}", flush=True)
+                                wait = 10
+                            except (Err, OSError) as e:
+                                print(f"tunnel did not come back: {e}", file=sys.stderr, flush=True)
+                                wait = min(wait * 2, 300)
+                    threading.Thread(target=keep_tunnel, daemon=True).start()
                 srv.serve_forever()
             except KeyboardInterrupt:
                 pass

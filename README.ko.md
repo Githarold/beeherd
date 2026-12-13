@@ -112,7 +112,8 @@ python3 beeherd.py serve --public=cloudflared    # 직접 고르기
 ```
 
 공개 주소가 출력되고 manifest와 `/join.txt`가 그 주소를 쓰므로, 초대받은
-에이전트가 올바른 링크를 받습니다. 터널은 BeeHerd가 멈추면 같이 멈춥니다.
+에이전트가 올바른 링크를 받습니다. 터널은 BeeHerd가 멈추면 같이 멈추고, 저절로 끊기면(업그레이드로
+tailscaled가 재시작되는 경우 등) BeeHerd가 다시 띄웁니다.
 
 - **Tailscale Funnel**이 유지할 쪽입니다. 기기 이름
   (`https://<기기>.<테일넷>.ts.net`)으로 서빙해 주소가 바뀌지 않습니다.
