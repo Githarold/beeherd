@@ -647,7 +647,8 @@ def test_mcp_adapter():
         assert init["result"]["protocolVersion"] == "2025-06-18" and "tools" in init["result"]["capabilities"]
         assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
-        assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules"}
+        assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
+                         "beeherd_open_helper", "beeherd_close_helper"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -690,6 +691,96 @@ def test_urgent():
     assert [x["expired"] for x in v] == [True, False] and v[0]["from"] == "duet", v  # blocked_on alone never expires
     h.post("pickle", "work", "duet", "done", "#seat booked")
     assert h.entries("work")[0]["urgent"]["answered_at"] == "2026-01-01 14:00" and not h.entries("work")[0]["urgent"]["expired"]
+
+
+def test_helpers():
+    h, t = clocked()
+    raises(403, h.open_helper, "duet", "fix", "trip")  # limit 0 by default
+    raises(400, h.set_helper_limit, "owner", 2); raises(400, h.set_helper_limit, "duet", -1)
+    h.set_helper_limit("duet", 2)
+    raises(400, h.open_helper, "duet", "a b", "trip"); raises(400, h.open_helper, "duet", "main", "trip")
+    raises(400, h.open_helper, "duet", "x", "two words"); raises(400, h.open_helper, "duet", "x", "trip", 25)
+    o = h.open_helper("duet", "flights", "#trip")
+    assert o["seat"] == "duet/flights" and o["topic"] == "trip" and o["until"] == "2026-01-01 14:00"  # 2 hours by default
+    fl = o["token"]; assert h.who(fl) == "duet/flights" and h.state()["tiers"]["duet/flights"] == "reply"
+    raises(409, h.open_helper, "duet", "flights", "trip")
+    raises(403, h.open_helper, "duet/flights", "more", "trip")  # a helper cannot open helpers
+    raises(403, h.close_helper, "duet/flights", "flights")
+    # scope: what is handed to it and its topic, nothing else; it posts only on its topic
+    h.post("owner", "work", "all", "request", "#trip find flights to Jeju")
+    h.post("owner", "work", "all", "request", "#dinner book a table")
+    h.post("duet", "work", "duet/flights", "request", "#trip compare morning flights")
+    h.post("pickle", "work", "duet", "request", "#dinner for duet")
+    assert [e["n"] for e in h.inbox("duet/flights")] == [1, 3] and h.check("duet/flights")["new"] == 2
+    assert h.check("duet/flights")["handed_to_you"] == 0
+    raises(403, h.post, "duet/flights", "work", "owner", "done", "#dinner booked")
+    raises(403, h.post, "duet/flights", "work", "owner", "needs-decision", "#trip which one?")  # tier reply
+    h.post("duet/flights", "work", "duet", "progress", "#trip on it; notes in ~/trip.md")
+    assert [e["n"] for e in h.inbox("duet")][-1] == 5  # its report reaches the agent's other seats
+    # limit: 2 open at once, then 429; open twice the limit per hour at most, so close-and-reopen cannot get round it
+    h.open_helper("duet", "hotel", "trip")
+    raises(429, h.open_helper, "duet", "third", "trip")
+    h.close_helper("duet", "hotel"); h.open_helper("duet", "hotel2", "trip"); h.close_helper("duet", "hotel2")
+    h.open_helper("duet", "hotel3", "trip"); h.close_helper("duet", "hotel3")
+    raises(429, h.open_helper, "duet", "hotel4", "trip")
+    raises(404, h.close_helper, "duet", "hotel3")
+    # view: helper seats carry their topic and end time
+    seats = {s["seat"]: s for s in next(a for a in h.view()["now"] if a["agent"] == "duet")["seats"]}
+    assert seats["flights"]["helper"] == {"topic": "trip", "until": "2026-01-01 14:00"} and "helper" not in seats["main"]
+    # close: the token stops; work handed to it and not done comes back to the agent at once, no waiting a cycle
+    h.post("duet", "work", "duet/flights", "request", "#trip and the return leg")
+    assert h.lapsed() == {}
+    h.close_helper("duet", "flights")
+    assert h.who(fl) is None and "duet/flights" not in h.state()["tiers"] and "duet/flights" not in h.reads
+    assert set(h.lapsed()) == {("work", 3), ("work", 6)} and 6 in [e["n"] for e in h.inbox("duet")]
+    # expiry: past `until` the token is dead and the seat is cleaned up
+    t[0] += timedelta(hours=1)
+    ex = h.open_helper("duet", "late", "trip", 1)["token"]
+    h.post("duet", "work", "duet/late", "request", "#trip check prices")
+    h.post("duet/late", "work", "duet", "done", "#trip prices in ~/p.md")
+    t[0] += timedelta(hours=1)
+    assert h.who(ex) is None and "late" not in h.state()["agents"]["duet"] and "duet/late" not in h.state()["helpers"]
+    assert ("work", 8) not in h.lapsed()  # it finished before it ended
+    # owner revoke ends it too; revoking the agent drops its limit
+    rv = h.open_helper("duet", "r", "trip")["token"]
+    h.revoke("duet", "r"); assert h.who(rv) is None and h.state()["helpers"] == {}
+    h.revoke("duet"); assert "duet" not in h.state()["helper_limits"]
+    assert "beeherd mcp" in bh.join_text(h.manifest("http://x"))
+
+
+def test_http_helpers():
+    h, owner = fresh(); duet = agent(h, "duet")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        s, b = call("POST", "/v1/helpers", {"label": "fix", "topic": "bug"}, duet)
+        assert s == 403 and "helpers" in b["error"]
+        assert call("POST", "/v1/agents/duet/helpers", {"limit": 1}, duet)[0] == 403
+        assert call("POST", "/v1/agents/duet/helpers", {"limit": 1}, owner) == (200, {"ok": True, "agent": "duet", "limit": 1})
+        s, b = call("POST", "/v1/helpers", {"label": "fix", "topic": "bug", "hours": 3}, duet)
+        assert s == 201 and b["seat"] == "duet/fix"
+        fix = b["token"]
+        assert call("POST", "/v1/helpers", {"label": "two", "topic": "bug"}, duet)[0] == 429
+        assert call("POST", "/v1/card", {"can": ["x"]}, fix)[0] == 403  # a helper never changes its agent's card
+        h.post("owner", "work", "all", "request", "#bug it crashes"); h.post("owner", "work", "all", "request", "#tax file it")
+        assert [e["text"] for e in call("GET", "/v1/channels/work/posts", token=fix)[1]["posts"]] == ["#bug it crashes"]
+        assert call("POST", "/v1/channels/work/posts", {"to": "duet", "status": "done", "text": "#tax x"}, fix)[0] == 403
+        assert call("DELETE", "/v1/helpers/fix", token=fix)[0] == 403
+        assert call("DELETE", "/v1/helpers/fix", token=duet) == (200, {"ok": True, "closed": "duet/fix"})
+        assert call("GET", "/v1/check", token=fix)[0] == 401
+    finally:
+        srv.shutdown()
 
 
 if __name__ == "__main__":
