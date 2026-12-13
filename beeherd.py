@@ -367,10 +367,11 @@ def tunnel_cmd(kind, port):
 
 def wait_for_url(proc, known=None, timeout=30):
     """Drain the tunnel's output for its lifetime; return its public URL (known, or the first trycloudflare URL)."""
-    found, ready = {"url": known}, threading.Event()
+    found, ready, tail = {"url": known}, threading.Event(), []
 
     def pump():
         for line in proc.stdout:
+            tail[:] = (tail + [line.strip()])[-4:] if line.strip() else tail
             m = CF_URL_RE.search(line)
             if m and not found["url"]:
                 found["url"] = m[0]
@@ -384,7 +385,8 @@ def wait_for_url(proc, known=None, timeout=30):
         ready.wait(timeout)
     if proc.poll() is not None or not found["url"]:
         proc.terminate()
-        raise Err(502, "the tunnel did not come up; run its command by hand to see why: " + " ".join(proc.args))
+        said = " / ".join(tail) or "no output"
+        raise Err(502, f"the tunnel did not come up ({' '.join(proc.args)}): {said}")
     return found["url"]
 
 

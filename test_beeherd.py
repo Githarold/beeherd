@@ -175,6 +175,10 @@ def test_wait_for_url():
     p = run("import time; time.sleep(5)")
     assert bh.wait_for_url(p, "https://box.ts.net") == "https://box.ts.net"; p.terminate()  # known URL, still running
     raises(502, bh.wait_for_url, run("raise SystemExit(1)"), "https://box.ts.net")  # Funnel refused at once
+    try:
+        bh.wait_for_url(run("print('Access denied: serve config denied'); print(\"To not require root, use 'sudo tailscale set --operator=$USER' once.\"); raise SystemExit(1)"), "https://box.ts.net")
+    except bh.Err as e:
+        assert "Access denied" in str(e) and "--operator" in str(e)  # the tool's own words reach the owner
 
 
 def test_serve_args():
