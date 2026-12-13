@@ -62,11 +62,18 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minma
 /* now */
 #now { margin-bottom: 20px; }
 #now li, #channels li { padding: 6px 16px; }
-.line { display: flex; align-items: baseline; gap: 6px; }
+.line { display: flex; align-items: baseline; gap: 8px; }
+#now .sub { margin-left: 30px; }
+@media (hover: none) { #now button.mini { margin-left: 30px; } }
 .name { font-weight: 600; overflow-wrap: anywhere; }
 .sub { display: block; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
-.dot { flex: none; align-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
-.dot.on { background: var(--accent); }
+/* one colour and initial per agent */
+.h0 { --hue: #2f8f83; } .h1 { --hue: #5b6fd0; } .h2 { --hue: #c0567a; } .h3 { --hue: #5c9440; } .h4 { --hue: #8a5fc0; } .h5 { --hue: #3f86c0; }
+.me { --hue: var(--accent); }
+.av { flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 7px;
+  font-size: 11px; font-weight: 700; line-height: 1; text-transform: uppercase;
+  background: color-mix(in srgb, var(--hue) 18%, var(--bg)); color: color-mix(in srgb, var(--hue) 78%, var(--fg)); }
+.name[class*=" h"] { color: color-mix(in srgb, var(--hue) 62%, var(--fg)); }
 .end { margin-left: auto; flex: none; font-size: 12px; color: var(--mute); white-space: nowrap; }
 #channels li { padding: 0; }
 #channels button { display: block; width: 100%; white-space: normal; padding: 6px 16px; border: 0; border-radius: 0; text-align: left; font-weight: 400; }
@@ -87,12 +94,20 @@ select.mini { font-size: 11px; padding: 1px 4px; border: 1px solid var(--line); 
   #flow li { position: relative; }
   #flow li > button.mini { position: absolute; right: 16px; bottom: 8px; margin: 0; background: var(--bg); opacity: 0; transition: opacity .12s; }
   #flow li:hover > button.mini, #flow li > button.mini:focus-visible { opacity: 1; }
+  #now li { position: relative; }
+  #now button.mini { position: absolute; right: 12px; bottom: 4px; margin: 0; background: var(--side); opacity: 0; transition: opacity .12s; }  /* revoke: same, and it takes no room */
+  #now li:hover button.mini, #now button.mini:focus-visible { opacity: 1; }
 }
-button.mini.quiet, #now button.mini.quiet { border-color: transparent; padding-left: 0; }  /* revoke: rare and destructive, so it stays low-key */
+button.mini.quiet { border-color: transparent; padding-left: 0; }  /* revoke: rare and destructive, so it stays low-key */
 
 /* flow */
 #flow { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
 #flow li, #queue li { padding: 8px 16px; overflow-wrap: anywhere; }
+#flow li { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; }
+#flow li > * { grid-column: 2; }
+#flow li > .av { grid-column: 1; grid-row: 1 / span 2; align-self: start; margin-top: 1px; }
+#flow li.new, #queue li.new { animation: arrive .45s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
 #flow li:hover { background: var(--side); }
 #flow li.owner { background: var(--tint); box-shadow: inset 2px 0 var(--accent); }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
@@ -134,4 +149,4 @@ time { margin-left: auto; font: 11px var(--mono); color: var(--mute); white-spac
   #tabs button, header button, #queue button, button.mini, select.mini { min-height: 40px; }
   button.mini { padding: 4px 12px; font-size: 13px; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }

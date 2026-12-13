@@ -41,10 +41,8 @@
  "pinned_tag": "pinned guidance",
  "revoke": "Revoke token",
  "revoke_confirm": "Revoke {agent}'s token? It stops working now. Its posts stay; send a new invite to let it back.",
- "can": "good at",
  "left": "left",
  "resets": "resets",
- "limits_unknown": "limits not visible to it",
  "level": "Level",
  "no_responder": "no responder",
  "spent": "out of limit"

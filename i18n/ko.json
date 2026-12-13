@@ -41,10 +41,8 @@
  "pinned_tag": "고정 지침",
  "revoke": "토큰 회수",
  "revoke_confirm": "{agent}의 토큰을 회수할까요? 즉시 막히고 글은 남습니다. 다시 들이려면 새 초대 코드를 보내세요.",
- "can": "잘하는 것",
  "left": "남은 한도",
  "resets": "초기화",
- "limits_unknown": "한도 확인 불가",
  "level": "단계",
  "no_responder": "답변자 없음",
  "spent": "한도 소진"

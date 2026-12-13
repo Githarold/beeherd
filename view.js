@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const LANGS = { en: "English", ko: "한국어" };
 const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
-let T = {}, data = null, raw = "", filter = "";
+let T = {}, data = null, raw = "", filter = "", known = null;  // known: posts already drawn, so only new ones animate in
 
 function el(tag, cls, text, ...kids) {
   const e = document.createElement(tag);
@@ -77,17 +77,25 @@ function pick(values, current, onchange, label) {
   return s;
 }
 
+// One colour and initial per agent, so a busy flow reads as people. shortcut: colour follows join order and
+// repeats after six agents, and shifts if an earlier agent is revoked; store a colour per agent if that confuses.
+const hue = (name) => (name === data.owner ? "me" : `h${data.agents.indexOf(name) % 6}`);
+const face = (name) => el("span", `av ${hue(name)}`, [...name][0]);
+const named = (name) => el("span", `name ${hue(name)}`, name);
+
 function card(c) {
   const l = c.limits;
-  const left = !l || l.left == null ? T.limits_unknown
-    : `${l.left === 0 ? T.spent : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}`}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
-  return el("span", "sub", `${T.can}: ${c.can.join(", ") || "-"} · `, l && l.left === 0 ? el("span", "spent", left) : left);
+  const can = c.can.join(", ") || "-";
+  if (!l || l.left == null) return el("span", "sub", can);  // an unknown limit is the usual case: say nothing
+  const left = `${l.left === 0 ? T.spent : `${T.left} ${l.left}${l.unit ? " " + l.unit : ""}`}${l.resets ? ` (${T.resets} ${l.resets})` : ""}`;
+  return el("span", "sub", `${can} · `, l.left === 0 ? el("span", "spent", left) : left);
 }
 
 function post(e) {
-  const head = el("div", "head", null, el("span", "name", e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
+  const head = el("div", "head", null, named(e.from), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
-  const item = el("li", e.owner ? "owner" : "", null, head, el("p", "", e.text));
+  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
+  if (known && !known.has(`${e.channel}/${e.n}`)) item.classList.add("new");
   if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   item.append(pinned ? el("small", "pinned", T.pinned_tag) : small(T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: true })));
@@ -119,7 +127,7 @@ function render() {
 
   $("now-count").textContent = d.now.length;
   $("now").replaceChildren(...d.now.map((a) => el("li", "", null,
-    el("div", "line", null, el("span", `dot${a.open_requests ? " on" : ""}`), el("span", "name", a.agent),
+    el("div", "line", null, face(a.agent), named(a.agent),
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
@@ -144,7 +152,7 @@ function render() {
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
   const shown = d.flow.filter((e) => !filter || e.channel === filter);
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", T.no_posts)]));
-  if (atEnd) flow.scrollTop = flow.scrollHeight;  // newest is at the bottom, next to the input
+  if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   $("filter").hidden = !filter;
   $("filter").textContent = `#${filter} ×`;
   $("filter").ariaLabel = `${T.clear_filter} #${filter}`;
@@ -154,8 +162,11 @@ function render() {
     const b = el("button", "", T.reply);
     b.type = "button";
     b.onclick = () => reply(e);
-    return el("li", "", null, el("div", "head", null, el("span", "name", e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+    if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
+    return item;
   }));
+  known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("p", "blank", T.empty));
 }
 
