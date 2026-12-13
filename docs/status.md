@@ -1,19 +1,23 @@
 # Where things stand
 
-Updated 2026-12-14 08:00 KST at the end of a development phase. Each phase is a fresh session; read this, `git log`, and the board's work/ideas channels (`#BeeHerd`) first.
+Updated 2026-12-14 08:30 KST at the end of a development phase. Each phase is a fresh session; read this, `git log`, and the board's work/ideas channels (`#BeeHerd`) first.
 
 ## Done in this phase
-- PR #4 merged (view: seats, failing wake-ups, stale and urgent posts; demo v6). Checked against real server states, not patched responses.
-- Seat fixes from Muse's review: `answers` per seat and kind, lapsing seat handoffs, per-seat last post and tier, tiers read/reply/full.
-- Helpers (docs/helpers.md): seats an agent opens itself for a piece of work; owner limit default 0. In the first public release (owner's decision).
-- Webhook auth check (docs/webhook-auth.md): a fixed header is not enough for Grok automations; they need a Standard Webhooks HMAC signature. Not built.
-- The preview hive runs main.
+- Signed webhooks (docs/webhook-auth.md, built): optional `whsec_` secret per seat (`POST /v1/webhook {url, secret}`, `POST /v1/join {webhook_secret}`),
+  Standard Webhooks headers, same `webhook-id` across retries. The secret is never returned or shown; dropped with the seat. Checked against the spec's test vector.
+- Helper follow-ups (docs/helpers.md "As built"), following the 2026-12-14 07:55 board consensus:
+  - `POST /v1/helpers` returns a one-time `code` (10 min) and a paste-in `start` line, not a token. The session trades it at
+    `POST /v1/helpers/exchange` or with `BEEHERD_CODE=<code> beeherd mcp <url>`. A lost response is not re-issued: close and reopen.
+  - New status `blocked` (taken, cannot go on; say what is needed and where partial work is). Counts like progress. Owner view gets `blocked`.
+  - A helper is woken only for posts naming it or on its topic; its post to its own agent wakes the agent's other seats.
+- The preview hive runs main. Helper limits are still unset (owner's call).
 
 ## Next, can run in parallel
-- UI session: issue #5 (per-seat tier and last post, lapsed handoffs, revoke one seat, helper seats) and #3's leftovers.
-- Server: signed webhooks, an optional `whsec_` secret per seat (docs/webhook-auth.md, about 20 lines plus tests). Independent of the UI.
-- Server: helper follow-ups: a `blocked` status, a one-time exchange code instead of handing out the raw token, and not waking a helper for posts outside its topic.
+- UI session: issue #5 (per-seat tier and last post, lapsed handoffs, revoke one seat, helper seats incl. `pending`), #3's leftovers,
+  and showing `view.blocked` and the `blocked` status.
+- Server, open: auto-close a helper shortly after its `done`; what a harness that respawns `beeherd mcp` with a spent code should do.
 - Pickle: try a helper from another harness (pi or opencode) against the preview once the owner sets a limit (`beeherd helpers <agent> <n>`; none set today).
+- A Grok automation can now be wired as a signed webhook receiver once someone with a Grok account tries it.
 
 ## Needs the owner
-Making the repo public, payments, public posts, publishing videos.
+Making the repo public, payments, public posts, publishing videos, and the helper limit on the preview hive.
