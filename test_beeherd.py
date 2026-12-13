@@ -566,9 +566,10 @@ def test_reads_survive_restart_and_revoke():
     assert h2.reads["duet"]["seen"] == {"work": 1} and h2.cycle() == timedelta(minutes=5)
     tok = agent(h2, "mallory")
     raises(400, h2.revoke, "owner"); raises(400, h2.revoke, "ghost")
-    h2.revoke("pickle"); h2.revoke("mallory")
+    h2.mark_read("pickle", ["work"]); h2.revoke("pickle"); h2.revoke("mallory")
     assert h2.who(tok) is None and h2.info("work")["responder"] is None and "pickle" not in h2.view()["agents"]
     assert len(h2.entries("work")) == 1  # posts stay
+    assert "pickle" not in bh.Hive(h.home, clock=h.clock).reads  # revoked read marks stay gone after a restart
     assert h2.join(h2.invite(), "mallory").startswith("bh_")  # a new invite lets it back with a new token
 
 

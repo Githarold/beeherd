@@ -293,14 +293,16 @@ class Hive:
                 st.get("webhooks", {}).pop(f"{name}/{seat}", None)
                 self.save(st)
                 self.reads.pop(f"{name}/{seat}", None)
+                self.save_reads()
                 return
             del st["agents"][name]
             st.get("cards", {}).pop(name, None)
             st["webhooks"] = {k: u for k, u in st.get("webhooks", {}).items() if seat_of(k)[0] != name}
             st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
             self.save(st)
-        for k in [k for k in self.reads if seat_of(k)[0] == name]:
-            self.reads.pop(k)
+            for k in [k for k in self.reads if seat_of(k)[0] == name]:
+                self.reads.pop(k)
+            self.save_reads()  # else a restart brings back its read marks, and its old check gaps would set the handoff cycle
 
     # ---- levels: one of three per channel ----
     def set_level(self, channel, level):
