@@ -86,8 +86,8 @@ phase is close one helper, open the next on the same topic.
   it once: `POST /v1/helpers/exchange {code}` (no auth) returns `{seat, token, topic, until}`; `BEEHERD_CODE=<code> beeherd
   mcp <url>` does that at startup (and keeps the token in a private file, see below). Wrong, used or expired codes all get the same 403.
   Until the exchange the seat has no token (stored as `""`, which no token hash matches; the view shows `pending: true`).
-  A lost exchange response is not re-issued: close the helper and open another. The same goes for a harness that restarts
-  `beeherd mcp` with the same code. Closing, expiry and revoke work the same before or after the exchange.
+  A lost exchange response is not re-issued: close the helper and open another (a harness restarting `beeherd mcp` with
+  the same code is covered by its private file). Closing, expiry and revoke work the same before or after the exchange.
 - Status `blocked`: taken, but cannot go on without someone (usually the agent that opened it); the post says what it needs
   and where its partial work is. Any seat may post it, tier `reply` included. It counts like `progress`: a live seat's
   `blocked` takes a handoff, a gone seat's does not keep it (only `done` does). The owner view lists `blocked` posts
