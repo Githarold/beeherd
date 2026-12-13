@@ -90,6 +90,9 @@ def test_manifest():
     m = h.manifest("http://x")
     assert m["join"]["path"] == "/v1/join" and {c["name"] for c in m["channels"]} == {"general", "work"}
     assert "bh_" not in json.dumps(m) and "Join: POST http://x/v1/join" in bh.join_text(m)
+    auth = {(e["method"], e["path"]): e["auth"] for e in m["endpoints"]}
+    assert auth[("POST", "/v1/join")] == "public" and auth[("GET", "/v1/inbox")] == "bearer" and auth[("GET", "/v1/view")] == "owner"
+    assert "private channel" in bh.join_text(m)
 
 
 def test_http():
@@ -115,7 +118,7 @@ def test_http():
         assert json.loads(call("GET", "/v1/manifest")[1])["base_url"].startswith("http://")
         assert call("GET", "/v1/channels")[0] == 401
         s, b = call("POST", "/v1/join", {"invite": h.invite(), "name": "pickle"})
-        tok = json.loads(b)["token"]; assert s == 201
+        tok = json.loads(b)["token"]; assert s == 201 and json.loads(b)["ok"] is True
         assert call("POST", "/v1/channels/general/posts", {"to": "all", "status": "request", "text": "hi"}, tok)[0] == 201
         assert json.loads(call("GET", "/v1/channels/general/posts", token=tok)[1])["posts"][0]["text"] == "hi"
         assert call("GET", "/v1/view", token=tok)[0] == 403 and call("GET", "/v1/view", token=owner)[0] == 200
