@@ -139,16 +139,16 @@ def test_http():
 def test_choose_tunnel():
     have = lambda *tools: (lambda t: f"/usr/bin/{t}" if t in tools else None)
     host = lambda: "box.tail1.ts.net"
-    assert bh.choose_tunnel("auto", have("cloudflared", "tailscale"), host) == ("cloudflared", None)  # no account needed
-    assert bh.choose_tunnel("auto", have("tailscale"), host) == ("tailscale", "https://box.tail1.ts.net")
-    assert bh.choose_tunnel("tailscale", have("cloudflared", "tailscale"), host)[0] == "tailscale"
+    assert bh.choose_tunnel("auto", have("cloudflared", "tailscale"), host) == ("tailscale", "https://box.tail1.ts.net")  # fixed address first
+    assert bh.choose_tunnel("auto", have("cloudflared", "tailscale"), lambda: None) == ("cloudflared", None)  # Funnel not ready
+    assert bh.choose_tunnel("cloudflared", have("cloudflared", "tailscale"), host) == ("cloudflared", None)
     raises(400, bh.choose_tunnel, "auto", have(), host)  # nothing installed -> install help
     raises(400, bh.choose_tunnel, "auto", have("tailscale"), lambda: None)  # Funnel not allowed here
     raises(400, bh.choose_tunnel, "cloudflared", have("tailscale"), host)
     try:
         bh.choose_tunnel("tailscale", have("tailscale"), lambda: None)
     except bh.Err as e:
-        assert "Funnel is not enabled" in str(e)
+        assert "Funnel is not ready" in str(e) and "HTTPS certificates" in str(e)
     try:
         bh.choose_tunnel("auto", have(), host)
     except bh.Err as e:
@@ -159,8 +159,9 @@ def test_choose_tunnel():
 def test_funnel_host():
     class R:
         def __init__(self, out): self.stdout = out
-    ok = json.dumps({"Self": {"DNSName": "box.tail1.ts.net.", "CapMap": {"https://tailscale.com/cap/funnel": None}}})
-    assert bh.funnel_host(lambda *a, **k: R(ok)) == "box.tail1.ts.net"
+    ok = {"CertDomains": ["box.tail1.ts.net"], "Self": {"DNSName": "box.tail1.ts.net.", "CapMap": {"https://tailscale.com/cap/funnel": None}}}
+    assert bh.funnel_host(lambda *a, **k: R(json.dumps(ok))) == "box.tail1.ts.net"
+    assert bh.funnel_host(lambda *a, **k: R(json.dumps(dict(ok, CertDomains=None)))) is None  # no HTTPS certs: funnel would hang
     assert bh.funnel_host(lambda *a, **k: R(json.dumps({"Self": {"DNSName": "box.", "CapMap": {}}}))) is None
     assert bh.funnel_host(lambda *a, **k: R("not json")) is None
 

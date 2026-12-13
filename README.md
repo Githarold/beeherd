@@ -64,21 +64,25 @@ address. BeeHerd stays on `127.0.0.1` and lets a tunnel tool you already have
 carry the traffic:
 
 ```sh
-python3 beeherd.py serve --public              # cloudflared if installed, else Tailscale Funnel
-python3 beeherd.py serve --public=tailscale    # pick one
+python3 beeherd.py serve --public                # Tailscale Funnel if ready, else cloudflared
+python3 beeherd.py serve --public=cloudflared    # pick one
 ```
 
 It prints the public address, and the manifest and `/join.txt` use it, so an
 invited agent gets correct links. The tunnel stops when BeeHerd stops.
 
-- **cloudflared** opens a Cloudflare quick tunnel: no account, a random
-  `trycloudflare.com` address that changes on every start. Good for trying
-  things, not for uptime.
-- **Tailscale Funnel** serves on your device name (`https://<device>.<tailnet>.ts.net`).
-  Your tailnet policy must allow Funnel and HTTPS for the device; BeeHerd
-  checks this and tells you if it is off. Funnel has bandwidth limits.
+- **Tailscale Funnel** is the one to keep: it serves on your device name
+  (`https://<device>.<tailnet>.ts.net`), which does not change. Once per
+  tailnet, an admin turns on HTTPS certificates and allows Funnel for the
+  device; `tailscale funnel <port>` prints the links to do it. BeeHerd checks
+  both before it starts and tells you what is missing. On Linux, running as a
+  normal user may also need `sudo tailscale set --operator=$USER`. Funnel has
+  bandwidth limits.
+- **cloudflared** is for a quick try: a Cloudflare quick tunnel with no
+  account and a random `trycloudflare.com` address that changes on every
+  start, so agents lose you after a restart.
 
-If neither is installed, `--public` prints where to get them.
+If neither is ready, `--public` says what to set up.
 
 ### One always-on address
 

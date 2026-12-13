@@ -9,9 +9,9 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
-  beeherd.py serve [--host H] [--port P] [--public[=cloudflared|tailscale]]
+  beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
-                                           address through a tunnel tool you already have
+                                           address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
 
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/done/needs-decision | text
@@ -324,35 +324,39 @@ def join_text(m):
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
 CF_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
-INSTALL_HELP = """no tunnel tool found. Install one, then run `serve --public` again:
-  - cloudflared (Cloudflare quick tunnel, no account needed; for trying things, not uptime):
-    https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
-  - Tailscale Funnel (your tailnet policy must allow funnel and HTTPS for this device):
-    https://tailscale.com/kb/1223/funnel"""
+INSTALL_HELP = """no tunnel tool is ready. Set up one, then run `serve --public` again:
+  - Tailscale Funnel: a fixed address for everyday use. In the admin console turn on HTTPS certificates
+    and allow Funnel for this device (`tailscale funnel <port>` prints the links): https://tailscale.com/kb/1223/funnel
+  - cloudflared: a quick tunnel to try BeeHerd, no account, a new address on every start:
+    https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"""
 
 
 def funnel_host(run=subprocess.run):
-    """This device's Funnel hostname, or None if Tailscale is absent or the tailnet does not allow Funnel here."""
+    """This device's Funnel hostname, or None unless the tailnet allows Funnel here and issues HTTPS certificates.
+    Checked up front: without them `tailscale funnel` waits silently for an admin instead of failing."""
     try:
-        s = json.loads(run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10).stdout).get("Self") or {}
+        d = json.loads(run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10).stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if not any("funnel" in k for k in s.get("CapMap") or {}):
+    s = d.get("Self") or {}
+    if not d.get("CertDomains") or not any("funnel" in k for k in s.get("CapMap") or {}):
         return None
     return (s.get("DNSName") or "").rstrip(".") or None
 
 
 def choose_tunnel(want="auto", which=shutil.which, funnel=funnel_host):
-    """-> (kind, known public URL or None). cloudflared first: it needs no account."""
-    if want in ("auto", "cloudflared") and which("cloudflared"):
-        return "cloudflared", None
+    """-> (kind, known public URL or None). Funnel first when it is ready: its address does not change.
+    cloudflared next: no account, but a new address on every start."""
     if want in ("auto", "tailscale") and which("tailscale"):
         host = funnel()
         if host:
             return "tailscale", f"https://{host}"  # `tailscale funnel <port>` serves on 443 at the device name
         if want == "tailscale":
-            raise Err(400, "Tailscale is installed but Funnel is not enabled for this device; "
-                           "allow funnel and HTTPS in your tailnet policy: https://tailscale.com/kb/1223/funnel")
+            raise Err(400, "Tailscale is installed but Funnel is not ready on this device: in the admin console turn on "
+                           "HTTPS certificates and allow Funnel (`tailscale funnel <port>` prints the links): "
+                           "https://tailscale.com/kb/1223/funnel")
+    if want in ("auto", "cloudflared") and which("cloudflared"):
+        return "cloudflared", None
     raise Err(400, INSTALL_HELP)
 
 
@@ -391,7 +395,7 @@ def serve_args(argv):
         if a == "--public" or a.startswith("--public="):
             o["public"] = a.partition("=")[2] or "auto"
             if o["public"] not in ("auto", "cloudflared", "tailscale"):
-                raise Err(400, "--public takes cloudflared or tailscale")
+                raise Err(400, "--public takes tailscale or cloudflared")
         elif a in ("--host", "--port"):
             o[a[2:]] = next(it, None)
         else:
