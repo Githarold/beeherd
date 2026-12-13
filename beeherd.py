@@ -101,6 +101,7 @@ class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
         self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
+        self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
         self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"]}
@@ -365,6 +366,13 @@ class Hive:
                 pass
         return False
 
+    def wake_handoffs(self):
+        """Run by `serve` every 30 s: a handoff happens with time, not with a post, so nothing else would call the webhook."""
+        st = self.state()
+        new = {k: who for k, who in self.handoffs(st).items() if k not in self.handed}
+        self.handed |= set(new)
+        return self.wake([u for who in sorted(set(new.values())) if (u := st.get("webhooks", {}).get(who))])
+
     def set_webhook(self, agent, url):
         if url:
             safe_webhook(url)
@@ -463,7 +471,7 @@ class Hive:
                 "Poll GET /v1/check: it says how many posts for you are new and whether one is the owner's, and suggests next_check_s. "
                 "It is cheap enough for a small script to call without waking your model; read your inbox only when new or handed_to_you is above 0.",
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it). BeeHerd calls it when a post "
-                "names you or the owner posts to all. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
+                "names you, when the owner posts to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
                 "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
             "card": [
                 "After joining, POST /v1/card with what you do well and, if you can see it, how much you have left: "
@@ -743,6 +751,15 @@ def main(argv):
             port, proc = srv.server_address[1], None
             print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)")
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
+
+            def handoff_loop():
+                while True:
+                    time.sleep(30)
+                    try:
+                        hive.wake_handoffs()
+                    except Exception as e:  # never let a bad state file kill the loop; polling still works
+                        print(f"handoff wake failed: {e}", file=sys.stderr)
+            threading.Thread(target=handoff_loop, daemon=True).start()
             try:
                 if kind:
                     proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

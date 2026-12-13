@@ -332,6 +332,11 @@ def test_handoff_and_silence():
     assert h.cycle() == timedelta(minutes=20) and h.handoffs() == {}  # 20 min passed, not more
     t[0] += timedelta(minutes=1)
     assert h.handoffs() == {("work", 1): "pickle"}
+    st = json.loads((h.home / "state.json").read_text()); st["webhooks"] = {"pickle": "https://p.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda urls: woke.append(urls)
+    h.wake_handoffs(); h.wake_handoffs()
+    assert woke == [["https://p.example/w"], []]  # once per handoff
     assert h.check("pickle")["handed_to_you"] == 1 and h.check("pickle")["next_check_s"] == 0
     q = next(e for e in h.inbox("pickle") if e["n"] == 1)
     assert q["handed_to_you"] and q["answered_by"] == []
