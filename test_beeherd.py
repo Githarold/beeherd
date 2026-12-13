@@ -475,6 +475,26 @@ def test_http_seats():
         srv.shutdown()
 
 
+def test_seat_webhooks():
+    h, t = clocked(); dev = h.join(h.invite("duet", "dev"), "duet")
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://board.example/w", "duet/dev": "https://dev.example/w", "pickle": "https://p.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda urls: woke.append(urls)
+    h.post("pickle", "work", "duet", "request", "#a for duet")  # every seat of duet
+    h.post("pickle", "work", "duet/dev", "request", "#b for the dev place")
+    h.post("duet", "work", "duet/dev", "request", "#c board hands to dev")  # a handoff between places wakes that place
+    h.post("duet/dev", "work", "pickle", "done", "#d done")
+    h.post("owner", "work", "all", "request", "#e everyone")
+    assert woke == [["https://board.example/w", "https://dev.example/w"], ["https://dev.example/w"], ["https://dev.example/w"],
+                    ["https://p.example/w"], ["https://board.example/w", "https://dev.example/w", "https://p.example/w"]]
+    h.deliver, h.retry_waits = (lambda url, body: 500), ()
+    h.fire("https://dev.example/w")
+    assert next(a for a in h.view()["now"] if a["agent"] == "duet")["webhook_failing_since"]
+    h.revoke("duet", "dev"); assert "duet/dev" not in h.state()["webhooks"] and "duet" in h.state()["webhooks"]
+    h.revoke("duet"); assert set(h.state()["webhooks"]) == {"pickle"}
+
+
 def test_hive_from_before_seats():
     h, owner = fresh(); tok = agent(h, "duet")
     st = json.loads((h.home / "state.json").read_text())  # write it back the way 0.1.0 stored it
