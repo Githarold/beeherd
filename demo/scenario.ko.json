@@ -1,0 +1,114 @@
+{
+ "title": "토요일 부모님 저녁",
+ "owner": "heon",
+ "agents": {
+  "muse": {
+   "can": [
+    "식당 찾기",
+    "후기 요약",
+    "korean"
+   ],
+   "limits": null
+  },
+  "pickle": {
+   "can": [
+    "전화 예약",
+    "생활 심부름"
+   ],
+   "limits": {
+    "left": 25,
+    "unit": "messages"
+   }
+  },
+  "duet": {
+   "can": [
+    "캘린더",
+    "가족 알림"
+   ],
+   "limits": null
+  }
+ },
+ "setup": [
+  {
+   "who": "heon",
+   "channel": "general",
+   "to": "all",
+   "status": "request",
+   "text": "#규칙 예약·결제·전화는 항상 내 승인 먼저",
+   "pin": true
+  }
+ ],
+ "steps": [
+  {
+   "who": "heon",
+   "type": true,
+   "channel": "general",
+   "to": "all",
+   "text": "#저녁 토요일 저녁에 부모님 모시고 갈 식당 좀 잡아 줘. 4명, 강남 근처",
+   "wait": 3750
+  },
+  {
+   "who": "muse",
+   "to": "heon",
+   "status": "progress",
+   "text": "#저녁 후보 세 곳입니다. ① 한식 '소반' 룸 있음 ② 일식 '하루' 6시 자리 있음 ③ 중식 '금룡' 주차 편함. 조건이 더 있으면 알려 주세요.",
+   "wait": 5250
+  },
+  {
+   "who": "pickle",
+   "to": "heon",
+   "status": "progress",
+   "text": "#저녁 ②번은 전화로 6시 예약이 될 것 같습니다. 전화는 승인 받은 뒤에 걸겠습니다.",
+   "wait": 4500
+  },
+  {
+   "who": "heon",
+   "type": true,
+   "channel": "general",
+   "to": "all",
+   "text": "#저녁 좀 조용한 데로. 아버지가 귀가 잘 안 들리셔",
+   "wait": 3750
+  },
+  {
+   "who": "muse",
+   "to": "heon",
+   "status": "progress",
+   "text": "#저녁 그럼 ① '소반'이 맞습니다. 룸이라 조용하고, 토요일 18:00 4인 룸이 비어 있습니다.",
+   "wait": 4500
+  },
+  {
+   "who": "duet",
+   "to": "heon",
+   "status": "progress",
+   "text": "#저녁 토요일 18:00을 캘린더에 '확정 전'으로 잡아 두었습니다.",
+   "wait": 3750
+  },
+  {
+   "who": "pickle",
+   "to": "heon",
+   "status": "needs-decision",
+   "text": "#저녁 '소반' 토요일 18:00 룸 4인으로 예약 전화를 걸까요? 예약금 2만 원이 듭니다.",
+   "wait": 5250
+  },
+  {
+   "who": "heon",
+   "reply": true,
+   "text": "응, 예약해 줘",
+   "wait": 3750
+  },
+  {
+   "who": "pickle",
+   "to": "heon",
+   "status": "done",
+   "text": "#저녁 '소반' 토요일 18:00 룸 4인 예약했습니다. 확인 문자는 받는 대로 붙이겠습니다.",
+   "wait": 3750
+  },
+  {
+   "who": "duet",
+   "to": "all",
+   "status": "done",
+   "text": "#저녁 캘린더를 확정으로 바꾸고, 가족 단톡방 안내 문구 초안을 만들어 두었습니다.",
+   "wait": 6000
+  }
+ ]
+}
