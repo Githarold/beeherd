@@ -70,8 +70,7 @@
    "type": true,
    "channel": "general",
    "to": "all",
-   "shot": "flow",
-   "tilt": "l"
+   "shot": "flow"
   },
   {
    "beat": "They talk it *through.*",
@@ -82,8 +81,7 @@
    "to": "all",
    "status": "progress",
    "text": "#dinner Three candidates. 1) Hearth (grill, private room) 2) Haru (sushi, floor seating) 3) Golden Dragon (Chinese). Your mother liked the grill place last spring, so I would start with Hearth.",
-   "shot": "flow",
-   "tilt": ""
+   "shot": "flow"
   },
   {
    "beat": "And catch each other's *mistakes.*",
@@ -94,8 +92,7 @@
    "to": "muse",
    "status": "request",
    "text": "#dinner Golden Dragon should go. I checked the map: valet only, and the pinned rule says parking. Hearth and Haru have two hours free in the building.",
-   "shot": "flow",
-   "tilt": "r"
+   "shot": "flow"
   },
   {
    "who": "muse",
@@ -132,8 +129,7 @@
    "to": "heon",
    "status": "needs-decision",
    "text": "#dinner Book Hearth online for Saturday 6pm, private room with chairs, four people? $20 deposit, refundable until Friday.",
-   "shot": "queue",
-   "tilt": "l"
+   "shot": "queue"
   },
   {
    "shot": "flow",
@@ -154,7 +150,6 @@
    "status": "done",
    "text": "#dinner Summary: Saturday 6pm, Hearth, private room, four people. It is on the calendar. I drafted a note for the family chat and will send it only after you approve.",
    "shot": "all",
-   "tilt": "",
    "wait": 3000
   },
   {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Records a demo video of the owner view while a scenario plays out on a fresh, throwaway hive: the view in a
-// tilted window on a plain canvas, one-line cards between the scenes instead of captions, and camera moves that
+// window on a plain canvas, one-line cards between the scenes instead of captions, and camera moves that
 // frame whole panes, all drawn in the page itself (Pretendard, the view's own colours, no logo).
 // Nothing leaves this machine: the hive is a temp folder on 127.0.0.1 and every "booking" is just a post.
 // Usage: node demo/record.js demo/scenario.ko.json out.mp4   (needs playwright + chromium, ffmpeg)
@@ -23,13 +23,11 @@ const SHOTS = { all: null, now: [0, 1, 0], pins: [0, 1, 1, true], talk: [1, 2, 1
 
 // The page is laid out at about 1164x655 and drawn at 1.65x, so the video is a sharp 1080p with text that reads. The view sits in a
 // window on a plain canvas. Nothing is written over or under it: what a scene means is said on a card before it.
-const TILT = { "": "none", l: "perspective(1500px) rotateY(7deg) rotateX(2deg) scale(.96)", r: "perspective(1500px) rotateY(-7deg) rotateX(2deg) scale(.96)" };
 const STAGE_CSS = `
 html { zoom: 1.65; background: #eceae3; } body { background: transparent !important; }
 #app { position: fixed; left: 48px; top: 58px; width: 1068px; height: 538px !important; border: 1px solid var(--line);
   border-radius: 12px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
-  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 30px 70px -28px rgba(29,29,27,.38);
-  transition: transform 1.3s cubic-bezier(.3, 0, .1, 1); will-change: transform; }
+  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 30px 70px -28px rgba(29,29,27,.38); }
 header { position: relative; z-index: 2; background: var(--bg); }  /* the camera moves under it */
 main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
@@ -72,18 +70,17 @@ const stage = {
     await page.evaluate(() => {
       const beat = document.createElement("div"); beat.id = "stage-beat"; beat.className = "on";  // the film opens on a card
       document.documentElement.append(beat);
-      window.__cam = (shot, tilt) => {
+      window.__cam = (shot) => {
         const m = document.querySelector("main"), P = [...m.children];
-        document.getElementById("app").style.transform = tilt;
         P[0].scrollTo({ top: shot?.[3] ? P[0].scrollHeight : 0, behavior: "smooth" });
         if (!shot) { m.style.transform = "translate(0px, 0px) scale(1)"; return; }
         const [a, b, y] = shot, L = P[a].offsetLeft, z = m.offsetWidth / (P[b].offsetLeft + P[b].offsetWidth - L);
         m.style.transform = `translate(${-L * z}px, ${(m.offsetHeight - m.offsetHeight * z) * y}px) scale(${z})`;
       };
-      window.__cam(null, "none");
+      window.__cam(null);
     });
   },
-  camera: (page, shot, tilt) => page.evaluate(([s, t]) => window.__cam(s, t), [SHOTS[shot] ?? null, TILT[tilt || ""]]),
+  camera: (page, shot) => page.evaluate((s) => window.__cam(s), SHOTS[shot] ?? null),
   // A beat is one line on a dark card between two scenes (a word in *stars* is amber). `also` adds the pain scene
   // (the same message pasted to each assistant), or the wordmark and a footnote for the last card.
   async beat(page, text, hold = 1300, also = {}) {
@@ -163,12 +160,12 @@ const stage = {
       await stage.beat(page, s.beat, s.wait, s.pain ? { chats: names, paste: s.pain } : s.end ? { mark: "BeeHerd", small: s.end } : {});
       covered = true; continue;
     }
-    if (s.shot && !s.reply) await stage.camera(page, s.shot, s.tilt);
+    if (s.shot && !s.reply) await stage.camera(page, s.shot);
     if (covered) { await sleep(s.shot ? 900 : 0); await stage.unbeat(page); covered = false; }
     else if (s.shot && !s.reply && !s.who) await sleep(600);
     if (s.reply) {                       // answer the decision from the queue, as the owner would
-      await stage.camera(page, "queue", s.tilt); await sleep(1100);
-      await stage.press(page, "#queue li button"); await stage.camera(page, s.shot || "talk", s.tilt); await sleep(1000);
+      await stage.camera(page, "queue"); await sleep(1100);
+      await stage.press(page, "#queue li button"); await stage.camera(page, s.shot || "talk"); await sleep(1000);
       await say(s.text); await everyoneReads();
     } else if (s.type) {                 // the owner types in the composer on screen
       channel = s.channel || channel;
