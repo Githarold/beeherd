@@ -245,9 +245,12 @@ class Hive:
             st = self.need()
             if channel not in self.channels():
                 raise Err(404, "no such channel")
-            if name not in st["agents"] or name == st["owner"]:
+            if name is None:  # clear it
+                st.setdefault("responders", {}).pop(channel, None)
+            elif name not in st["agents"] or name == st["owner"]:
                 raise Err(400, "responder must be a joined agent other than the owner")
-            st.setdefault("responders", {})[channel] = name
+            else:
+                st.setdefault("responders", {})[channel] = name
             self.save(st)
 
     def info(self, channel, st=None):
@@ -497,6 +500,8 @@ class Hive:
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/responder", "auth": "owner", "body": "{agent} (null clears)"},
                 {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner"}],
             "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic to name a topic)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
@@ -704,11 +709,16 @@ def make_handler(hive, public_url=None):
                         raise Err(403, "owner only")
                     hive.revoke(m[1])
                     return self.send(200, {"ok": True, "revoked": m[1]})
-                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/pins", path)):
+                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder)", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     b = self.body()
-                    return self.send(200, {"pinned": hive.pin(m[1], b.get("n"), b.get("pin", True) is not False)})
+                    if m[2] == "pins":
+                        return self.send(200, {"pinned": hive.pin(m[1], b.get("n"), b.get("pin", True) is not False)})
+                    if m[1] not in hive.channels():
+                        raise Err(404, "no such channel")
+                    hive.set_level(m[1], b.get("level")) if m[2] == "level" else hive.set_responder(m[1], b.get("agent") or None)
+                    return self.send(200, hive.info(m[1]))
                 if m := re.fullmatch(r"/v1/channels/([^/]+)/posts", path):
                     if method == "GET":
                         if m[1] not in hive.channels():

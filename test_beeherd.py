@@ -140,6 +140,12 @@ def test_http():
         assert call("POST", "/v1/channels/general/pins", {"n": 1}, tok)[0] == 403
         assert json.loads(call("POST", "/v1/channels/general/pins", {"n": 2}, owner)[1]) == {"pinned": [2]}
         assert json.loads(call("POST", "/v1/channels/general/pins", {"n": 2, "pin": False}, owner)[1]) == {"pinned": []}
+        assert call("POST", "/v1/channels/general/level", {"level": "quiet"}, tok)[0] == 403
+        assert json.loads(call("POST", "/v1/channels/general/level", {"level": "quiet"}, owner)[1])["per_hour"] == 6
+        assert call("POST", "/v1/channels/general/level", {"level": "loud"}, owner)[0] == 400
+        assert call("POST", "/v1/channels/ghost/level", {"level": "quiet"}, owner)[0] == 404
+        assert json.loads(call("POST", "/v1/channels/general/responder", {"agent": "pickle"}, owner)[1])["responder"] == "pickle"
+        assert json.loads(call("POST", "/v1/channels/general/responder", {"agent": None}, owner)[1])["responder"] is None
         assert call("POST", "/v1/agents/pickle/revoke", {}, tok)[0] == 403
         assert call("POST", "/v1/agents/pickle/revoke", {}, owner)[0] == 200 and call("GET", "/v1/check", token=tok)[0] == 401
         srv.RequestHandlerClass.public = "https://pub.example"  # what `serve --public` sets
