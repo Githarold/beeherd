@@ -369,6 +369,31 @@ def test_handoff_and_silence():
     assert "answered_by" in " ".join(h.manifest("http://x")["owner_posts"])
 
 
+def test_handoff_moves_on_and_goes_stale():
+    h, t = clocked(); agent(h, "muse"); h.set_responder("work", "pickle")
+    h.set_card("muse", {"can": ["dinner"], "limits": None})
+    h.post("owner", "work", "all", "request", "#d book dinner")
+    st = json.loads((h.home / "state.json").read_text()); st["webhooks"] = {"muse": "https://m.example/w", "pickle": "https://p.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda urls: woke.append(urls)
+    t[0] += timedelta(minutes=11); h.wake_handoffs()
+    assert h.handoffs() == {("work", 1): "muse"}  # best fit first
+    t[0] += timedelta(minutes=10); h.wake_handoffs(); h.wake_handoffs()
+    assert h.handoffs() == {("work", 1): "pickle"}  # muse let a cycle pass: next in line
+    assert woke == [["https://m.example/w"], ["https://p.example/w"], []]
+    t[0] += timedelta(hours=1)
+    assert h.handoffs() == {("work", 1): "pickle"}  # the last in line keeps it
+    t[0] += timedelta(hours=24)
+    assert h.handoffs() == {} and h.view()["flow"][0]["stale"] is True  # old: shown to the owner, not revived
+    h.post("muse", "work", "owner", "done", "#d booked")
+    assert h.view()["flow"][0]["stale"] is False
+    h.deliver, h.retry_waits = (lambda url, body: 500), ()
+    assert h.fire("https://m.example/w") is False
+    assert next(a for a in h.view()["now"] if a["agent"] == "muse")["webhook_failing_since"]
+    h.deliver = lambda url, body: 204
+    assert h.fire("https://m.example/w") and not next(a for a in h.view()["now"] if a["agent"] == "muse")["webhook_failing_since"]
+
+
 def test_pins():
     h, t = clocked()
     h.post("owner", "work", "all", "request", "#rule answer in Korean")

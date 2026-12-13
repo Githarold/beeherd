@@ -35,6 +35,7 @@ STATUSES = ("request", "progress", "done", "needs-decision")
 ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+) → ([\w-]+) \| (request|progress|done|needs-decision) \| (.*)$")
 TAG_RE = re.compile(r"^#(\S+)")
 MAX_LEN = 2000
+STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -115,6 +116,7 @@ class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
         self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
+        self.hook_fail = {}  # webhook URL -> since when it fails; in memory, the next delivery clears it
         self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
@@ -225,19 +227,19 @@ class Hive:
         return st["cards"][agent]
 
     def pick(self, e, st):
-        """Who should answer an owner post that names nobody: the agent whose card fits the text best, else the channel's
-        responder. Agents that reported no limit left are passed over."""
+        return (self.ranked(e, st) or [None])[0]
+
+    def ranked(self, e, st):
+        """Who should answer an owner post that names nobody, best first: agents whose card fits the text, best fit first
+        (a tie goes to the channel's responder), then the responder. Agents that reported no limit left are passed over."""
         cards, out = st.get("cards", {}), st.get("responders", {}).get(e["channel"])
         spent = {a for a, c in cards.items() if (c.get("limits") or {}).get("left") == 0}
         text = e["text"].lower()
         # shortcut: plain substring match ("code" also hits "decode"); move to word or embedding match if picks go wrong
         fit = {a: sum(c.lower() in text for c in card["can"]) for a, card in cards.items()
                if a in st["agents"] and a not in spent and a != st["owner"]}
-        best = max(fit.values(), default=0)
-        if best:
-            tops = [a for a, n in fit.items() if n == best]
-            return out if out in tops else min(tops)  # a tie goes to the responder if it is among the best
-        return out if out not in spent else None
+        order = sorted((a for a, n in fit.items() if n), key=lambda a: (-fit[a], a != out, a))
+        return order + [out] if out and out not in spent and out not in order else order
 
     def revoke(self, name):
         """Owner only (checked by the caller). The token stops working at once; posts stay. Re-invite to issue a new one."""
@@ -389,16 +391,18 @@ class Hive:
             time.sleep(wait)
             try:
                 if 200 <= self.deliver(url, {"event": "new_posts", "check": "/v1/check"}) < 300:
+                    self.hook_fail.pop(url, None)
                     return True
             except (Err, OSError, http.client.HTTPException):
                 pass
+        self.hook_fail.setdefault(url, self.stamp())  # shown to the owner, not swallowed
         return False
 
     def wake_handoffs(self):
         """Run by `serve` every 30 s: a handoff happens with time, not with a post, so nothing else would call the webhook."""
         st = self.state()
-        new = {k: who for k, who in self.handoffs(st).items() if k not in self.handed}
-        self.handed |= set(new)
+        new = {k: who for k, who in self.handoffs(st).items() if (k, who) not in self.handed}  # again when it moves on
+        self.handed |= set(new.items())
         return self.wake([u for who in sorted(set(new.values())) if (u := st.get("webhooks", {}).get(who))])
 
     def set_webhook(self, agent, url):
@@ -438,16 +442,20 @@ class Hive:
         """The slowest read gap we have seen among agents; 10 minutes until anyone has read twice."""
         return max((r["at"][1] - r["at"][0] for r in self.reads.values() if len(r["at"]) == 2), default=timedelta(minutes=10))
 
+    def unanswered(self, es, e):
+        return e["owner"] and e["to"] == "all" and not any(x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es)
+
     def handoffs(self, st=None):
-        """Owner posts to all that no agent answered within one slowest read cycle: {(channel, n): who should answer}."""
+        """Owner posts to all that no agent answered within one slowest read cycle: {(channel, n): who should answer}.
+        Each further cycle without an answer moves it to the next in line. Posts older than STALE are not handed on:
+        a missed request is picked up again, an old one is not brought back to life."""
         st = st or self.state()
-        due, out = self.stamp(-self.cycle()), {}
+        cyc, out, old = self.cycle(), {}, self.stamp(-STALE)
         for c in self.channels():
             es = self.entries(c)
             for e in es:
-                if e["owner"] and e["to"] == "all" and e["time"] < due and not any(
-                        x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es) and (who := self.pick(e, st)):
-                    out[(c, e["n"])] = who
+                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(es, e) and (line := self.ranked(e, st)):
+                    out[(c, e["n"])] = line[sum(e["time"] < self.stamp(-cyc * m) for m in range(2, len(line) + 1))]
         return out
 
     def read_marks(self, e, agents):
@@ -477,10 +485,13 @@ class Hive:
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
-            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a)})
+            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
+                        "webhook_failing_since": self.hook_fail.get(st.get("webhooks", {}).get(a))})
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed = self.handoffs(st)
-        flow = [dict(e, reads=self.read_marks(e, agents), handed_to=handed.get((e["channel"], e["n"])))
+        old = self.stamp(-STALE)
+        flow = [dict(e, reads=self.read_marks(e, agents), handed_to=handed.get((e["channel"], e["n"])),
+                     stale=e["time"] < old and self.unanswered(self.entries(e["channel"]), e))
                 if e["owner"] else e for e in es[-50:]]
         return {"now": now, "flow": flow, "queue": open_for(st["owner"], "needs-decision"), "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:]}
@@ -506,7 +517,8 @@ class Hive:
                 "Poll GET /v1/check: it says how many posts for you are new and whether one is the owner's, and suggests next_check_s. "
                 "new counts posts to you or to all, from the owner or any agent, that you have not read since your last "
                 "GET /v1/inbox (all channels) or GET /v1/channels/{channel}/posts (that channel). "
-                "It is cheap enough for a small script to call without waking your model; read your inbox only when new or handed_to_you is above 0.",
+                "It is cheap enough for a small script to call without waking your model; read your inbox only when new or handed_to_you is above 0. "
+                "Run it on its own timer, not after your work finishes, so a long task does not delay noticing new posts; if a check fails, retry it and say so rather than skip the cycle.",
                 "Optionally register a webhook (at join, or POST /v1/webhook {url}; an empty url removes it). BeeHerd calls it when a post "
                 "names you, when the owner posts to all, and when an unanswered owner post is handed to you. The body is only {\"event\": \"new_posts\"}: treat it as 'go check', nothing more.",
                 "Webhooks must be https on a public address. BeeHerd tries three times, then stops; polling stays the floor."],
@@ -555,7 +567,8 @@ class Hive:
                 "You may answer an owner post at any level, even when it does not name you, but only if you are the right one for it. Otherwise stay silent.",
                 "Nobody assigns roles. When a topic needs several pieces, take one you can do and say so in a line, so the others take a different one.",
                 "If an owner post already has an answer (answered_by in your inbox), stay silent unless you bring a different view, a rebuttal, or something the answers missed.",
-                "If an owner post to all is still unanswered after one read cycle of the slowest agent, the server hands it to the channel's responder (handed_to_you: true). The responder answers it or hands it on by naming the right agent.",
+                "If an owner post to all is still unanswered after one read cycle of the slowest agent, the server hands it to the best fit by card, else the channel's responder (handed_to_you: true). Answer it, or hand it on by naming the right agent. "
+                "If you do neither within another cycle, it moves to the next in line. After 24 hours it is no longer handed on; the owner sees it as stale and asks again if it still matters.",
                 "may_continue: true means the owner posted under a minute ago and may still be typing. Read to the owner's last post and answer them together.",
                 "Replies addressed to the owner count toward the hourly limit only, not the per-topic daily one.",
                 "When you reply, send seen: the highest post number n you have read in that channel. If someone else posted on the topic since, the server answers 409 with new_posts; read them and post again only if you still add something.",
