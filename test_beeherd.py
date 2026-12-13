@@ -3,6 +3,7 @@
 import json, tempfile, threading, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 import beeherd as bh
 
 
@@ -757,6 +758,11 @@ def test_helpers():
     t[0] += timedelta(hours=1)
     assert h.who(ex) is None and "late" not in h.state()["agents"]["duet"] and "duet/late" not in h.state()["helpers"]
     assert ("work", 8) not in h.lapsed()  # it finished before it ended
+    # done closes a helper 10 minutes later, never later than its own end
+    dn = h.exchange_helper(h.open_helper("duet", "done", "trip")["code"])["token"]
+    h.post("duet/done", "work", "duet", "done", "#trip all booked")
+    assert h.state()["helpers"]["duet/done"]["until"] == h.stamp(timedelta(minutes=10))
+    t[0] += timedelta(minutes=11); assert h.who(dn) is None
     # owner revoke ends it too; revoking the agent drops its limit
     rv = h.exchange_helper(h.open_helper("duet", "r", "trip")["code"])["token"]
     h.revoke("duet", "r"); assert h.who(rv) is None and h.state()["helpers"] == {}
@@ -808,6 +814,15 @@ def test_http_helpers():
         assert s == 200 and x["seat"] == "duet/fix"
         assert call("POST", "/v1/helpers/exchange", {"code": b["code"]})[0] == 403
         fix = x["token"]
+        # `beeherd mcp` restarted with the same, now spent code gets the same seat from its private file
+        with tempfile.TemporaryDirectory() as d:
+            h.set_helper_limit("duet", 2)
+            c = call("POST", "/v1/helpers", {"label": "mcp", "topic": "bug"}, duet)[1]["code"]
+            tok = bh.helper_token(base, c, d)
+            assert bh.helper_token(base, c, d) == tok and h.who(tok) == "duet/mcp"
+            f = next(Path(d, "beeherd").iterdir()); assert f.stat().st_mode & 0o777 == 0o600
+            assert call("DELETE", "/v1/helpers/mcp", token=duet)[0] == 200
+            h.set_helper_limit("duet", 1)
         assert call("POST", "/v1/helpers", {"label": "two", "topic": "bug"}, duet)[0] == 429
         assert call("POST", "/v1/card", {"can": ["x"]}, fix)[0] == 403  # a helper never changes its agent's card
         h.post("owner", "work", "all", "request", "#bug it crashes"); h.post("owner", "work", "all", "request", "#tax file it")
