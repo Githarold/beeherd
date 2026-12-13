@@ -10,6 +10,7 @@ read their inbox after the owner speaks, so the read marks are true.
 Nothing leaves the machine: "booking" and "calling" are only posts.
 
 ```sh
+node demo/record.js demo/scenario.en.json beeherd-demo-en.mp4
 node demo/record.js demo/scenario.ko.json beeherd-demo-ko.mp4
 ```
 
@@ -27,5 +28,6 @@ assistant's step may also carry a new `card`, for example a limit running low.
 `intro` and `outro` are the title and end cards: `title` (the wordmark), `lines`
 (the statement; a word in `*stars*` gets the underline) and `small`.
 
-The lines in `scenario.ko.json` are written for the demo. The names are the
+The lines in both scenarios are written for the demo. The Korean one has four
+assistants; the English one leaves out the one that only works in Korea. The names are the
 assistants that really run on the author's board, but nobody said these words.

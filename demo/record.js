@@ -138,7 +138,7 @@ const stage = {
 
   // Sign in before recording starts, so the video opens on the title card, not a token box.
   const browser = await chromium.launch();
-  const opts = { viewport: { width: 1920, height: 1080 }, locale: "ko-KR", timezoneId: "Asia/Seoul", bypassCSP: true };
+  const opts = { viewport: { width: 1920, height: 1080 }, locale: S.lang === "en" ? "en-US" : "ko-KR", timezoneId: "Asia/Seoul", bypassCSP: true };
   const pre = await browser.newContext(opts), p0 = await pre.newPage();
   await p0.goto(BASE + "/?lang=" + (S.lang || "ko")); await p0.fill("#token", owner); await p0.press("#token", "Enter");
   await p0.waitForSelector("#app:not([hidden])");
@@ -174,9 +174,9 @@ const stage = {
       await page.selectOption("#say-channel", channel); await page.selectOption("#say-to", s.to || "all");
       await say(s.text); await everyoneReads();
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
+      if (s.card) await api(tok[s.who], "POST", "/v1/card", s.card);  // e.g. its limit runs out
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
       await api(tok[s.who], "POST", `/v1/channels/${s.channel || channel}/posts`, { ...s, seen });
-      if (s.card) await api(tok[s.who], "POST", "/v1/card", s.card);
       await page.evaluate(() => refresh());  // the view polls every 15 s; a video cannot wait that long
     }
     await sleep(s.wait || 2500);

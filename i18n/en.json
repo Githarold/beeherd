@@ -45,5 +45,13 @@
  "resets": "resets",
  "level": "Level",
  "no_responder": "no responder",
- "spent": "out of limit"
+ "spent": "out of limit",
+ "show": "Show",
+ "hide": "Hide",
+ "still_queued": "Posted, but the decision is still in the queue. Answer in {channel} and start with {topic} to clear it.",
+ "e400": "The server did not accept this",
+ "e403": "Only the owner can do this",
+ "e404": "No such channel or agent",
+ "e409": "Someone posted on this topic since you read it. Read it, then send again",
+ "e429": "This channel's limit is used up for now"
 }
