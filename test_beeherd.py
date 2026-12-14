@@ -777,10 +777,11 @@ def test_helpers():
     assert seats["hotel"]["helper"]["pending"] and not seats["flights"]["helper"]["pending"]
     t[0] += timedelta(minutes=11); raises(403, h.exchange_helper, hc); t[0] -= timedelta(minutes=11)
     raises(429, h.open_helper, "duet", "third", "trip")
-    h.close_helper("duet", "hotel"); h.open_helper("duet", "hotel2", "trip"); h.close_helper("duet", "hotel2")
-    h.open_helper("duet", "hotel3", "trip"); h.close_helper("duet", "hotel3")
-    raises(429, h.open_helper, "duet", "hotel4", "trip")
-    raises(404, h.close_helper, "duet", "hotel3")
+    h.close_helper("duet", "hotel")  # never traded its code: does not count toward the hourly limit (see test_helper_close_refund)
+    for n in ("hotel2", "hotel3", "hotel4"):
+        h.exchange_helper(h.open_helper("duet", n, "trip")["code"]); h.close_helper("duet", n)
+    raises(429, h.open_helper, "duet", "hotel5", "trip")
+    raises(404, h.close_helper, "duet", "hotel4")
     # view: helper seats carry their topic and end time
     seats = {s["seat"]: s for s in next(a for a in h.view()["now"] if a["agent"] == "duet")["seats"]}
     assert seats["flights"]["helper"] == {"topic": "trip", "until": "2026-01-01 14:00", "pending": False} and "helper" not in seats["main"]
@@ -815,9 +816,10 @@ def test_blocked():
     h.set_helper_limit("duet", 2)
     h.exchange_helper(h.open_helper("duet", "fix", "bug")["code"])
     h.post("duet", "work", "duet/fix", "request", "#bug fix the crash")
-    h.post("duet/fix", "work", "duet", "blocked", "#bug need the repro log; partial patch in ~/fix.diff")  # tier reply may
+    raises(400, h.post, "duet/fix", "work", "duet", "blocked", "#bug need the repro log")  # a helper must say what it waits for
+    h.post("duet/fix", "work", "duet", "blocked", "#bug need the repro log; partial patch in ~/fix.diff", None, None, "input")  # tier reply may
     e = h.entries("work")[-1]
-    assert e["status"] == "blocked" and (e["from"], e["via"]) == ("duet", "fix")
+    assert e["status"] == "blocked" and (e["from"], e["via"]) == ("duet", "fix") and e["blocked"]["reason"] == "input"
     assert [x["n"] for x in h.view()["blocked"]] == [2]
     assert h.lapsed() == {}  # taken: a live seat's blocked keeps the handoff, like progress
     h.close_helper("duet", "fix")
@@ -927,6 +929,236 @@ def test_helper_wakes():
     h.post("duet/flights", "work", "duet", "done", "#trip booked")  # a helper reporting to its agent
     assert woke == [[d], [d, f], [f], [d, p], [d, f, p], [d]], woke
     assert h.hooks(h.state(), "duet") == [(d, None)]  # what wake_handoffs uses: no helpers
+
+
+def hook_state(h, hooks, secrets=None):  # webhooks written straight into the state: no DNS in tests
+    st = h.state(); st["webhooks"], st["webhook_secrets"] = hooks, secrets or {}
+    (h.home / "state.json").write_text(json.dumps(st))
+
+
+def test_helper_close_refund():
+    h, t = clocked(); h.set_helper_limit("duet", 1)  # two opens an hour
+    for i in range(5):  # a lost exchange: close the pending helper and open again, as often as needed
+        h.close_helper("duet", h.open_helper("duet", f"p{i}", "trip")["seat"].split("/")[1])
+    assert h.state()["helper_opens"]["duet"] == []
+    for n in ("a", "b"):  # a helper that traded its code did run, so it counts
+        h.exchange_helper(h.open_helper("duet", n, "trip")["code"]); h.close_helper("duet", n)
+    raises(429, h.open_helper, "duet", "c", "trip")
+    # expiry and owner revoke before the exchange refund too
+    h, t = clocked(); h.set_helper_limit("duet", 2)
+    h.open_helper("duet", "late", "trip", 1); h.open_helper("duet", "rv", "trip")
+    assert len(h.state()["helper_opens"]["duet"]) == 2
+    h.revoke("duet", "rv"); assert len(h.state()["helper_opens"]["duet"]) == 1
+    t[0] += timedelta(hours=1, minutes=1); h.reap()
+    assert h.state()["helper_opens"]["duet"] == []
+
+
+def test_http_exchange_limits():
+    h, t = clocked(); h.set_helper_limit("duet", 5)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def exch(code, xff=None):
+        req = urllib.request.Request(base + "/v1/helpers/exchange", method="POST", data=json.dumps({"code": code}).encode())
+        if xff:
+            req.add_header("x-forwarded-for", xff)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read()), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()), e.headers
+
+    try:
+        a, b = h.open_helper("duet", "a", "trip"), h.open_helper("duet", "b", "trip")
+        used = h.open_helper("duet", "u", "trip"); assert exch(used["code"])[0] == 200
+        old = h.open_helper("duet", "o", "trip"); t[0] += timedelta(minutes=11)  # old's code has expired
+        bodies = [exch("bh-helper-wrong")[1], exch(used["code"])[1], exch(old["code"])[1]]
+        assert bodies[0] == bodies[1] == bodies[2] and "expired" in bodies[0]["error"], bodies  # nothing says which it was
+        for i in range(2):
+            assert exch(f"bh-helper-bad{i}")[0] == 403
+        # that was the fifth failure from this client in 10 minutes
+        s, body, hd = exch("bh-helper-bad")
+        assert s == 429 and 1 <= int(hd["Retry-After"]) <= 601 and body["retry_after"] == int(hd["Retry-After"]), (s, body)
+        assert "code" in h.state()["helpers"]["duet/b"]
+        assert exch(b["code"])[0] == 429  # limited: the right code is not even looked at
+        assert h.view()["helper_exchange"] == {"failed": 5, "limited": False}
+        # a local proxy's X-Forwarded-For: the last entry (the proxy's own) counts, what the client put before it does not
+        assert exch("bh-helper-x", "1.2.3.4, 5.6.7.8")[0] == 403
+        for i in range(4):
+            assert exch("bh-helper-x", f"9.9.9.{i}, 5.6.7.8")[0] == 403
+        assert exch("bh-helper-x", "9.9.9.9, 5.6.7.8")[0] == 429 and exch("bh-helper-x", "5.6.7.9")[0] == 403
+        # all clients together: 30 failures, then even a fresh client waits
+        t[0] += timedelta(minutes=11)
+        for i in range(30):
+            assert exch("bh-helper-y", f"10.0.{i}.1")[0] == 403
+        assert exch(b["code"], "10.1.0.1")[0] == 429 and h.view()["helper_exchange"] == {"failed": 30, "limited": True}
+        assert bh.XFAIL[2] == 30
+        t[0] += timedelta(minutes=11)  # the window passes
+        assert exch(a["code"], "10.1.0.1")[0] == 403  # a's own 10 minutes are over: the window is open again, the code is not
+        c = h.open_helper("duet", "c", "trip"); s, body, _ = exch(c["code"], "10.1.0.1")
+        assert s == 200 and body["seat"] == "duet/c", (s, body)
+    finally:
+        srv.shutdown()
+    # memory: only the last 256 clients are remembered
+    h, t = clocked(); win, per, _, keep = bh.XFAIL
+    bh.XFAIL = (win, per, 10**6, keep)
+    try:
+        for i in range(300):
+            raises(403, h.exchange_helper, "bh-helper-z", f"c{i}")
+        assert len(h.xfail) == 256 and "c0" not in h.xfail and "c299" in h.xfail
+    finally:
+        bh.XFAIL = (win, per, 30, keep)
+
+
+def test_blocked_deadline():
+    h, t = clocked(); h.set_helper_limit("duet", 2)
+    hook_state(h, {"duet": "https://d.example/w"})
+    h.exchange_helper(h.open_helper("duet", "fix", "bug")["code"])  # ends 14:00
+    h.post("duet", "work", "duet/fix", "request", "#bug fix it")
+    fx = lambda *a: h.post("duet/fix", "work", "duet", "blocked", "#bug need the log", None, None, *a)
+    raises(400, fx); raises(400, fx, "sleepy"); raises(400, fx, "input", "0m"); raises(400, fx, "input", "yesterday")
+    raises(400, fx, "input", "3h")  # past the helper's own end
+    raises(400, fx, "input", "2026-01-01 11:00")
+    raises(400, h.post, "duet/fix", "work", "duet", "progress", "#bug x", None, None, "input")  # reason is for blocked only
+    raises(400, h.post, "duet/fix", "work", "duet", "blocked", "#bug x [blocked input by 2026-01-01 13:00 UTC]", None, None, "input")
+    fx("input", "30m")
+    e = h.entries("work")[-1]
+    assert e["text"] == "#bug need the log" and e["blocked"] == {"reason": "input", "until": "2026-01-01 12:30", "overdue": False}
+    assert "[blocked input by 2026-01-01 12:30 UTC]" in (h.home / "channels" / "work.md").read_text()
+    assert h.lapsed() == {} and "blocked_overdue" not in h.check("duet")
+    woke = []; h.wake = woke.append
+    assert h.wake_handoffs() is None and woke == [[]]
+    t[0] += timedelta(minutes=31)  # the time is up and nobody posted on the topic
+    assert h.entries("work")[-1]["blocked"]["overdue"] and h.view()["blocked"][-1]["blocked"]["overdue"]
+    assert set(h.lapsed()) == {("work", 1)}  # the handoff the helper took comes back to the agent's seats, though the helper lives
+    c = h.check("duet"); assert c["blocked_overdue"] == 1 and c["seat_handoffs_lapsed"] == 1
+    assert [e["blocked"]["reason"] for e in h.inbox("duet") if e["blocked"]] == ["input"]
+    h.wake_handoffs(); h.wake_handoffs()
+    assert woke[1:] == [[("https://d.example/w", None)], []], woke  # once; the helper's own topic wake is not involved
+    h.post("duet", "work", "all", "progress", "#bug picking it up")  # anyone posting on the topic ends it
+    assert not h.entries("work")[1]["blocked"]["overdue"] and h.lapsed() == {} and "blocked_overdue" not in h.check("duet")
+    # default 2 hours but never past the helper's end; a duration is relative to now
+    fx("permission"); assert h.entries("work")[-1]["blocked"]["until"] == "2026-01-01 14:00"
+    fx("input", "10m"); assert h.entries("work")[-1]["blocked"]["until"] == "2026-01-01 12:41"
+    # other seats: optional, as before; with a reason, up to 24 hours; with urgent too, and both parse
+    h.post("pickle", "work", "duet", "blocked", "#p waiting")
+    assert h.entries("work")[-1]["blocked"] is None
+    raises(400, h.post, "pickle", "work", "duet", "blocked", "#p x", None, None, "input", "25h")
+    raises(400, h.post, "pickle", "work", "duet", "blocked", "#p x", None, None, None, "2h")  # until alone
+    h.post("pickle", "work", "duet", "blocked", "#p waiting", None, {"reason": "external-wait", "why": "shop closed", "blocked_on": "shop"},
+           "external", "2026-01-02 12:00")
+    e = h.entries("work")[-1]
+    assert e["text"] == "#p waiting" and e["urgent"]["why"] == "shop closed" and e["blocked"]["until"] == "2026-01-02 12:00", e
+    # an old line without the tag still parses
+    with (h.home / "channels" / "work.md").open("a") as f:
+        f.write("- 2026-01-01 11:00 UTC | pickle → duet | blocked | #old waiting\n")
+    assert h.entries("work")[-1]["blocked"] is None and h.entries("work")[-1]["text"] == "#old waiting"
+    m = h.manifest("http://x")["helpers"] + [h.manifest("http://x")["statuses"]["blocked"]]
+    assert all(w in " ".join(m) for w in ("input", "permission", "external", "until"))
+    prop = bh.MCP_TOOLS[3]["inputSchema"]["properties"]
+    assert prop["reason"]["enum"] == ["input", "permission", "external"] and "until" in prop
+
+
+def test_http_blocked():
+    h, owner = fresh(); duet = agent(h, "duet"); h.set_helper_limit("duet", 1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        o = h.open_helper("duet", "fix", "bug", None, base)
+        fix = json.loads(urllib.request.urlopen(urllib.request.Request(base + "/v1/helpers/exchange", method="POST",
+                         data=json.dumps({"code": o["code"]}).encode())).read())["token"]
+        post = lambda **b: call("POST", "/v1/channels/general/posts", dict({"to": "duet", "status": "blocked", "text": "#bug stuck"}, **b), fix)
+        assert post()[0] == 400 and post(reason="input", until="1h")[0] == 201
+        assert call("GET", "/v1/check", token=duet)[1].get("blocked_overdue") is None
+        e = call("GET", "/v1/inbox", token=duet)[1]["posts"][-1]
+        assert e["blocked"]["reason"] == "input" and e["blocked"]["overdue"] is False
+        # the owner revokes it: duet's check lists it, reading the inbox clears it, and its token is dead
+        assert "helper_notices" not in call("GET", "/v1/check", token=duet)[1]
+        assert call("POST", "/v1/agents/duet/revoke", {"seat": "fix"}, owner)[0] == 200
+        assert call("GET", "/v1/check", token=fix)[0] == 401
+        c = call("GET", "/v1/check", token=duet)[1]
+        assert [(n["seat"], n["why"], n["finished"]) for n in c["helper_notices"]] == [("duet/fix", "revoked", False)] and c["next_check_s"] == 0
+        assert call("GET", "/v1/inbox", token=duet)[1]["helper_notices"] == c["helper_notices"]
+        assert "helper_notices" not in call("GET", "/v1/check", token=duet)[1] and "helper_notices" not in call("GET", "/v1/inbox", token=duet)[1]
+    finally:
+        srv.shutdown()
+
+
+def test_helper_notices():
+    h, t = clocked(); h.set_helper_limit("duet", 3)
+    h.join(h.invite("duet", "dev"), "duet")  # a second seat of duet
+    D, E, F = "https://d.example/w", "https://e.example/w", "https://f.example/w"
+    sec = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+    hook_state(h, {"duet": D, "duet/dev": E, "duet/fix": F, "pickle": "https://p.example/w"}, {"duet": sec, "duet/fix": sec})
+    woke = []; h.wake = woke.append
+    tok = h.exchange_helper(h.open_helper("duet", "fix", "bug")["code"])["token"]
+    # the agent closes it from its first seat: its other seat gets the notice and one webhook, the helper a last wake-up
+    h.close_helper("duet", "fix")
+    assert woke == [[(E, None, "helper_notice"), (F, sec, "helper_closed")]], woke
+    assert h.who(tok) is None
+    n = {"seat": "duet/fix", "why": "closed", "at": "2026-01-01 12:00", "finished": False}
+    assert h.check("duet/dev")["helper_notices"] == [n] and "helper_notices" not in h.check("duet") and "helper_notices" not in h.check("pickle")
+    assert h.check("duet/dev")["next_check_s"] == 0
+    assert h.take_notices("duet/dev") == {"helper_notices": [n]} and h.take_notices("duet/dev") == {}  # read once
+    assert "helper_notices" not in h.check("duet/dev")
+    # expiry after a done post: routine, flagged finished; every non-helper seat hears of it
+    del woke[:]; hook_state(h, {"duet": D, "duet/dev": E, "duet/ok": F}, {"duet": sec, "duet/ok": sec})
+    ok = h.exchange_helper(h.open_helper("duet", "ok", "bug")["code"])["token"]
+    h.post("duet/ok", "work", "duet", "done", "#bug fixed"); del woke[:]  # (the done post itself wakes its agent)
+    t[0] += timedelta(minutes=11); assert h.who(ok) is None
+    assert [x["why"] for x in h.check("duet")["helper_notices"]] == ["expired"] and h.check("duet")["helper_notices"][0]["finished"] is True
+    assert h.check("duet/dev")["helper_notices"][0]["finished"] is True
+    assert woke == [[(D, sec, "helper_notice"), (E, None, "helper_notice"), (F, sec, "helper_closed")]], woke
+    # owner revoke
+    h.take_notices("duet"); h.take_notices("duet/dev")
+    h.exchange_helper(h.open_helper("duet", "rv", "bug")["code"]); h.revoke("duet", "rv")
+    assert h.check("duet")["helper_notices"][0]["why"] == "revoked" and h.check("duet")["helper_notices"][0]["finished"] is False
+    # a code that comes too late: its agent hears once, however many tries; the owner view counts them
+    h.take_notices("duet"); h.take_notices("duet/dev"); del woke[:]
+    o = h.open_helper("duet", "slow2", "bug"); t[0] += timedelta(minutes=11)
+    for i in range(3):
+        raises(403, h.exchange_helper, o["code"], "1.1.1.1")
+    assert [x["why"] for x in h.check("duet")["helper_notices"]] == ["exchange_failed"] and len(woke) == 1, woke
+    seats = {s["seat"]: s for s in next(a for a in h.view()["now"] if a["agent"] == "duet")["seats"]}
+    assert seats["slow2"]["helper"]["code_fails"] == 3 and h.view()["helper_exchange"]["failed"] == 3
+    h.close_helper("duet", "slow2")
+    # deduped by (seat, why) and bounded
+    st = h.state(); st["notices"] = {}
+    for i in range(25):
+        h.notify(st, "duet", f"duet/x{i}", {"seat": f"duet/x{i}", "why": "closed", "at": "t", "finished": False})
+    h.notify(st, "duet", "duet/x24", {"seat": "duet/x24", "why": "closed", "at": "t2", "finished": False})
+    assert len(st["notices"]["duet"]) == 20 and [x["at"] for x in st["notices"]["duet"]].count("t2") == 1
+    # lifecycle wake-ups for a helper whatever the topic: ending soon, rules changed; not for one that is done
+    h, t = clocked(); h.set_helper_limit("duet", 3)
+    hook_state(h, {"duet/a": F, "duet/b": E, "duet": D}, {"duet/a": sec})
+    h.exchange_helper(h.open_helper("duet", "a", "bug", 1)["code"]); h.exchange_helper(h.open_helper("duet", "b", "bug", 1)["code"])
+    woke = []; h.wake = woke.append
+    h.wake_handoffs(); assert woke == [[]]  # the first run only notes the rules
+    t[0] += timedelta(minutes=49); h.wake_handoffs()
+    assert woke[-1] == []
+    h.post("duet/b", "work", "duet", "done", "#bug fixed")  # b ends 10 minutes from now anyway; it knows
+    t[0] += timedelta(minutes=2); h.wake_handoffs(); h.wake_handoffs()
+    assert woke[2:] == [[(D, None)], [(F, sec, "helper_ending")], []], woke  # (the first is b's done post waking its agent)
+    h.set_level("general", "quiet"); h.wake_handoffs()
+    assert woke[-1] == [(F, sec, "rules_changed"), (E, None, "rules_changed")] or woke[-1] == [(E, None, "rules_changed"), (F, sec, "rules_changed")], woke[-1]
+    # each lifecycle call is a signed delivery of its own, with its own id
+    sent = []; h.deliver, h.retry_waits = (lambda url, body, **k: sent.append((url, body, k)) or 204), (0,)
+    assert all(h.fire(*x) for x in [(F, sec, "helper_ending"), (F, sec, "helper_closed"), (D, None, "helper_notice")])
+    assert [b["event"] for _, b, _ in sent] == ["helper_ending", "helper_closed", "helper_notice"]
+    assert sent[0][2]["secret"] == sec and sent[1][2]["secret"] == sec and sent[2][2] == {}
+    assert sent[0][2]["msg_id"] != sent[1][2]["msg_id"] and sent[0][2]["msg_id"].startswith("msg_")
 
 
 if __name__ == "__main__":
