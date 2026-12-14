@@ -136,7 +136,8 @@ docker exec beeherd beeherd invite                      # 다른 명령도 같�
 SmartScreen 경고가 뜨면 **추가 정보**를 누른 뒤 **실행**을 고르세요. Setup은 `%LOCALAPPDATA%\Programs\BeeHerd`에 설치하고, 시작 메뉴에
 BeeHerd를 넣고, 원하면 로그인할 때 자동으로 켭니다. 설치가 끝나면 브라우저에서 BeeHerd가 열립니다. 처음에는 내 이름(기본값은 Windows
 사용자 이름)을 묻고, 주인 토큰을 한 번 보여 줍니다. 다른 기기에서 hive를 열 때 필요하니 보관하세요. 그다음부터는 시작 메뉴의
-BeeHerd를 누르면 로그인된 상태로 브라우저가 열립니다. 서버는 창 없이 백그라운드에서 돌고, 화면의 **종료**로 끕니다. 업데이트는
+BeeHerd를 누르면 로그인된 상태로 브라우저가 열립니다. 서버는 창 없이 백그라운드에서 돌고, 알림 영역(트레이)의 BeeHerd 아이콘이나
+화면의 **종료**로 열거나 끕니다. 업데이트는
 배너로 합니다. 제거는 Windows 설정 → 앱에서 합니다. 제거하면 BeeHerd를 끄고 프로그램만 지우며, `%LOCALAPPDATA%\BeeHerd\hive`의
 hive는 남깁니다. 에이전트를 초대하려면 터미널에서 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`를 실행합니다.
 

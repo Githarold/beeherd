@@ -72,7 +72,10 @@ jobs:
           [ -x "$iscc" ] || { choco install innosetup -y --no-progress >/dev/null; }
           ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd.py', encoding='utf-8').read(), re.M)[1])")
           python deploy/windows/make-ico.py "$RUNNER_TEMP/beeherd.ico"
-          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$ver" "/DExe=$(cygpath -w "$PWD/dist/${{ matrix.name }}")" \
+          app="$(cygpath -u "$RUNNER_TEMP")/BeeHerd.exe"
+          cp "dist/${{ matrix.name }}" "$app"   # the installed app: the same binary set to the GUI subsystem (no console window)
+          python -c "import sys, beeherd; assert beeherd.pe_subsystem(sys.argv[1], 2) == 2" "$(cygpath -w "$app")"
+          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$ver" "/DExe=$(cygpath -w "$app")" \
             "/DIcon=$(cygpath -w "$RUNNER_TEMP/beeherd.ico")" "/O$(cygpath -w "$PWD/dist")" "$(cygpath -w deploy/windows/beeherd.iss)"
           ls -l dist
           ls "$(dirname "$iscc")/Languages" | grep -qi '^korean.isl$' && echo "installer languages: English, Korean" || echo "installer languages: English only (no Korean.isl in this Inno Setup)"

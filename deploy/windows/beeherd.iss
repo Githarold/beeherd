@@ -47,11 +47,11 @@ Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "BeeHerd.exe"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\BeeHerd"; Filename: "{app}\BeeHerd.exe"; Parameters: "app"; Flags: runminimized
-Name: "{userstartup}\BeeHerd"; Filename: "{app}\BeeHerd.exe"; Parameters: "app --background"; Flags: runminimized; Tasks: startup
+Name: "{autoprograms}\BeeHerd"; Filename: "{app}\BeeHerd.exe"; Parameters: "app"
+Name: "{userstartup}\BeeHerd"; Filename: "{app}\BeeHerd.exe"; Parameters: "app --background"; Tasks: startup
 
 [Run]
-Filename: "{app}\BeeHerd.exe"; Parameters: "app"; Description: "{cm:OpenNow}"; Flags: postinstall nowait runminimized skipifsilent
+Filename: "{app}\BeeHerd.exe"; Parameters: "app"; Description: "{cm:OpenNow}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 Filename: "{app}\BeeHerd.exe"; Parameters: "app --quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitBeeHerd"

@@ -4,7 +4,9 @@ BINARY is the build under test, RELEASE_BINARY the same program built as 99.0.0 
 (Windows) it installs with Setup first and tests the installed BeeHerd.exe, then uninstalls.
 Checks: `app` starts one hidden server and prints a one-time link; the link asks for a name, then signs in as the owner;
 a second `app` reuses the server; the update banner's swap comes back as 99.0.0, still in app mode; `app --quit` stops it;
-the uninstaller stops a running BeeHerd and removes the program and its shortcuts but keeps the hive.
+the uninstaller stops a running BeeHerd and removes the program and its shortcuts but keeps the hive. With Setup also:
+the installed BeeHerd.exe has no console (GUI subsystem) and keeps that through the update, Windows' Apps list shows the
+updated version, and the tray icon's Open and Quit work.
 The app's data goes to a temporary folder (HOME, LOCALAPPDATA and XDG_DATA_HOME point there), except with Setup: the
 uninstaller stops BeeHerd through the real %LOCALAPPDATA%, so there it is the runner's own (CI runners are thrown away)."""
 import hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
@@ -89,8 +91,11 @@ if setup:
     for f in (Path(exe), app_dir / "unins000.exe", menu / "BeeHerd.lnk", menu / "Startup" / "BeeHerd.lnk"):
         assert f.exists(), f"Setup did not make {f}"
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D5506B59-6690-4719-9C14-0CC65CD42989}_is1") as k:
-        assert winreg.QueryValueEx(k, "DisplayName")[0] == "BeeHerd"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import beeherd
+    reg = lambda name: winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER, beeherd.UNINSTALL_KEY), name)[0]
+    assert reg("DisplayName") == "BeeHerd"
+    assert beeherd.pe_subsystem(exe) == 2, "the installed BeeHerd.exe must not open a console"
 else:
     exe = str(t / "app" / Path(binary).name)
     Path(exe).parent.mkdir()
@@ -124,9 +129,25 @@ wait("server back as 99.0.0", lambda: (v := call(port, "GET", "/v1/view", token=
 assert run("--version").strip() == "beeherd 99.0.0"
 assert list(home.parent.glob("hive.bak-*")), "hive backed up before the swap"
 
-step("quit")
-print("   " + run("app", "--quit").strip())
-assert not alive(port)
+if setup:
+    step("installed app after the update: still no console, Apps list says 99.0.0, tray Open and Quit")
+    assert beeherd.pe_subsystem(exe) == 2, "the update brought a console back"
+    assert reg("DisplayVersion") == "99.0.0", reg("DisplayVersion")
+    import ctypes
+    log = home / "beeherd.log"
+    wait("tray icon", lambda: "tray icon on" in log.read_text(encoding="utf-8", errors="replace"), 30)
+    hwnd = ctypes.windll.user32.FindWindowW("BeeHerdTray", None)
+    assert hwnd, "no tray window"
+    before = log.read_text(encoding="utf-8", errors="replace").count("#login=")
+    ctypes.windll.user32.PostMessageW(hwnd, 0x0111, 1, 0)  # menu: Open BeeHerd
+    wait("tray Open makes a sign-in link", lambda: log.read_text(encoding="utf-8", errors="replace").count("#login=") > before, 20)
+    ctypes.windll.user32.PostMessageW(hwnd, 0x0111, 2, 0)  # menu: Quit
+    wait("tray Quit stops BeeHerd", lambda: not alive(port), 30)
+    print("   tray: Open and Quit worked")
+else:
+    step("quit")
+    print("   " + run("app", "--quit").strip())
+    assert not alive(port)
 
 if setup:
     step("uninstall while BeeHerd runs in the background: it is stopped, the program goes, the hive stays")

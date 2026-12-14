@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Changed: the installed Windows app opens no console window at all. Setup's `BeeHerd.exe` is the release binary set to
+  the GUI subsystem; an update keeps it so. Typed in a terminal, it writes to that terminal (the prompt may come back
+  before its output).
+- Added: a tray icon for the Windows app (Open BeeHerd, Quit; a double-click opens). Standard library only.
+- Fixed: after an update from the banner, Windows' Apps list shows the new version.
 - Added: Windows in one line, no administrator rights: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`.
   It downloads `BeeHerd-Setup.exe` from the latest release, checks it against `SHA256SUMS`, installs it silently for the
   user and opens BeeHerd. A bad checksum installs nothing (CI tries both).
