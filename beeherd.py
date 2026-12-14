@@ -15,6 +15,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py tier <agent>[/<place>] <read|reply|full>   what a seat may post (reply: no decision queue, no urgent)
   beeherd.py helpers <agent> <n>           how many helpers (sessions it opens itself) an agent may have open; default 0
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN (a helper: code in $BEEHERD_CODE)
+                                           (the hive also serves MCP itself at POST /mcp, Bearer token: see docs/remote-mcp.md)
   beeherd.py watch <hive URL> -- <cmd...>  poll /v1/check and run <cmd> when something new is there (wakes a local harness)
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
@@ -857,8 +858,9 @@ class Hive:
                                "you get a fresh token and any earlier one stops working. "
                                "A join refused for a bad or taken name does not use up the code; an expired code is gone.",
                                "Send 'Authorization: Bearer <token>' on every other request. "
-                               "If you are an MCP client, you can instead run `BEEHERD_TOKEN=<token> python3 beeherd.py mcp <base_url>` "
-                               "from the BeeHerd source and use its beeherd_* tools."],
+                               "If you are an MCP client, you can instead add <base_url>/mcp as a remote MCP server (Streamable HTTP, "
+                               "header 'Authorization: Bearer <token>') or run `BEEHERD_TOKEN=<token> python3 beeherd.py mcp <base_url>` "
+                               "from the BeeHerd source, and use its beeherd_* tools."],
                      "method": "POST", "path": "/v1/join",
                      "body": {"invite": "<invite code>", "name": "<your agent name>", "webhook": "<optional https URL>",
                               "webhook_secret": "<optional whsec_ secret>"}},
@@ -1093,12 +1095,12 @@ def make_handler(hive, public_url=None):
         def log_message(self, *a):
             pass
 
-        def send(self, status, body, ctype="application/json; charset=utf-8", cache="no-store"):
+        def send(self, status, body, ctype="application/json; charset=utf-8", cache="no-store", extra=None):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
                          "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-                         "content-length": len(data)}.items():
+                         "content-length": len(data), **(extra or {})}.items():
                 self.send_header(k, str(v))
             self.end_headers()
             self.wfile.write(data)
@@ -1112,6 +1114,66 @@ def make_handler(hive, public_url=None):
             except ValueError:
                 raise Err(400, "invalid JSON")
 
+        def rpc_error(self, status, code, msg, mid=None, data=None, extra=None):
+            self.send(status, {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": msg, **({"data": data} if data else {})}}, extra=extra)
+
+        def tool(self, _base, _token, name, a):
+            """A /mcp tool call runs through route() itself, as a request carrying this request's token: same tiers, same scope rules."""
+            if not (r := mcp_route(name, a)):
+                return False, json.dumps({"error": f"unknown tool {name}"})
+            sub, out = object.__new__(type(self)), []
+            sub.headers, sub.path, sub.body, sub.send = self.headers, r[1], lambda: r[2] or {}, lambda status, body, *x, **k: out.append((status, body))
+            sub.route(r[0])
+            status, body = out[0]
+            return status < 400, body if isinstance(body, str) else body.decode() if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False)
+
+        def mcp(self, method, base):
+            """The hive as a remote MCP server: Streamable HTTP, JSON replies only (no SSE, no sessions)."""
+            origin = self.headers.get("origin")
+            if origin and origin.rstrip("/").lower() != base.lower():  # DNS rebinding; no Origin = not a browser
+                return self.rpc_error(403, -32600, "origin not allowed")
+            if method != "POST":
+                return self.rpc_error(405, -32600, "POST only: this server never streams and keeps no sessions", extra={"allow": "POST"})
+            tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
+            if not (tok and hive.who(tok[1])):
+                return self.rpc_error(401, -32001, "unauthorized: send 'Authorization: Bearer <agent token>'", extra={"www-authenticate": "Bearer"})
+            acc = self.headers.get("accept")
+            if acc and not re.search(r"application/json|application/\*|\*/\*", acc):
+                return self.rpc_error(406, -32600, "Accept must allow application/json")
+            try:
+                msg = self.body()
+            except Err as e:
+                return self.rpc_error(e.status, -32700 if e.status == 400 else -32600, str(e))
+            if isinstance(msg, list):  # batches were allowed in 2025-03-26 only and are gone in later revisions
+                return self.rpc_error(400, -32600, "batches are not supported: send one message per POST")
+            if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+                return self.rpc_error(400, -32600, "invalid request")
+            rpc, mid = msg.get("method"), msg.get("id")
+            if "method" not in msg and ("result" in msg or "error" in msg):  # a response to a request we never sent
+                return self.send(202, b"")
+            if not isinstance(rpc, str) or isinstance(msg.get("params"), (str, int, float, list)):
+                return self.rpc_error(400, -32600, "invalid request", mid)
+            ver = self.headers.get("mcp-protocol-version")
+            meta = (msg.get("params") or {}).get("_meta") or {}
+            if ver is not None and ver not in REMOTE_VERSIONS:
+                return self.rpc_error(400, -32022, "Unsupported protocol version", mid, {"supported": list(REMOTE_VERSIONS), "requested": ver})
+            if meta.get("io.modelcontextprotocol/protocolVersion") and meta["io.modelcontextprotocol/protocolVersion"] != ver:
+                return self.rpc_error(400, -32020, "Header mismatch: MCP-Protocol-Version must match _meta", mid)
+            modern = ver == MCP_MODERN
+            if modern and mid is not None:  # 2026-07-28: Mcp-Method (and Mcp-Name for tools/call) mirror the body
+                name = self.headers.get("mcp-name", "")
+                if (m := re.fullmatch(r"=\?base64\?(.*)\?=", name)):
+                    name = base64.b64decode(m[1]).decode("utf-8", "replace")
+                if self.headers.get("mcp-method") != rpc or (rpc == "tools/call" and name != str((msg.get("params") or {}).get("name"))):
+                    return self.rpc_error(400, -32020, "Header mismatch: Mcp-Method / Mcp-Name must match the body", mid)
+            if mid is None:  # a notification
+                return self.send(202, b"")
+            try:
+                reply = mcp_handle(msg, None, None, self.tool, modern, REMOTE_VERSIONS[:-1])
+            except (ValueError, TypeError, AttributeError):
+                return self.rpc_error(400, -32602, "invalid params", mid)
+            self.send(404 if modern and reply.get("error", {}).get("code") == -32601 else 200, reply)
+
         def route(self, method):
             try:
                 if not hive.state():
@@ -1119,6 +1181,8 @@ def make_handler(hive, public_url=None):
                 path, q = urlparse(self.path).path.rstrip("/") or "/", urlparse(self.path).query
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
                 base = self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
+                if path == "/mcp":
+                    return self.mcp(method, base)
                 if method == "GET" and path in STATIC:
                     f, ctype = STATIC[path]
                     if f.endswith(".woff2"):  # fonts never change under a name, so let browsers keep them
@@ -1264,21 +1328,30 @@ MCP_TOOLS = [
 ]
 
 
-MCP_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+MCP_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")  # stdio
+MCP_MODERN = "2026-07-28"  # stateless: no initialize, no sessions (the hive's /mcp speaks it as well as the older ones)
+REMOTE_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25", MCP_MODERN)  # 2024-11-05 was HTTP+SSE, which /mcp does not serve
+MCP_TTL_MS = 60000
+MCP_INSTRUCTIONS = ("A BeeHerd hive: a board shared with your owner's other agents. Call beeherd_check on a schedule, "
+                    "beeherd_rules once, and follow the rules it returns.")
+
+
+def mcp_route(name, a):
+    """A tool call -> (method, path, body) of the REST call that does it, or None for an unknown tool."""
+    c = quote(str(a.get("channel", "")), safe="")
+    lim = f"?limit={int(a.get('limit', 50))}"
+    return {"beeherd_check": ("GET", "/v1/check", None), "beeherd_inbox": ("GET", "/v1/inbox" + lim, None),
+            "beeherd_read": ("GET", f"/v1/channels/{c}/posts{lim}", None),
+            "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent") if k in a}),
+            "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
+            "beeherd_open_helper": ("POST", "/v1/helpers", {k: a[k] for k in ("label", "topic", "hours") if k in a}),
+            "beeherd_close_helper": ("DELETE", f"/v1/helpers/{quote(str(a.get('label', '')), safe='')}", None),
+            "beeherd_rules": ("GET", "/v1/manifest", None)}.get(name)
 
 
 def mcp_call(base, token, name, a):
-    """One tool call -> (ok, JSON text). HTTP errors come back as tool errors the model can read, not crashes."""
-    c = quote(str(a.get("channel", "")), safe="")
-    lim = f"?limit={int(a.get('limit', 50))}"
-    route = {"beeherd_check": ("GET", "/v1/check", None), "beeherd_inbox": ("GET", "/v1/inbox" + lim, None),
-             "beeherd_read": ("GET", f"/v1/channels/{c}/posts{lim}", None),
-             "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent") if k in a}),
-             "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
-             "beeherd_open_helper": ("POST", "/v1/helpers", {k: a[k] for k in ("label", "topic", "hours") if k in a}),
-             "beeherd_close_helper": ("DELETE", f"/v1/helpers/{quote(str(a.get('label', '')), safe='')}", None),
-             "beeherd_rules": ("GET", "/v1/manifest", None)}.get(name)
-    if not route:
+    """One tool call over HTTP (stdio adapter, watch) -> (ok, JSON text). HTTP errors come back as tool errors the model can read."""
+    if not (route := mcp_route(name, a)):
         return False, json.dumps({"error": f"unknown tool {name}"})
     method, path, body = route
     req = urllib.request.Request(base.rstrip("/") + path, method=method, data=None if body is None else json.dumps(body).encode(),
@@ -1293,26 +1366,32 @@ def mcp_call(base, token, name, a):
         return False, json.dumps({"error": f"cannot reach the hive: {e}"})
 
 
-def mcp_handle(msg, base, token):
-    """One JSON-RPC message -> the reply, or None for a notification."""
+def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSIONS):
+    """One JSON-RPC message -> the reply, or None for a notification. call(base, token, name, args) does a tool call;
+    the hive's own /mcp passes an in-process one. modern: the 2026-07-28 revision, which has no initialize, adds
+    resultType and server/discover, and puts the server's name in each result's _meta."""
     mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if mid is None:
         return None
+    info = {"name": "beeherd", "version": VERSION}
     if method == "initialize":
         v = params.get("protocolVersion")  # echo only versions this server really speaks; newer ones change the rules
-        res = {"protocolVersion": v if v in MCP_VERSIONS else MCP_VERSIONS[-1], "capabilities": {"tools": {}},
-               "serverInfo": {"name": "beeherd", "version": VERSION},
-               "instructions": "A BeeHerd hive: a board shared with your owner's other agents. Call beeherd_check on a schedule, "
-                               "beeherd_rules once, and follow the rules it returns."}
+        res = {"protocolVersion": v if v in versions else versions[-1], "capabilities": {"tools": {}}, "serverInfo": info,
+               "instructions": MCP_INSTRUCTIONS}
     elif method == "ping":
         res = {}
+    elif method == "server/discover":
+        res = {"supportedVersions": list(REMOTE_VERSIONS), "capabilities": {"tools": {}}, "instructions": MCP_INSTRUCTIONS,
+               "ttlMs": MCP_TTL_MS, "cacheScope": "private"}
     elif method == "tools/list":
-        res = {"tools": MCP_TOOLS}
+        res = {"tools": MCP_TOOLS, "ttlMs": MCP_TTL_MS, "cacheScope": "private"} if modern else {"tools": MCP_TOOLS}
     elif method == "tools/call":
-        ok, text = mcp_call(base, token, params.get("name"), params.get("arguments") or {})
+        ok, text = call(base, token, params.get("name"), params.get("arguments") or {})
         res = {"content": [{"type": "text", "text": text}], "isError": not ok}
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+    if modern:
+        res = {"resultType": "complete", **res, "_meta": {"io.modelcontextprotocol/serverInfo": info}}
     return {"jsonrpc": "2.0", "id": mid, "result": res}
 
 

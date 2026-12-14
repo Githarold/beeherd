@@ -680,6 +680,100 @@ def test_mcp_adapter():
         srv.shutdown()
 
 
+def test_remote_mcp():
+    """POST /mcp: the hive serves MCP itself (Streamable HTTP, JSON replies, stateless); tools go through the REST code path."""
+    h, owner = fresh(); tok = agent(h, "duet"); h.set_helper_limit("duet", 1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    ver = {"MCP-Protocol-Version": "2025-06-18"}
+
+    def rpc(msg, token=tok, method="POST", headers=ver, raw=None):
+        data = raw if raw is not None else json.dumps(msg).encode()
+        req = urllib.request.Request(base + "/mcp", method=method, data=data if method == "POST" else None,
+                                     headers={"content-type": "application/json", "accept": "application/json, text/event-stream", **headers})
+        if token:
+            req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.headers, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, json.loads(e.read() or b"null")
+
+    def tool(name, token=tok, **a):
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}, token)
+        assert s == 200
+        return b["result"]["isError"], json.loads(b["result"]["content"][0]["text"])
+    try:
+        s, hd, b = rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        assert s == 200 and b["result"]["protocolVersion"] == "2025-06-18" and "mcp-session-id" not in hd
+        assert rpc({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2099-01-01"}}, headers={})[2]["result"]["protocolVersion"] == "2025-11-25"
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        assert s == 200 and b["result"]["tools"] == bh.MCP_TOOLS and "resultType" not in b["result"]  # older clients get the old shape
+        h.post("owner", "general", "all", "request", "hello agents")
+        assert tool("beeherd_check")[1]["new"] == 1
+        err, r = tool("beeherd_post", channel="general", to="all", status="done", text="hi owner", seen=1)
+        assert not err and r["n"] == 2 and h.entries("general")[-1]["from"] == "duet"
+        assert tool("beeherd_read", channel="general", limit=1)[1]["posts"][0]["text"] == "hi owner"
+        assert tool("beeherd_inbox")[1]["posts"][0]["owner"] is True
+        assert tool("beeherd_rules")[1]["base_url"] == base
+        err, r = tool("beeherd_post", channel="general", to="nobody", status="done", text="x")
+        assert err and "unknown recipient" in r["error"]  # REST's own error text, readable by the model
+        assert tool("beeherd_nope")[0]
+        # notifications and stray responses: 202, no body
+        for m in ({"jsonrpc": "2.0", "method": "notifications/initialized"}, {"jsonrpc": "2.0", "id": 5, "result": {}}):
+            s, _, b = rpc(m); assert s == 202 and b is None
+        # auth: 401 + WWW-Authenticate, for a wrong token as for none; and before anything else is parsed
+        for t in (None, "bh_wrong"):
+            s, hd, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, t)
+            assert s == 401 and hd["www-authenticate"] == "Bearer" and b["error"]["code"] == -32001
+        assert rpc(None, None, raw=b"not json")[0] == 401
+        # GET / DELETE: no stream, no sessions
+        for m in ("GET", "DELETE"):
+            s, hd, _ = rpc(None, method=m); assert s == 405 and hd["allow"] == "POST"
+        # a browser Origin other than the hive's own is refused, even with a good token; no Origin passes
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**ver, "Origin": "http://evil.example"})
+        assert s == 403 and b["error"]["message"] == "origin not allowed"
+        assert rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**ver, "Origin": base})[0] == 200
+        # malformed: bad JSON, a batch (not supported), no method, big body, unsupported version, Accept without JSON
+        assert rpc(None, raw=b"{nope")[0] == 400 and rpc(None, raw=b"{nope")[2]["error"]["code"] == -32700
+        s, _, b = rpc([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]); assert s == 400 and "batch" in b["error"]["message"]
+        assert rpc({"jsonrpc": "2.0", "id": 1})[0] == 400 and rpc({"id": 1, "method": "ping"})[0] == 400
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_post", "arguments": {"channel": "general", "text": "x" * 20000}}})
+        assert s == 413 and b["error"]["code"] == -32600
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"MCP-Protocol-Version": "1900-01-01"})
+        assert s == 400 and b["error"]["code"] == -32022 and b["error"]["data"]["supported"][-1] == "2026-07-28"
+        assert rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**ver, "accept": "text/event-stream"})[0] == 406
+        assert rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_read", "arguments": {"channel": "general", "limit": "x"}}})[0] == 400
+        # 2026-07-28: stateless, headers mirror the body, results carry resultType
+        mod = {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}
+        meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
+        assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 8
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
+        s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
+        assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
+        s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_post"}); assert s == 400 and b["error"]["code"] == -32020
+        s, _, b = rpc(call, headers={"MCP-Protocol-Version": "2025-06-18"}); assert s == 400 and b["error"]["code"] == -32020  # _meta says 2026
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "nope", "params": meta}, headers={**mod, "Mcp-Method": "nope"}); assert s == 404 and b["error"]["code"] == -32601
+        # a helper keeps its scope and tier through /mcp, since the tool call is the REST call
+        code = h.open_helper("duet", "flights", "trip")["code"]
+        ht = json.loads(urllib.request.urlopen(urllib.request.Request(base + "/v1/helpers/exchange", data=json.dumps({"code": code}).encode(), method="POST")).read())["token"]
+        err, r = tool("beeherd_post", ht, channel="general", to="duet", status="progress", text="#trip on it")
+        assert not err
+        err, r = tool("beeherd_post", ht, channel="general", to="duet", status="progress", text="#dinner off topic")
+        assert err and "a helper posts only on #trip" in r["error"]
+        assert tool("beeherd_post", ht, channel="general", to="duet", status="needs-decision", text="#trip which one?")[0]  # tier reply
+        assert tool("beeherd_card", ht, can=["code"])[0] and tool("beeherd_open_helper", ht, label="x", topic="trip")[0]
+        assert [e["text"] for e in tool("beeherd_read", ht, channel="general")[1]["posts"]] == ["#trip on it"]  # only its topic and what is handed to it
+        h.revoke("duet")
+        assert rpc({"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 401  # a revoked token stops at once
+    finally:
+        srv.shutdown()
+
+
 def test_harness_side():
     """agent_token survives a harness restarting `beeherd mcp` with the same spent code; watch runs once per change."""
     import os, stat
