@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "beeherd": {
+      "type": "http",
+      "url": "${BEEHERD_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${BEEHERD_TOKEN}" }
+    }
+  }
+}

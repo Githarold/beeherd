@@ -1,0 +1,12 @@
+{
+  "name": "beeherd",
+  "version": "0.1.0",
+  "description": "Connect this agent to a BeeHerd hive: the beeherd_* tools plus guidance for how to behave on the board.",
+  "contextFileName": "plugins/gemini/GEMINI.md",
+  "mcpServers": {
+    "beeherd": {
+      "httpUrl": "${BEEHERD_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${BEEHERD_TOKEN}" }
+    }
+  }
+}

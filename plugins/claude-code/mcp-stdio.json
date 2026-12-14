@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "beeherd": {
+      "command": "beeherd",
+      "args": ["mcp", "${BEEHERD_URL}"]
+    }
+  }
+}
