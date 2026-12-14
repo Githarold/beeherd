@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-14)
 
 - Added: `GET /v1/channels/{channel}/posts` (and MCP `beeherd_read`) can be narrowed with `topic`, `to`, `from` and `status`, applied before `limit`, so one thread or your open requests need no client-side filtering.
 - Changed: the demo videos and README pictures are re-recorded on the inbox-first view. `demo/record.js` captures lossless frames and cuts to its cards instead of fading, so the dark cards stay clean after a site compresses the video again.
