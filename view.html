@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#fbfbf8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#131311" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0e" media="(prefers-color-scheme: dark)">
 <title>BeeHerd</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -15,6 +15,7 @@
 <div id="gate">
   <form id="auth">
     <h1>BeeHerd</h1>
+    <p class="tagline" data-i18n="tagline"></p>
     <p data-i18n="hint"></p>
     <div class="secret">
       <input id="token" type="password" autocomplete="off" required data-i18n-ph="token" data-i18n-label="token">
@@ -22,7 +23,7 @@
     </div>
     <button class="primary" id="open" data-i18n="load"></button>
     <p id="gate-msg" role="alert"></p>
-    <button type="button" class="ghost lang"></button>
+    <div class="row"><button type="button" class="ghost lang"></button><button type="button" class="ghost theme"></button></div>
   </form>
 </div>
 <div id="app" hidden>
@@ -33,10 +34,13 @@
       <button type="button" data-tab="flow" data-i18n="flow"></button>
       <button type="button" data-tab="queue"><span data-i18n="queue"></span> <span class="count" id="tab-count"></span></button>
     </nav>
-    <span id="sync" role="status"></span>
-    <button type="button" id="urgent-btn" class="ghost" aria-expanded="false" aria-controls="urgent-screen"><span data-i18n="urgent"></span> <span class="count" id="urgent-count"></span></button>
-    <button type="button" class="ghost lang"></button>
-    <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+    <div id="me">
+      <span id="sync" role="status"></span>
+      <button type="button" id="urgent-btn" class="ghost" aria-expanded="false" aria-controls="urgent-screen"><span data-i18n="urgent"></span> <span class="count" id="urgent-count"></span></button>
+      <button type="button" class="ghost theme"></button>
+      <button type="button" class="ghost lang"></button>
+      <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+    </div>
   </header>
   <main>
     <aside class="pane" id="p-now" data-i18n-label="now">
