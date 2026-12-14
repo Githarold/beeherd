@@ -269,6 +269,12 @@ def answers(e, x):
     return x["channel"] == e["channel"] and x["topic"] == e["topic"] and (x["from"] != e["from"] if e["to"] == "all" else x["from"] == e["to"])
 
 
+def needs_owner(frm, to, status, urgent, owner):
+    """The one rule for "needs the owner": an agent's post to the owner, a needs-decision, or an urgent one. It triggers the
+    push, and /v1/check counts the same posts for the owner (needs_you); the view's page notifications mirror it (pwa.js)."""
+    return frm != owner and (to == owner or status == "needs-decision" or bool(urgent))
+
+
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
@@ -971,7 +977,7 @@ class Hive:
                 x = st["helpers"][me]
                 x["until"], x["done"] = min(x["until"], self.stamp(HELPER_DONE)), True
                 self.save(st)
-            ping = sender != owner and (to == owner or status == "needs-decision" or urgent is not None) and bool(st.get("push"))
+            ping = needs_owner(sender, to, status, urgent, owner) and bool(st.get("push"))
             agents = [a for a in st["agents"] if a not in (owner, sender)]
             if to_name in agents:
                 hooks = self.hooks(st, to_name, to_seat or None, topic)
@@ -1181,7 +1187,10 @@ class Hive:
         overdue = 0 if t else sum(who == seat_of(me)[0] for who in self.overdue_blocked().values())  # blocked posts of yours (a helper's too) past their time
         cap = (self.state() or {}).get("seat_limits", {}).get(seat_key(me))
         writing = sum((r["agent"], r["seat"]) != seat_of(me) for r in self.typing_rows(me))  # other seats composing a reply right now
-        return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new),
+        owner = (self.state() or {}).get("owner")
+        need = {"needs_you": sum(e["n"] > seen.get(c, 0) and needs_owner(e["from"], e["to"], e["status"], e["urgent"], owner)
+                                 for c in self.channels() for e in self.entries(c))} if me == owner else {}  # what a push is about
+        return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new), **need,
                 "handed_to_you": handed, "seat_handoffs_lapsed": lapsed, "rules_changed": rules,
                 **({"seat_cap": self.cap_state(cap, self.seat_times(me))} if cap else {}),
                 **({"helper_notices": notes} if notes else {}), **({"blocked_overdue": overdue} if overdue else {}),

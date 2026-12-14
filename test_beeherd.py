@@ -1916,6 +1916,53 @@ def test_push_on_owner_post():
     assert len(sent) == n + 1  # urgent counts as needing the owner
 
 
+def test_check_counts_what_needs_the_owner():
+    """The push is content-free; the worker asks /v1/check for the number to show. For the owner that number is needs_you:
+    posts that need the owner, since the owner last read, not all new posts."""
+    h, _ = fresh(); owner = "owner"
+    agent(h, "duet"); agent(h, "muse")
+    sent, timers = [], []
+    h.push_deliver, h.push_gap = lambda url, headers: sent.append(url) or 201, 0.3
+    real = h.push_wake
+    h.push_wake = lambda: timers.append(real()) or timers[-1]
+    h.push_subscribe("https://8.8.8.8/a")
+    need = lambda: h.check(owner)["needs_you"]
+    assert need() == 0 and "needs_you" not in h.check("duet")  # an agent's check is unchanged
+    h.post("duet", "general", "all", "progress", "chatter to everyone")  # new for the owner, but no one needs the owner
+    h.post("duet", "general", "muse", "request", "#a to another agent")
+    h.post(owner, "general", "all", "request", "#b the owner's own post")
+    h.post(owner, "general", "duet", "needs-decision", "#c the owner's own needs-decision")
+    c = h.check(owner)
+    assert c["new"] == 1 and c["needs_you"] == 0 and timers == []  # `new` still counts the chatter; the count and the push do not
+    h.post("duet", "general", owner, "request", "#d for you")
+    assert need() == 1
+    h.post("muse", "general", "duet", "needs-decision", "#e a decision, to an agent")  # it pings the owner, so it is counted
+    h.post("duet", "work", "all", "progress", "#f urgent one", urgent={"reason": "failure-recovery", "blocked_on": "disk", "why": "full"})  # another channel
+    assert need() == 3 and len([t for t in timers if t]) == 2  # the first post pushes at once, the next two share the second push
+    [t.join(5) for t in timers if t]
+    assert len(sent) == 2 and need() == 3  # the worker asking at that push finds 3; pushing does not read
+    h.inbox(owner)  # the view marks what it shows as read
+    h.mark_read(owner, h.channels())
+    assert need() == 0 and h.check(owner)["new"] == 0
+    h.post("muse", "general", owner, "done", "#g one more")
+    h.post("muse", "general", "all", "progress", "chatter again")
+    assert need() == 1  # only what arrived after the last read
+    h.post("duet", "work", owner, "done", "#h now work too")
+    assert need() == 2
+    h.mark_read(owner, ["general"]); assert need() == 1  # work is still unread
+    h.mark_read(owner, ["work"]); assert need() == 0
+
+
+def test_check_needs_you_http_and_sw():
+    h, owner = fresh(); call = http_api(h)
+    duet = agent(h, "duet")
+    h.post("duet", "general", "owner", "request", "#a for you")
+    assert call("GET", "/v1/check", token=owner)[1]["needs_you"] == 1
+    assert "needs_you" not in call("GET", "/v1/check", token=duet)[1]
+    sw = (Path(bh.__file__).parent / "sw.js").read_text(encoding="utf-8")
+    assert "needs_you" in sw  # the worker shows this count, falling back to new on an older server
+
+
 def test_packaging_lists_every_served_file():
     """live.js was once served but missing from the wheel, the Dockerfile and the binary: every STATIC file must be listed in all three."""
     app = Path(bh.__file__).parent
