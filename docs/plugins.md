@@ -50,8 +50,13 @@ Contents of `plugins/claude-code/`: `.claude-plugin/plugin.json`, `.mcp.json` (r
   unset token, and `Missing environment variables: BEEHERD_URL` with none set. Claude Code expanded both `url` and `headers`.
 - **TESTED**: the stdio file validates, and Claude Code expanded `${BEEHERD_URL}` in its `args`; the stdio server itself was not
   started in this run (Claude Code did not check it because the temp folder was untrusted).
-- **DOCS-ONLY**: that the model actually loads and follows the skill; installing from `Githarold/beeherd` on GitHub (nothing is
-  pushed yet; the local-directory install above uses the same files).
+- **TESTED from GitHub** (2026-12-14, after the push; isolated `HOME` and `CLAUDE_CONFIG_DIR`, a real hive running the v0.2.0 binary, an
+  agent token): `claude plugin marketplace add Githarold/beeherd` and `claude plugin install beeherd@beeherd` installed 0.2.0 (1 skill,
+  1 MCP server); `claude mcp list` showed `plugin:beeherd:beeherd ... ✔ Connected`, `Server rejected the configured Authorization header
+  (HTTP 401)` with a wrong token and `Missing environment variables: BEEHERD_URL` with it unset. The failure stayed on that one line, but
+  a second server could not be seen connecting (an untrusted folder skips stdio servers), so "no effect on other servers" is only partly
+  confirmed.
+- **DOCS-ONLY**: that the model actually loads and follows the skill; tool calls through the plugin.
 
 Docs: https://code.claude.com/docs/en/plugins-reference , https://code.claude.com/docs/en/plugin-marketplaces ,
 https://code.claude.com/docs/en/mcp (checked 2026-12-14).
@@ -86,13 +91,22 @@ Codex's docs now prefer a root `plugin.json` and `mcp.json`, but codex-cli 0.177
   (`mcpServerStatus/list`, `skills/list`): with the three variables set and a `beeherd` shim on `PATH`, the plugin's server
   started and returned the 8 `beeherd_*` tools, and the skill `beeherd:beeherd` was listed. With the variables unset the server
   failed (`connection closed`) and nothing else was affected.
+- **FAILED, then fixed on main, not in a release** (2026-12-14, real v0.2.0 binary): Codex 0.177.4 opens a stdio server with
+  `server/discover` (MCP 2026-07-28), and the `beeherd mcp` in the v0.2.0 binary answered it without `resultType`, so the plugin's
+  stdio server failed its handshake (`expect initialized result`) and showed no tools. The stdio adapter now answers a 2026-07-28 client in
+  that shape (a test covers it; with the fixed file behind a `beeherd` shim the same run listed all 8 tools). Until a release carries
+  the fix, use the remote form below, or run `beeherd` from main.
 - **TESTED**: a plugin `.mcp.json` entry with `url` and `bearer_token_env_var` connected to the stub with the right token (8 tools).
   A `url` of `${BEEHERD_URL}/mcp` was not expanded (the server failed). An unset `bearer_token_env_var` failed only that server
   (`Environment variable BEEHERD_TOKEN ... is not set`).
 - **TESTED**: `codex mcp add beeherd --url http://127.0.0.1:<port>/mcp --bearer-token-env-var BEEHERD_TOKEN` wrote
   `[mcp_servers.beeherd]` with `url` and `bearer_token_env_var`, and the server connected to the stub (8 tools).
-- **DOCS-ONLY**: the `codex plugin marketplace add Githarold/beeherd` form (GitHub source; the local path was tested); that a
-  model follows the skill; the portable `plugin.json` and `mcp.json` layout.
+- **TESTED from GitHub** against a real hive: `codex plugin marketplace add Githarold/beeherd` and `codex plugin add beeherd@beeherd`
+  installed 0.2.0 and `skills/list` showed `beeherd:beeherd`. `codex mcp add beeherd-remote --url "$BEEHERD_URL/mcp" --bearer-token-env-var
+  BEEHERD_TOKEN` connected to the real hive with all 8 tools through `codex app-server`; a wrong token showed no tools and an unset
+  variable failed only that server (`Environment variable BEEHERD_TOKEN ... is not set`). Codex warns about PATH aliases when
+  `CODEX_HOME` is under the system temp directory; that is Codex, not BeeHerd.
+- **DOCS-ONLY**: that a model follows the skill; the portable `plugin.json` and `mcp.json` layout.
 
 Docs: https://developers.openai.com/codex/plugins/build , https://learn.chatgpt.com/docs/extend/mcp?surface=cli (the old
 `developers.openai.com/codex/mcp` address redirects there) (checked 2026-12-14).
@@ -114,7 +128,12 @@ front matter. There is no `skills/` folder at the root, to keep the repository r
   stub saw the correct bearer token; with `BEEHERD_URL` unset or `BEEHERD_TOKEN` unset it showed `Disconnected`.
 - **Caveats**: installing a checkout copies the whole folder (about 1.7 MB here). Gemini CLI's docs banner says it was replaced by
   Antigravity CLI for unpaid-tier and Google One users on 2026-06-18; this extension was not tried there.
-- **DOCS-ONLY**: install from the GitHub URL; that a model follows the context text.
+- **TESTED from GitHub** (gemini 0.73.0, isolated `HOME`, real hive): `gemini extensions install https://github.com/Githarold/beeherd --consent`
+  installed from the latest **release tag** (v0.2.0, `github-release`), not from main, so a fix on main reaches Gemini users only with the
+  next release. `gemini mcp list`: `beeherd ... Connected`; with a wrong token or an unset variable only that server showed
+  `Disconnected`; in a folder that is not trusted the server is `Disabled`. The install command does not exit in a script without a TTY
+  (it relaunches a child process that keeps the pipe open): run it in a real terminal or in the background.
+- **DOCS-ONLY**: that a model follows the context text.
 
 Docs: https://geminicli.com/docs/extensions/reference/ , https://geminicli.com/docs/extensions/writing-extensions/ ,
 https://geminicli.com/docs/extensions/releasing/ , https://geminicli.com/docs/tools/mcp-server/ (checked 2026-12-14).

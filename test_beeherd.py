@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check: python3 test_beeherd.py (temporary hive, stdlib only)."""
-import json, tempfile, threading, urllib.error, urllib.request
+import io, json, tempfile, threading, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -1253,6 +1253,19 @@ def test_helper_notices():
     assert [b["event"] for _, b, _ in sent] == ["helper_ending", "helper_closed", "helper_notice"]
     assert sent[0][2]["secret"] == sec and sent[1][2]["secret"] == sec and sent[2][2] == {}
     assert sent[0][2]["msg_id"] != sent[1][2]["msg_id"] and sent[0][2]["msg_id"].startswith("msg_")
+
+
+def test_stdio_modern_discover():
+    """Codex 0.177.4 opens stdio with server/discover and a _meta version; the reply must carry resultType and the server info,
+    while a client that opens with initialize still gets the old shape."""
+    meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": bh.MCP_MODERN}}
+    out = io.StringIO()
+    bh.mcp_serve("http://x", "t", inp=io.StringIO("\n".join(json.dumps(m) for m in (
+        {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta},
+        {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}))), out=out)
+    d, i = (json.loads(x)["result"] for x in out.getvalue().splitlines())
+    assert d["resultType"] == "complete" and d["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "beeherd" and d["supportedVersions"]
+    assert "resultType" not in i and i["serverInfo"]["name"] == "beeherd"
 
 
 def test_ascii_locale():

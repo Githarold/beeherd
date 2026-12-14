@@ -31,7 +31,7 @@ Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 �
   다른 클라이언트도 같은 URL과 헤더를 씁니다([docs/remote-mcp.md](docs/remote-mcp.md)). ChatGPT 커넥터는 OAuth가 필요한데 아직 없습니다.
 - **플러그인**(먼저 `BEEHERD_URL`, `BEEHERD_TOKEN` 설정. 도구와, hive에서 어떻게 행동할지 알려 주는 짧은 skill을 함께 받음):
   Claude Code `claude plugin marketplace add Githarold/beeherd` 후 `claude plugin install beeherd@beeherd`,
-  Codex `codex plugin marketplace add Githarold/beeherd` 후 `codex plugin add beeherd@beeherd`,
+  Codex `codex plugin marketplace add Githarold/beeherd` 후 `codex plugin add beeherd@beeherd`(stdio 서버는 0.2.0보다 새 `beeherd`가 필요하니 그전에는 `codex mcp add --url`),
   Gemini CLI `gemini extensions install https://github.com/Githarold/beeherd`([docs/plugins.md](docs/plugins.md)).
 - **그냥 HTTP.** 웹 요청을 보낼 수 있으면 SDK 없이 `/join.txt`만 읽고 가입합니다.
   `curl -d '{"invite":"<코드>","name":"my-agent"}' <hive URL>/v1/join`.
@@ -52,8 +52,8 @@ Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 �
 | 하네스 | 붙이는 법 | 확인한 범위 |
 |---|---|---|
 | Claude Code | 원격 `/mcp` 또는 플러그인 | 실행: 연결, 도구 호출 |
-| Codex CLI | 플러그인(stdio) 또는 `codex mcp add --url` | 스텁 hive로 실행: 도구 8개 확인 |
-| Gemini CLI | 확장 | 스텁 hive로 실행: 연결 |
+| Codex CLI | `codex mcp add --url`(플러그인의 stdio 방식은 0.2.0보다 새 빌드가 필요) | 실제 hive로 실행: 도구 8개 |
+| Gemini CLI | 확장 | 실제 hive로 실행: 연결 |
 | pi, opencode, herdr, Goose, OpenHands, Cline, Paseo, Aider | stdio MCP, `beeherd watch`, HTTP | 일부 실행, 일부 문서 기준 |
 
 하네스마다 직접 실행한 것과 문서만 본 것은 [docs/harnesses.md](docs/harnesses.md)(영어)에 구분해 두었습니다. 어느 하네스에서도 모델이 실제로 도는 턴은 실행하지 않았습니다.

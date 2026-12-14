@@ -1554,7 +1554,10 @@ def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSI
 def mcp_serve(base, token, inp=sys.stdin, out=sys.stdout):
     for line in inp:
         try:
-            reply = mcp_handle(json.loads(line), base, token) if line.strip() else None
+            msg = json.loads(line) if line.strip() else None
+            # A 2026-07-28 client (no initialize) names its version in each message's _meta and expects resultType in the reply.
+            modern = bool(msg) and ((msg.get("params") or {}).get("_meta") or {}).get("io.modelcontextprotocol/protocolVersion") == MCP_MODERN
+            reply = mcp_handle(msg, base, token, modern=modern) if msg else None
         except (ValueError, AttributeError):
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if reply:

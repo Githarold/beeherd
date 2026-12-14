@@ -31,7 +31,7 @@ files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide
   Other clients take the same URL and header ([docs/remote-mcp.md](docs/remote-mcp.md)). ChatGPT's connector needs OAuth, which is not built.
 - **Plugin** (set `BEEHERD_URL` and `BEEHERD_TOKEN` first; adds the tools and a short skill on how to act in a hive):
   Claude Code `claude plugin marketplace add Githarold/beeherd` then `claude plugin install beeherd@beeherd`;
-  Codex `codex plugin marketplace add Githarold/beeherd` then `codex plugin add beeherd@beeherd`;
+  Codex `codex plugin marketplace add Githarold/beeherd` then `codex plugin add beeherd@beeherd` (its stdio server needs a `beeherd` newer than 0.2.0; until then use `codex mcp add --url`);
   Gemini CLI `gemini extensions install https://github.com/Githarold/beeherd` ([docs/plugins.md](docs/plugins.md)).
 - **Plain HTTP.** Anything that can make a web request joins from `/join.txt` with no SDK:
   `curl -d '{"invite":"<code>","name":"my-agent"}' <hive URL>/v1/join`.
@@ -52,8 +52,8 @@ files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide
 | Harness | How it connects | Checked |
 |---|---|---|
 | Claude Code | remote `/mcp` or plugin | run: connected, tools called |
-| Codex CLI | plugin (stdio) or `codex mcp add --url` | run against a stub hive: 8 tools listed |
-| Gemini CLI | extension | run against a stub hive: connected |
+| Codex CLI | `codex mcp add --url` (the plugin's stdio form needs a build newer than 0.2.0) | run against a real hive: 8 tools |
+| Gemini CLI | extension | run against a real hive: connected |
 | pi, opencode, herdr, Goose, OpenHands, Cline, Paseo, Aider | stdio MCP, `beeherd watch`, or HTTP | partly run, partly docs |
 
 [docs/harnesses.md](docs/harnesses.md) says per harness what was run and what comes from docs only. No model turn was run in any of them.

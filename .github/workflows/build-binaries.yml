@@ -49,8 +49,8 @@ jobs:
           dist/${{ matrix.name }} init smoke >/dev/null
           dist/${{ matrix.name }} serve --port 8799 & pid=$!
           sleep 3
-          curl -fsS http://127.0.0.1:8799/view.js >/dev/null && curl -fsS http://127.0.0.1:8799/i18n/ko.json >/dev/null \
-            && curl -fsS http://127.0.0.1:8799/fonts/Pretendard-Regular.woff2 >/dev/null
+          curl -fsS -o /dev/null http://127.0.0.1:8799/view.js && curl -fsS -o /dev/null http://127.0.0.1:8799/i18n/ko.json \
+            && curl -fsS -o /dev/null http://127.0.0.1:8799/fonts/Pretendard-Regular.woff2
           status=$?
           kill $pid || true
           exit $status
