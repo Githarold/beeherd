@@ -172,12 +172,12 @@ class Hive:
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
         self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"], "rules": r.get("rules"),
                           "looked": [datetime.fromisoformat(t) for t in r.get("looked", [])]}
-                      for a, r in (json.loads(p.read_text()) if p.exists() else {}).items()}
+                      for a, r in (json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}).items()}
 
     # ---- state (agents, invites, levels); token hashes only, never plaintext ----
     def state(self):
         p = self.home / "state.json"
-        st = json.loads(p.read_text()) if p.exists() else None
+        st = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
         for a, t in (st or {}).get("agents", {}).items():  # before seats: one hash per agent; the next save keeps the new form
             if isinstance(t, str):
                 st["agents"][a] = {MAIN: t}
@@ -186,7 +186,7 @@ class Hive:
     def save(self, st):
         p = self.home / "state.json"
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False))
+        tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False), encoding="utf-8")
         os.chmod(tmp, 0o600)
         tmp.replace(p)
 
@@ -223,7 +223,7 @@ class Hive:
             raise Err(400, "channel must match [a-z0-9][a-z0-9-]{0,40}")
         p = self.home / "channels" / f"{name}.md"
         if not p.exists():
-            p.write_text(f"# {name}\n\n")
+            p.write_text(f"# {name}\n\n", encoding="utf-8", newline="\n")
 
     def invite(self, seat_of=None, label=None):
         """A one-time code. With seat_of, it adds a seat (another place the same agent runs in) to that agent only."""
@@ -589,7 +589,7 @@ class Hive:
         may_continue: an owner post under a minute old; more may follow, so read to the last one before answering."""
         p, owner = self.home / "channels" / f"{channel}.md", (self.state() or {}).get("owner")
         out, recent = [], self.stamp(-timedelta(minutes=1))
-        for line in p.read_text().splitlines() if p.exists() else []:
+        for line in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
             m = ENTRY_RE.match(line)
             if m:
                 tag, u, b = TAG_RE.match(m[7]), URGENT_RE.search(m[7]), BLOCKED_RE.search(m[7])
@@ -622,7 +622,7 @@ class Hive:
         p.with_suffix(".tmp").write_text(json.dumps({a: {"at": [t.isoformat() for t in x["at"]], "seen": x["seen"],
                                                          **({"rules": x["rules"]} if x.get("rules") else {}),
                                                          **({"looked": [t.isoformat() for t in x["looked"]]} if x.get("looked") else {})}
-                                                     for a, x in self.reads.items()}))
+                                                     for a, x in self.reads.items()}), encoding="utf-8")
         p.with_suffix(".tmp").replace(p)
 
     def rules_version(self, st=None):
@@ -739,7 +739,7 @@ class Hive:
                                        for e in mine) >= lim["per_topic_per_day"]:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
             line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text}"
-            with path.open("a") as f:
+            with path.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(line + "\n")
             if h and status == "done":  # its phase is over: the seat closes soon, so the next phase starts in a fresh session
                 x = st["helpers"][me]
@@ -1340,10 +1340,10 @@ def make_handler(hive, public_url=None):
                     f, ctype = STATIC[path]
                     if f.endswith(".woff2"):  # fonts never change under a name, so let browsers keep them
                         return self.send(200, (APP / f).read_bytes(), ctype, cache="public, max-age=31536000, immutable")
-                    return self.send(200, (APP / f).read_text(), ctype)
+                    return self.send(200, (APP / f).read_text(encoding="utf-8"), ctype)
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
                     f = APP / "i18n" / f"{m[1]}.json"
-                    return self.send(200, f.read_text()) if f.exists() else self.send(404, {"error": "no such language"})
+                    return self.send(200, f.read_text(encoding="utf-8")) if f.exists() else self.send(404, {"error": "no such language"})
                 if method == "GET" and path in ("/v1/manifest", "/join.txt"):  # public; with a token it also acks the rules
                     tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
                     if tok and (me := hive.who(tok[1])):
@@ -1574,14 +1574,14 @@ def agent_token(base, cache=None):
     now, f = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), d / f"helper-{sha(code)[:24]}.json"
     for old in d.glob("helper-*.json"):  # ended helpers' tokens do not stay on disk
         try:
-            if json.loads(old.read_text())["until"] <= now:
+            if json.loads(old.read_text(encoding="utf-8"))["until"] <= now:
                 old.unlink()
         except (OSError, ValueError, KeyError):
             pass
 
     def cached():
         try:
-            return json.loads(f.read_text())["token"]
+            return json.loads(f.read_text(encoding="utf-8"))["token"]
         except (OSError, ValueError, KeyError):
             return None
     if tok := cached():

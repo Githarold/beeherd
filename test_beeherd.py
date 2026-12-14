@@ -1255,6 +1255,27 @@ def test_helper_notices():
     assert sent[0][2]["msg_id"] != sent[1][2]["msg_id"] and sent[0][2]["msg_id"].startswith("msg_")
 
 
+def test_ascii_locale():
+    """Windows' default text encoding is not UTF-8: files with Korean in them must still be read, served and written."""
+    import os, subprocess, sys
+    code = (
+        "import json, tempfile, threading, urllib.request\n"
+        "from http.server import ThreadingHTTPServer\n"
+        "import beeherd as bh\n"
+        "h = bh.Hive(tempfile.mkdtemp()); h.init('alice'); tok = h.join(h.invite(), 'duet')\n"
+        "h.post('duet', 'general', 'all', 'request', '#t 한글 글')\n"
+        "assert '한글' in h.entries('general')[-1]['text']\n"
+        "srv = ThreadingHTTPServer(('127.0.0.1', 0), bh.make_handler(h)); threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+        "for p in ('/view.js', '/view.css', '/', '/i18n/ko.json'):\n"
+        "    assert urllib.request.urlopen(f'http://127.0.0.1:{srv.server_address[1]}{p}').status == 200, p\n"
+        "print('ok')\n")
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "PYTHONIOENCODING": "utf-8"}
+    script = Path(tempfile.mkdtemp()) / "run.py"; script.write_text(code, encoding="utf-8")  # -c would choke on Korean under this locale
+    r = subprocess.run([sys.executable, str(script)], cwd=Path(bh.__file__).parent, env={**env, "PYTHONPATH": str(Path(bh.__file__).parent)},
+                       capture_output=True, text=True)
+    assert r.stdout.strip() == "ok", r.stderr[-400:]
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
