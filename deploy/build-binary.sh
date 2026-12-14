@@ -19,12 +19,13 @@ name=beeherd-$os-$arch; sep=:; ext=
 [ "$os" = windows ] && { ext=.exe; sep=';'; }
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-# Git Bash on Windows writes /d/a/... and PyInstaller (a Windows program) misreads it: hand it D:/a/... and stop MSYS rewriting arguments.
-if [ "$os" = windows ]; then w() { cygpath -m "$1"; }; export MSYS2_ARG_CONV_EXCL='*'; else w() { printf %s "$1"; }; fi
 python3 -m venv "$work/venv"
 if [ "$os" = windows ]; then py="$work/venv/Scripts/python"; else py="$work/venv/bin/python"; fi
 "$py" -m pip install --quiet "pyinstaller==$PYINSTALLER_VERSION"
 
+# Git Bash on Windows writes /d/a/... and PyInstaller (a Windows program) misreads it: hand it D:/a/... and stop MSYS rewriting arguments.
+# (Set only now: the venv above is made with the usual conversion.)
+if [ "$os" = windows ]; then w() { cygpath -m "$1"; }; export MSYS2_ARG_CONV_EXCL='*'; else w() { printf %s "$1"; }; fi
 # The view files sit next to beeherd.py inside the bundle, which is where beeherd.py looks (APP = its own folder).
 "$py" -m PyInstaller --onefile --clean --noconfirm --name "$name" \
   --distpath "$(w "$work/dist")" --workpath "$(w "$work/build")" --specpath "$(w "$work")" \
