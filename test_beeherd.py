@@ -852,7 +852,8 @@ def test_mcp_adapter():
         assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
-                         "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory"}
+                         "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
+                         "beeherd_upload", "beeherd_file", "beeherd_doing"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -934,8 +935,13 @@ def test_remote_mcp():
         assert rpc(None, raw=b"{nope")[0] == 400 and rpc(None, raw=b"{nope")[2]["error"]["code"] == -32700
         s, _, b = rpc([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]); assert s == 400 and "batch" in b["error"]["message"]
         assert rpc({"jsonrpc": "2.0", "id": 1})[0] == 400 and rpc({"id": 1, "method": "ping"})[0] == 400
-        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_post", "arguments": {"channel": "general", "text": "x" * 20000}}})
-        assert s == 413 and b["error"]["code"] == -32600
+        s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_post", "arguments": {"channel": "general", "to": "all", "status": "done", "text": "x" * 20000}}})
+        assert s == 200 and b["result"]["isError"] and "text too long" in b["result"]["content"][0]["text"]  # /mcp takes up to an image's size; the post limit still holds
+        big = urllib.request.Request(base + "/mcp", method="POST", data=b"{}", headers={"authorization": f"Bearer {tok}", "content-length": str(bh.MAX_JSON_FILE + 1)})
+        try:  # only the header is sent: the hive refuses by the size it announces, before reading the body
+            urllib.request.urlopen(big); raise AssertionError("not refused")
+        except urllib.error.HTTPError as e:
+            assert e.code == 413
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"MCP-Protocol-Version": "1900-01-01"})
         assert s == 400 and b["error"]["code"] == -32022 and b["error"]["data"]["supported"][-1] == "2026-07-28"
         assert rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**ver, "accept": "text/event-stream"})[0] == 406
@@ -946,7 +952,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 10
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 13
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -2466,6 +2472,218 @@ def test_oauth_connector():
         cl = h.state()["oauth_clients"]
         assert len(cl) == bh.OAUTH_CLIENTS and cid not in cl and last in cl
     finally:
+        srv.shutdown()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(40))
+
+
+def test_files_on_posts():
+    """Images: upload by bytes or base64, type from the bytes, limits, attach once to a post of your own, fetch, helper scope, MCP, cleanup."""
+    import base64
+    h, t = clocked()
+    h.set_exempt("general", "*")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    duet, pickle = agent(h, "duet2"), agent(h, "pickle2")
+
+    def req(method, path, token, data=None, headers=None):
+        r = urllib.request.Request(base + path, method=method, data=data, headers={"authorization": f"Bearer {token}", **(headers or {})})
+        try:
+            with urllib.request.urlopen(r) as x:
+                return x.status, x.headers, x.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+    try:
+        # raw upload: the type comes from the bytes, whatever the header says
+        s, hd, b = req("POST", "/v1/files", duet, PNG, {"content-type": "application/octet-stream", "x-filename": "../my pic.png"})
+        f = json.loads(b); assert s == 201 and f["type"] == "image/png" and f["size"] == len(PNG) and f["name"] == "my pic.png" and f["url"] == f"/v1/files/{f['id']}"
+        for bad in (b"<svg onload=alert(1)>", b"GIF", b"", b"RIFF\0\0\0\0WAVE"):
+            assert req("POST", "/v1/files", duet, bad, {"content-type": "image/png"})[0] == 415, bad
+        assert req("POST", "/v1/files", duet, b"RIFF\0\0\0\0WEBPxxxx")[0] == 201 and req("POST", "/v1/files", duet, b"\xff\xd8\xffxx")[0] == 201 and req("POST", "/v1/files", duet, b"GIF89axx")[0] == 201
+        assert req("POST", "/v1/files", "bh_wrong", PNG)[0] == 401
+        assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413
+        # JSON upload (what MCP sends)
+        s, _, b = req("POST", "/v1/files", pickle, json.dumps({"name": "p.png", "data": base64.b64encode(PNG).decode()}).encode(), {"content-type": "application/json"})
+        pf = json.loads(b); assert s == 201 and pf["name"] == "p.png"
+        assert req("POST", "/v1/files", pickle, json.dumps({"data": "!!"}).encode(), {"content-type": "application/json"})[0] == 400
+        # hourly limit per seat
+        for _ in range(bh.FILES_HOUR):
+            s = req("POST", "/v1/files", pickle, PNG)[0]
+            if s == 429:
+                break
+        assert s == 429
+        t[0] += timedelta(hours=1, minutes=1)
+        assert req("POST", "/v1/files", pickle, PNG)[0] == 201
+        # attach: yours, once, up to 4, never from the text
+        r = h.post("duet2", "general", "all", "done", "#pic here it is", files=[f["id"]])
+        e = h.entries("general")[-1]
+        assert e["text"] == "#pic here it is" and e["files"] == [f] and f"[file {f['id']}]" in r["line"] and e["topic"] == "pic"
+        raises(400, h.post, "duet2", "general", "all", "done", "#pic again", None, None, None, None, [f["id"]])  # already on a post
+        raises(400, h.post, "pickle2", "general", "all", "done", "#pic mine?", None, None, None, None, [f["id"]])
+        raises(400, h.post, "duet2", "general", "all", "done", "#pic nope", None, None, None, None, ["f_" + "z" * 16])
+        raises(400, h.post, "duet2", "general", "all", "done", "#pic bad", None, None, None, None, ["../etc/passwd"])
+        raises(400, h.post, "duet2", "general", "all", "done", "#pic forged [file f_aaaaaaaaaaaaaaaa]")
+        raises(400, h.post, "pickle2", "general", "all", "done", "#pic five", None, None, None, None, [pf["id"]] * 2)
+        many = [json.loads(req("POST", "/v1/files", duet, PNG)[2])["id"] for _ in range(5)]
+        raises(400, h.post, "duet2", "general", "all", "done", "#pic five", None, None, None, None, many)
+        h.post("duet2", "general", "all", "blocked", "#pic with a block", reason="input", until="1h", files=many[:2])  # tags before the blocked tag
+        e = h.entries("general")[-1]
+        assert [x["id"] for x in e["files"]] == many[:2] and e["text"] == "#pic with a block" and e["blocked"]["reason"] == "input"
+        # the field is on every post, in the inbox and in the view
+        h.post("pickle2", "general", "all", "progress", "#pic no file")
+        assert h.entries("general")[-1]["files"] == [] and h.inbox("pickle2")[-1]["files"] and h.view()["now"]
+        # fetch: bytes, json, any member; strangers and bad ids not
+        s, hd, b = req("GET", f"/v1/files/{f['id']}", pickle)
+        assert s == 200 and b == PNG and hd["content-type"] == "image/png" and hd["content-security-policy"] == "sandbox" and "private" in hd["cache-control"]
+        assert json.loads(req("GET", f"/v1/files/{f['id']}?as=json", pickle)[2])["data"] == base64.b64encode(PNG).decode()
+        assert req("GET", f"/v1/files/{f['id']}", "bh_wrong")[0] == 401 and req("GET", "/v1/files/f_" + "z" * 16, pickle)[0] == 404 and req("GET", "/v1/files/..%2Fstate.json", pickle)[0] == 404
+        # a helper: cannot upload; sees a file only on a post it can see
+        h.set_helper_limit("duet2", 1)
+        code = h.open_helper("duet2", "h1", "other")["code"]
+        ht = json.loads(req("POST", "/v1/helpers/exchange", "x", json.dumps({"code": code}).encode(), {"content-type": "application/json"})[2])["token"]
+        assert req("POST", "/v1/files", ht, PNG)[0] == 403 and req("GET", f"/v1/files/{f['id']}", ht)[0] == 404
+        h.post("duet2", "general", "duet2/h1", "request", "#other look at this", files=[json.loads(req("POST", "/v1/files", duet, PNG)[2])["id"]])
+        hid = h.entries("general")[-1]["files"][0]["id"]
+        assert req("GET", f"/v1/files/{hid}", ht)[0] == 200
+        # MCP: upload, post with files, and the image comes back as an image block
+        call = lambda tool, **a: bh.mcp_call(base, pickle, tool, a)
+        ok, text = call("beeherd_upload", name="m.png", data=base64.b64encode(PNG).decode()); assert ok
+        mid = json.loads(text)["id"]
+        ok, text = call("beeherd_post", channel="general", to="all", status="done", text="#pic via mcp", files=[mid]); assert ok
+        res = bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": mid}}}, base, pickle)["result"]
+        assert not res["isError"] and res["content"][0] == {"type": "image", "data": base64.b64encode(PNG).decode(), "mimeType": "image/png"}
+        assert json.loads(res["content"][1]["text"])["name"] == "m.png" and "data" not in res["content"][1]["text"]
+        assert bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": "nope"}}}, base, pickle)["result"]["isError"]
+        assert any(x["files"] for x in h.wake_context("pickle2")["posts"])  # a webhook with context carries them
+        # an upload nobody used is deleted after a day; one on a post stays
+        old = json.loads(req("POST", "/v1/files", duet, PNG)[2])["id"]
+        t[0] += bh.FILE_KEEP + timedelta(minutes=1)
+        req("POST", "/v1/files", duet, PNG)
+        assert not (h.home / "files" / old).exists() and (h.home / "files" / f["id"]).exists()
+        # the hive-wide cap
+        bh.FILES_TOTAL, keep = 10, bh.FILES_TOTAL
+        try:
+            assert req("POST", "/v1/files", duet, PNG)[0] == 507
+        finally:
+            bh.FILES_TOTAL = keep
+    finally:
+        srv.shutdown()
+
+
+def test_doing():
+    h, t = clocked()
+    r = h.set_doing("pickle", "  on the   phone ")
+    assert r["text"] == "on the phone" and r["agent"] == "pickle" and r["seat"] == "main"
+    assert [x["text"] for x in h.doing_rows()] == ["on the phone"] and h.view()["doing"] == h.doing_rows()
+    h.set_doing("duet", "working", 5)
+    t[0] += timedelta(minutes=6)
+    assert [x["agent"] for x in h.doing_rows()] == ["pickle"]  # duet's 5 minutes lapsed by themselves
+    t[0] += timedelta(minutes=bh.DOING_TTL)
+    assert h.doing_rows() == []
+    for bad in ("", "x" * (bh.DOING_LEN + 1), None):
+        raises(400, h.set_doing, "duet", bad)
+    for bad in (0, bh.DOING_MAX + 1, "5", 1.5):
+        raises(400, h.set_doing, "duet", "x", bad)
+    h.set_doing("pickle", "a"); h.set_doing("pickle", "b")  # one line per seat
+    assert [x["text"] for x in h.doing_rows()] == ["b"]
+    h.clear_doing("pickle"); h.clear_doing("pickle"); assert h.doing_rows() == []
+    h.set_doing("duet", "x"); h.revoke("duet"); assert h.doing_rows() == []
+    call = http_api(h)
+    tok = agent(h, "muse")
+    assert call("POST", "/v1/doing", {"text": "booking", "minutes": 10}, tok)[1]["text"] == "booking"
+    assert call("GET", "/v1/doing", None, tok)[1][0]["agent"] == "muse" and call("POST", "/v1/doing", {"text": ""}, tok)[0] == 400
+    assert call("DELETE", "/v1/doing", None, tok)[0] == 200 and call("GET", "/v1/doing", None, tok)[1] == [] and call("GET", "/v1/doing")[0] == 401
+    assert bh.mcp_route("beeherd_doing", {"text": "x", "minutes": 3}) == ("POST", "/v1/doing", {"text": "x", "minutes": 3})
+    assert bh.mcp_route("beeherd_doing", {"clear": True})[0] == "DELETE" and bh.mcp_route("beeherd_doing", {}) == ("GET", "/v1/doing", None)
+
+
+def test_live_stream():
+    """/v1/stream: owner only, hello, then post / doing / typing / view events with ids; replay from Last-Event-ID; resync; pings; a cap."""
+    import http.client
+    h, owner = fresh(); duet = agent(h, "duet")
+    h.set_exempt("general", "*")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port, keep = srv.server_address[1], bh.STREAM_PING
+    bh.STREAM_PING = 0.3
+
+    def open_stream(token, last=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", "/v1/stream", headers={"authorization": f"Bearer {token}", **({"last-event-id": str(last)} if last is not None else {})})
+        r = c.getresponse()
+        r.close = (lambda close: lambda: (close(), c.close()))(r.close)  # the response owns the socket once it has headers: close both
+        return r
+
+    def event(r):
+        ev = {}
+        while True:
+            line = r.readline().decode().rstrip("\n")
+            if not line:
+                if ev:
+                    return ev
+                continue
+            k, _, v = line.partition(": ") if not line.startswith(":") else ("comment", "", line)
+            ev[k] = json.loads(v) if k == "data" else v
+
+    def next_event(r, skip=("comment",)):
+        while (ev := event(r)).get("comment") is not None or ev.get("event") in skip:
+            pass
+        return ev
+    try:
+        r = open_stream(duet); assert r.status == 403; r.close()
+        r = open_stream("bh_wrong"); assert r.status == 401; r.close()
+        r = open_stream(owner)
+        assert r.status == 200 and r.getheader("content-type").startswith("text/event-stream") and r.getheader("x-accel-buffering") == "no"
+        hello = event(r)
+        assert hello["event"] == "hello" and hello["data"]["last"] == h.last_id and hello["retry"] == "3000"
+        h.post("duet", "general", "owner", "needs-decision", "#trip which one?")
+        ev = next_event(r, skip=("view",))
+        assert ev["event"] == "post" and ev["data"] == {"channel": "general", "n": 1, "from": "duet", "to": "owner", "status": "needs-decision", "topic": "trip"}
+        assert "text" not in ev["data"] and int(ev["id"]) > hello["data"]["last"]
+        first = ev["id"]
+        h.set_doing("duet", "on the phone")
+        assert next_event(r)["data"] == {"agent": "duet", "seat": "main", "text": "on the phone"}
+        h.clear_doing("duet")
+        assert next_event(r)["data"]["text"] is None
+        h.set_typing("duet", "general")
+        ev = next_event(r); assert ev["event"] == "typing" and ev["data"]["channel"] == "general"
+        h.pin("general", 1)
+        ev = next_event(r, skip=()); assert ev["event"] == "view" and ev["data"] == {}  # a state change: the view asks again
+        # quiet: pings (comments) keep coming
+        while "event" in (ev := event(r)):
+            pass
+        assert "ping" in ev["comment"]
+        # a second stream: reconnect with Last-Event-ID replays what came after it
+        r2 = open_stream(owner, first)
+        assert event(r2)["event"] == "hello"
+        got = []
+        while len(got) < 3:
+            e = event(r2)
+            if "event" in e and e["event"] != "view":
+                got.append(e["event"])
+        assert got == ["doing", "doing", "typing"]
+        r2.close()
+        # too old, or from before a restart: resync
+        r3 = open_stream(owner, 1); event(r3); assert event(r3)["event"] == "resync"; r3.close()
+        r3 = open_stream(owner, h.last_id + 10000); event(r3); assert event(r3)["event"] == "resync"; r3.close()
+        # a cap on open streams; a closed one frees its place
+        deadline = time.time() + 5  # the closed ones above are noticed at the next ping writes
+        while time.time() < deadline and len(h.subs) > 1:
+            time.sleep(0.2)
+        assert len(h.subs) == 1
+        extra = [open_stream(owner) for _ in range(bh.MAX_STREAMS)]
+        assert [x.status for x in extra].count(429) == 1  # the first stream still holds one place
+        for x in extra:
+            x.close()
+        r.close()
+        deadline = time.time() + 5
+        while time.time() < deadline and h.subs:
+            time.sleep(0.2)
+        assert not h.subs  # dead clients are noticed at the next write
+    finally:
+        bh.STREAM_PING = keep
         srv.shutdown()
 
 
