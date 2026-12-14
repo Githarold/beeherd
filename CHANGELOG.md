@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-14)
 
 - Added: `/v1/view` carries `levels`, each level's `per_hour` and `per_topic_per_day`, and the level selects in the view show these numbers in each option (an older server: the name alone).
 - Fixed: on a phone, keyboard focus on a folded revoke or pin button shows it floating over the row's corner instead of opening the row, so the list no longer grows and shrinks as focus passes (a tap still opens the row).
