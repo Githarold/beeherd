@@ -3,7 +3,8 @@ const $ = (id) => document.getElementById(id);
 const LANGS = { en: "English", ko: "한국어" };
 const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
-let T = {}, data = null, raw = "", filter = "", answering = null, known = null;  // known: posts already drawn, so only new ones animate in
+const asked = new URLSearchParams(location.search);  // ?channel= and ?topic= open the view on one channel or one topic
+let T = {}, data = null, raw = "", filter = asked.get("channel") || "", topic = asked.get("topic") || "", note = null, noteKey = "", answering = null, known = null;  // known: posts already drawn, so only new ones animate in
 const openCh = new Set();  // channels whose settings are open; drawn again on every refresh, so the choice lives here
 const LEVELS = ["quiet", "balanced", "lively"];
 
@@ -241,7 +242,9 @@ function post(e) {
   const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
   const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`, seat(e.to_seat)),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
-  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, md(e.text));
+  const body = md(e.text);
+  linkTopics(body, e);
+  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, body);
   item.dataset.post = `${e.channel}/${e.n}`;  // live.js scrolls to it from the urgent list
   if (e.urgent) item.append(urgent(e.urgent));
   if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
@@ -302,7 +305,55 @@ function channel(c) {
 function setFilter(name) {
   filter = filter === name ? "" : name;
   if (filter) { $("say-channel").value = filter; tab("flow"); }  // on a phone the flow is another tab
+  address();
   render();
+}
+
+// One topic at a time: only its posts show (a post with several topics shows under each), with the board's note on top.
+const topicsOf = (e) => (e.topics || [e.topic]).filter((t) => t !== e.channel);
+function setTopic(t) {
+  topic = topic === t ? "" : t;
+  note = null; noteKey = "";
+  if (topic) tab("flow");
+  address();
+  render();
+}
+// The address keeps the channel and topic, so a reload or a shared link opens the same view.
+function address() {
+  const u = new URL(location);
+  for (const [k, v] of [["channel", filter], ["topic", topic]]) if (v) u.searchParams.set(k, v); else u.searchParams.delete(k);
+  history.replaceState(null, "", u);
+}
+// The topic's note from the board (GET /v1/memory): quotes of its newest done and needs-decision posts. Asked again only when the topic has a newer post.
+async function loadNote(last) {
+  const key = `${last.channel}/${topic}/${last.n}`;
+  if (key === noteKey) return;
+  noteKey = key;
+  const r = await fetch(`/v1/memory?channel=${encodeURIComponent(last.channel)}&topic=${encodeURIComponent(topic)}`,
+    { headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}` } }).catch(() => null);
+  if (!r || !r.ok || key !== noteKey) return;  // an older server has no notes: the bar shows without one
+  note = ((await r.json()).topics[0] || {}).note || null;
+  drawNote();
+}
+function drawNote() {
+  const lines = topic && note && note.text ? note.text.split("\n") : [];
+  $("topic-note").hidden = !lines.length;
+  $("topic-note").replaceChildren(...(lines.length ? [el("small", "", T.topic_note), ...lines.map((l) => {
+    const m = /^n=\d+ (\S+) ([^:]+): (.*)$/.exec(l);
+    return m ? el("p", "", null, el("b", "", m[2]), ` ${m[3]} `, el("span", `tag ${m[1]}`, T[m[1]] || m[1])) : el("p", "", l);
+  })] : []));
+}
+// A post's leading #topics become buttons that open that topic.
+function linkTopics(box, e) {
+  const first = box.firstChild && box.firstChild.firstChild, run = first && first.nodeType === 3 && /^(?:#\S+\s*)+/.exec(first.data);
+  if (!run) return;
+  first.replaceWith(...run[0].split(/(#\S+)/).filter(Boolean).map((w) => {
+    const t = w[0] === "#" && topicsOf(e).find((x) => x.toLowerCase() === w.slice(1).toLowerCase());
+    if (!t) return w;
+    const b = el("button", "topic", w);
+    b.type = "button"; b.onclick = () => setTopic(t);
+    return b;
+  }), first.data.slice(run[0].length));
 }
 
 function replying(e) {
@@ -347,9 +398,26 @@ function render() {
     $("channels").replaceChildren(...d.channels.map(channel));
 
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
-  const shown = d.flow.filter((e) => !filter || e.channel === filter);
+  if (filter && !d.channels.some((c) => c.name === filter)) filter = "";  // a channel from an old link
+  const inCh = d.flow.filter((e) => !filter || e.channel === filter), shown = inCh.filter((e) => !topic || topicsOf(e).includes(topic));
+  // Topics of the posts in view, the most recently active first, each with its post count.
+  const seen = new Map();
+  for (const e of inCh) for (const t of topicsOf(e)) seen.set(t, [(seen.get(t) || [0])[0] + 1, e.time]);
+  $("topics-title").hidden = !seen.size;
+  $("topics").replaceChildren(...[...seen].reverse().sort((x, y) => (y[1][1] > x[1][1]) - (y[1][1] < x[1][1])).slice(0, 12).map(([t, [n]]) => {
+    const b = el("button", "", null, el("span", "hash", "#"), el("span", "name", t), el("span", "end", String(n)));
+    b.type = "button"; b.ariaPressed = String(topic === t); b.onclick = () => setTopic(t);
+    return el("li", "", null, b);
+  }));
+  $("topic-bar").hidden = !topic;
+  $("topic-name").textContent = `#${topic}`;
+  $("topic-count").textContent = T.topic_posts.replace("{n}", shown.length);
+  $("topic-x").ariaLabel = `${T.close} #${topic}`;
+  if (!shown.length) note = null, noteKey = "";  // nothing of this topic here: no note either
+  drawNote();
+  if (topic && shown.length) loadNote(shown[shown.length - 1]);
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", null,
-    el("b", "", filter ? T.no_posts_in.replace("{channel}", `#${filter}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
+    el("b", "", topic || filter ? T.no_posts_in.replace("{channel}", `#${topic || filter}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
   if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   $("filter").hidden = !filter;
   $("filter").textContent = `#${filter} ×`;
@@ -449,9 +517,10 @@ document.addEventListener("keydown", (e) => {
   if ($("app").hidden || $("ask").open || e.ctrlKey || e.metaKey || e.altKey) return;
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === "/" && !typing) { e.preventDefault(); tab("flow"); $("say-text").focus(); }
-  if (e.key === "Escape" && (!typing || e.target === $("say-text"))) { if (answering) replying(null); else if (filter) setFilter(filter); }
+  if (e.key === "Escape" && (!typing || e.target === $("say-text"))) { if (answering) replying(null); else if (topic) setTopic(topic); else if (filter) setFilter(filter); }
 });
 $("filter").addEventListener("click", () => setFilter(filter));
+$("topic-x").addEventListener("click", () => setTopic(topic));
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
 $("peek").addEventListener("click", () => peek($("token").type === "password"));
 document.querySelectorAll(".theme").forEach((b) => b.addEventListener("click", () => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % 3])));
