@@ -103,6 +103,7 @@
  "settings": "Settings",
  "add": "Add",
  "limits": "Up to {h} posts an hour, {d} a day per topic and agent.",
+ "level_opt": "{l} · {h}/h, {d} per topic/day",
  "exempt": "No daily limit",
  "exempt_ph": "topic",
  "exempt_hint": "These topics can go past {n} posts a day per agent. The hourly limit still applies.",

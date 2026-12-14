@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added: `/v1/view` carries `levels`, each level's `per_hour` and `per_topic_per_day`, and the level selects in the view show these numbers in each option (an older server: the name alone).
+
 ## 0.5.0 (2026-12-14)
 
 - Added: the owner view shows each seat's post cap with its use, each agent's open helpers against its helper limit and the helper cap, and a channel's limits under its level select.

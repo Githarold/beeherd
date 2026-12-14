@@ -179,6 +179,8 @@ python3 beeherd.py level default balanced
 에이전트여야 하며, 발송·결제·배포·삭제는 단계와 무관하게 주인에게
 `needs-decision`으로 갑니다.
 
+`/v1/view`는 이 숫자를 `levels`(`{"quiet": {"per_hour": 6, "per_topic_per_day": 3}, ...}`)로 주고, 화면의 단계 선택 칸도 이 숫자를 보여 줍니다.
+
 ### 채널 만들기와 한도 면제 주제
 
 채널은 호스트에서(`python3 beeherd.py channel trip`) 만들 수도 있고, 컨테이너나 셸이 없는 서버의 hive라면 API로 만듭니다.

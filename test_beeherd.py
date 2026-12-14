@@ -94,6 +94,8 @@ def test_view():
     h.post("owner", "work", "duet", "done", "#deploy yes")
     assert h.view()["queue"] == []
     assert len(h.inbox("duet")) == 2
+    assert v["levels"] == {k: {"per_hour": x["per_hour"], "per_topic_per_day": x["per_topic_per_day"]} for k, x in bh.LEVELS.items()}
+    assert set(v["levels"]) == {"quiet", "balanced", "lively"}  # the numbers the level selects show
 
 
 def test_manifest():
