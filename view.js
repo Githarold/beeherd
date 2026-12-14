@@ -174,6 +174,26 @@ function small(label, kind, onclick) {
   return b;
 }
 
+// A button that is a drawing: the label is its tooltip and its accessible name.
+const GLYPH = {
+  reply: "M6.5 3.5 2.5 7.5l4 4M2.5 7.5h6.5a4.5 4.5 0 0 1 4.5 4.5v1",
+  pin: "M9.6 2.2l4.2 4.2-1.9.5-2.4 2.4.3 3.2-1.1 1.1L3 7.9l1.1-1.1 3.2.3 2.4-2.4zM5.8 10.2 2.2 13.8",
+  image: "M3 2.8h10a1.2 1.2 0 0 1 1.2 1.2v8a1.2 1.2 0 0 1-1.2 1.2H3A1.2 1.2 0 0 1 1.8 12V4A1.2 1.2 0 0 1 3 2.8zM1.8 11l3.4-3.4 3 3 2-2 4 4M10.6 5.6v.1",
+  mic: "M8 1.8a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4A2.2 2.2 0 0 1 8 1.8zM3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6v2.6",
+};
+function glyph(name) {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", GLYPH[name]);
+  svg.append(path);
+  return svg;
+}
+function drawn(name, label, kind, onclick) {
+  const b = small("", `icon ${kind}`.trim(), onclick);
+  b.append(glyph(name)); b.title = b.ariaLabel = label;
+  return b;
+}
+
 // "quiet · 6/h, 3 per topic/day"; an older server sends no `levels`, so the name alone
 const levelOpts = () => LEVELS.map((l) => { const n = data?.levels?.[l];
   return [l, n ? T.level_opt.replace("{l}", T[l] || l).replace("{h}", n.per_hour).replace("{d}", n.per_topic_per_day) : T[l] || l]; });
@@ -271,10 +291,10 @@ function post(e) {
   if (e.reads && e.reads.length) item.append(el("small", "reads", null, ...marks(e), e.handed_to ? el("span", "grp", `${T.handed} ${e.handed_to}`) : ""));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   if (pinned) item.append(el("small", "pinned", T.pinned_tag));
-  if (!e.owner) item.append(small(T.reply, "re", () => reply(e)));  // answer from where it is read; on a phone a sideways swipe does the same
-  const pb = small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));
-  pb.ariaLabel = `${pb.textContent}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
-  item.append(pb);
+  const pb = drawn("pin", pinned ? T.unpin : T.pin, pinned ? "on" : "", () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));
+  pb.ariaLabel = `${pb.title}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
+  // Reply: answer from where it is read; on a phone a sideways swipe does the same.
+  item.append(el("div", "acts", null, pb, e.owner ? "" : drawn("reply", T.reply, "re", () => reply(e))));
   return item;
 }
 
@@ -735,7 +755,26 @@ function attach(files) {
   drawAttached();
 }
 const b64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = no; r.readAsDataURL(file); });
+$("say-attach").append(glyph("image"));
 $("say-attach").addEventListener("click", () => $("say-file").click());
+
+// Speak into the composer with the browser's own speech recognition; sending stays a person's press. No button where the browser has none.
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let hearing = null;
+$("say-mic").hidden = !Speech;
+$("say-mic").append(glyph("mic"));
+$("say-mic").addEventListener("click", () => {
+  if (hearing) return hearing.stop();
+  const box = $("say-text"), base = box.value && !/\s$/.test(box.value) ? `${box.value} ` : box.value, rec = new Speech();
+  rec.lang = lang === "ko" ? "ko-KR" : "en-US"; rec.continuous = rec.interimResults = true;
+  rec.onresult = (ev) => { box.value = (base + [...ev.results].map((r) => r[0].transcript).join("")).slice(0, box.maxLength); fit(); };
+  rec.onerror = (ev) => { if (ev.error !== "no-speech" && ev.error !== "aborted") $("msg").textContent = ev.error === "not-allowed" ? T.mic_denied : T.mic_failed; };
+  rec.onend = () => { hearing = null; $("say-mic").setAttribute("aria-pressed", "false"); };
+  $("msg").textContent = localStorage.getItem("bh-mic") ? "" : T.mic_note;  // said once: the sound leaves this computer
+  localStorage.setItem("bh-mic", "1");
+  hearing = rec; $("say-mic").setAttribute("aria-pressed", "true");
+  rec.start();
+});
 $("say-file").addEventListener("change", () => { attach($("say-file").files); $("say-file").value = ""; });
 $("say-text").addEventListener("paste", (e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); attach(f); } });
 $("say").addEventListener("dragover", (e) => e.preventDefault());

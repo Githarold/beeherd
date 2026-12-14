@@ -140,6 +140,16 @@ button.topic:hover { background: none; text-decoration: underline; text-underlin
 /* small owner controls: pin, unpin, revoke, settings */
 button.mini { display: inline-block; flex: none; width: auto; margin: 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 11px; font-weight: 500; color: var(--mute); }
 button.mini:hover { color: var(--fg); background: var(--card); border-color: var(--faint); }
+button.mini.icon { display: inline-grid; place-items: center; padding: 4px 7px; color: var(--fg); }
+button.mini.icon.on { color: var(--on-tint); }
+button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+button.mini.icon.on svg { fill: currentColor; }
+.acts { display: flex; gap: 6px; }
+#say-mic, #say-attach { display: inline-grid; place-items: center; padding: 4px 6px; }
+#say-mic[hidden], #say-attach[hidden] { display: none; }
+#say-mic svg, #say-attach svg { width: 16px; height: 16px; }
+#say-mic { -webkit-tap-highlight-color: transparent; }
+#say-mic[aria-pressed="true"] { color: var(--on-tint); background: var(--tint); }
 button.mini.quiet { border-color: transparent; background: none; padding: 1px 0; }
 button.mini.quiet:hover { color: var(--bad); border-color: transparent; background: none; }
 select.mini { font-size: 12px; }
@@ -150,15 +160,14 @@ select.mini { font-size: 12px; }
 /* with a mouse these wait for hover or keyboard focus, so a quiet hive stays quiet */
 @media (hover: hover) and (min-width: 1024px) {
   #flow li { position: relative; }
-  #flow li > button.mini { position: absolute; right: 12px; top: -10px; box-shadow: var(--lift); }
-  #flow li.owner > button.mini { right: auto; left: 12px; }
+  #flow li > .acts { position: absolute; right: 12px; top: -12px; }
+  #flow li.owner > .acts { right: auto; left: 12px; }
+  #flow .acts button.mini { box-shadow: var(--lift); }
   #flow > li:first-child { margin-top: 12px; }  /* room for its buttons, which sit on the top edge */
-  #flow li > button.mini.re { min-width: 48px; color: var(--fg); }
-  #flow li > button.mini.re + button.mini { right: 66px; }  /* pin sits left of Reply, whose label is short in both languages */
   #now > li > button.mini { position: absolute; right: 12px; bottom: 6px; margin: 0; }
   #now > li:has(.seats) { padding-bottom: 28px; }
   button.mini { opacity: 0; }
-  li:hover > button.mini, li:hover > .line > button.mini, button.mini:focus-visible, .pin button.mini, .chip button.mini { opacity: 1; }
+  li:hover > button.mini, li:hover > .acts > button.mini, li:hover > .line > button.mini, button.mini:focus-visible, .pin button.mini, .chip button.mini { opacity: 1; }
 }
 
 /* a channel's settings open under it; a new channel is the same card above the list */
@@ -346,13 +355,13 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #say-text { font-size: 16px; }  /* iOS zooms into a smaller text box, on a tablet too */
   /* Folded controls (revoke, pin) are clipped to nothing, not display:none, so the keyboard and screen readers still reach them.
      A tap opens the row. Keyboard focus shows only the focused one, floating over the row's corner, so the list does not move. */
-  #now > li:not(.open) button.mini, #flow li:not(.open) > button.mini
+  #now > li:not(.open) button.mini, #flow li:not(.open) > .acts > button.mini
     { position: absolute; right: 4px; bottom: 4px; margin: 0; background: var(--card); box-shadow: var(--lift); }
-  #now > li:not(.open) button.mini:not(:focus), #flow li:not(.open) > button.mini:not(:focus)
+  #now > li:not(.open) button.mini:not(:focus), #flow li:not(.open) > .acts > button.mini:not(:focus)
     { width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #now > li:is(.open, :focus-within) { background: var(--hover); }
-  #flow li.open > button.mini { justify-self: start; margin: 4px 0 0; }
-  #flow li.owner.open > button.mini { align-self: flex-end; }
+  #flow li.open > .acts { justify-self: start; margin: 6px 0 0; }
+  #flow li.owner.open > .acts { align-self: flex-end; }
 }
 @media (max-width: 1023px) {
   #app { display: flex; flex-direction: column; }
@@ -405,8 +414,10 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   .md pre { white-space: pre-wrap; }  /* a phone is too narrow to scroll code sideways */
   #say { width: auto; margin: 0 max(12px, calc((100% - 720px) / 2)) 10px; border-radius: 14px; }
   #say-text { padding: 12px 14px 2px; }
-  #say .row { flex-wrap: nowrap; gap: 2px; padding: 2px 6px 6px 8px; }
-  #say label { display: flex; min-width: 0; }
+  #say .row { flex-wrap: wrap; gap: 2px; padding: 2px 6px 6px 8px; }
+  #say label { display: flex; flex: 1 1 0; min-width: 0; }
+  #msg { order: -1; flex: 0 0 100%; padding: 0 4px 4px; }  /* a message gets its own line above the controls, not a sliver between them */
+  #msg:empty { display: none; }
   #say label span { display: none; }  /* "#general" and "everyone" say what they are */
   #say select { min-width: 0; max-width: 40vw; font-size: 14px; text-overflow: ellipsis; }
 
