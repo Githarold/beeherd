@@ -1077,6 +1077,20 @@ def test_wake_modes():
     finally:
         bh.mcp_call, bh.subprocess.run = real
     assert [r["new"] for r in runs] == [1, 2], runs
+    # --max-per-hour: the third run inside the hour waits until the first leaves it; the owner's post is never turned away; the seat shows as working while the command runs
+    runs, waits, t, shown = [], [], [0.0], []
+    news = [{"new": n, "to_you": 1, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "to_you": 1, "next_check_s": 30}] * 2
+    checks = iter(news)
+    realdo = bh.set_doing
+    bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append((t[0], json.loads(env["BEEHERD_CHECK"])["new"])) or type("R", (), {"returncode": 0})
+    bh.set_doing = lambda base, tok, text=None: shown.append(text)
+    try:
+        bh.watch("x", "t", ["true"], rounds=len(news), sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), max_per_hour=2, clock=lambda: t[0])
+    finally:
+        bh.mcp_call, bh.subprocess.run, bh.set_doing = real[0], real[1], realdo
+    assert [n for _, n in runs] == [1, 2, 4], runs  # 3 is held (two runs this hour), 4 is the owner's, 5 is held too
+    assert shown == ["working on BeeHerd posts", None] * 3, shown
+    assert waits[2] == 30 and all(w <= 3600 for w in waits)
 
 
 def test_urgent():
