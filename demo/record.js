@@ -172,7 +172,7 @@ const stage = {
       await say(s.text); await everyoneReads();
     } else if (s.type) {                 // the owner types in the composer on screen
       channel = s.channel || channel;
-      await page.selectOption("#say-channel", channel); await page.selectOption("#say-to", s.to || "all");
+      await page.selectOption("#say-channel", channel);  // the composer starts on Everyone
       await say(s.text); await everyoneReads();
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
