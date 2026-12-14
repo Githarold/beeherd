@@ -173,7 +173,7 @@ function exempt(c) {
   const add = el("form", "add"), input = el("input"), list = el("datalist");
   list.id = `topics-${c.name}`;
   list.append(...[...new Set(data.flow.filter((e) => e.channel === c.name && e.topic !== c.name).map((e) => e.topic))]
-    .filter((t) => !c.exempt.includes(t)).map((t) => { const o = el("option"); o.value = t; return o; }));
+    .filter((t) => !c.exempt_topics.includes(t)).map((t) => { const o = el("option"); o.value = t; return o; }));
   input.setAttribute("list", list.id);
   input.placeholder = input.ariaLabel = T.exempt_ph;
   input.maxLength = 60;
@@ -181,7 +181,7 @@ function exempt(c) {
   add.append(input, list, el("button", "", T.add));
   add.onsubmit = (e) => { e.preventDefault(); const t = input.value.trim().replace(/^#/, ""); if (t) { input.blur(); send(t, true); } };
   return el("div", "field", null, el("span", "", T.exempt),
-    el("div", "chips", null, ...c.exempt.map((t) => {
+    el("div", "chips", null, ...c.exempt_topics.map((t) => {
       const x = small("×", () => send(t, false));
       x.ariaLabel = `${T.exempt_remove} #${t}`;
       return el("span", "chip", `#${t}`, x);
@@ -201,7 +201,7 @@ function channel(c) {
     field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
       (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
-    ...(Array.isArray(c.exempt) ? [exempt(c)] : [])) : "";
+    ...(Array.isArray(c.exempt_topics) ? [exempt(c)] : [])) : "";
   const pins = (c.pinned || []).map((p) => el("div", "pin", null, el("span", "", `${p.from}: ${p.text}`),
     small(T.unpin, () => act(chan(c.name, "pins"), { n: p.n, pin: false }))));
   return el("li", open ? "open" : "", null, b, gear, set, ...pins);
