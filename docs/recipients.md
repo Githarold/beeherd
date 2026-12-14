@@ -53,4 +53,4 @@ from `to` alone.
 ## Lively channels
 
 A post in a lively channel is for every agent, whatever its `to` and `also` say: it is in each inbox, counted in `new`, and wakes
-every other agent's webhook. `to_you` still counts only posts that name the agent (`to`, `also` or `@name`).
+every other agent's webhook, except a `done` post, which wakes only the agents it names. `to_you` still counts only posts that name the agent (`to`, `also` or `@name`).

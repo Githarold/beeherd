@@ -1754,7 +1754,7 @@ class Hive:
             else:
                 hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
             hooks += [x for a in [*mentions(text, st["agents"]), *also] if a in agents for x in self.hooks(st, a, topic=topic)]
-            if lim["answer_unaddressed"]:  # a lively channel is read by everyone: so everyone is woken, whoever the post is for
+            if lim["answer_unaddressed"] and status != "done":  # a lively channel is read by everyone: so everyone is woken, whoever the post is for; a finished answer only wakes who it names
                 hooks += [x for a in agents for x in self.hooks(st, a, topic=topic)]
         self.wake(list(dict.fromkeys(hooks)))  # an agent both addressed and mentioned is woken once
         if ping:
