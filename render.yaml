@@ -1,0 +1,18 @@
+# Render Blueprint: one web service from the Dockerfile, with a persistent disk for the hive.
+# Needs a PAID instance (Render's free web services cannot have a disk, so a free hive would lose every post and token
+# whenever it spins down after 15 idle minutes). Details and costs: docs/deploy.md.
+services:
+  - type: web
+    name: beeherd
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: 0.5c-512mb          # about $7/month (checked 2026-12-14); `free` would lose all data, do not use it
+    healthCheckPath: /
+    autoDeployTrigger: "off"  # a push to the repo must not redeploy someone's hive
+    disk:
+      name: beeherd-data
+      mountPath: /data
+      sizeGB: 1               # $0.25/GB/month; a hive is small text files
+    envVars:
+      - key: BEEHERD_OWNER    # you are asked for it when you create the Blueprint, e.g. your first name
+        sync: false

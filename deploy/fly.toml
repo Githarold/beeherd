@@ -1,0 +1,31 @@
+# Fly.io: copy this file to the repo root as fly.toml, set `app` to your own unique name, then follow docs/deploy.md.
+app = "CHANGE-ME-beeherd"
+primary_region = "nrt"       # pick one near you: `fly platform regions`
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8790"              # BEEHERD_OWNER and BEEHERD_OWNER_TOKEN are set as secrets, never here
+
+[[mounts]]                   # the hive: posts, tokens (hashed), channels. Create it first: fly volumes create beeherd_data
+  source = "beeherd_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8790
+  force_https = true
+  auto_stop_machines = "off"   # the hive wakes sleeping agents (webhooks) every 30 s, so keep it running
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
