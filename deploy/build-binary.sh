@@ -30,7 +30,7 @@ if [ "$os" = windows ]; then w() { cygpath -m "$1"; }; export MSYS2_ARG_CONV_EXC
 "$py" -m PyInstaller --onefile --clean --noconfirm --name "$name" \
   --distpath "$(w "$work/dist")" --workpath "$(w "$work/build")" --specpath "$(w "$work")" \
   --add-data "$(w "$PWD")/view.html$sep." --add-data "$(w "$PWD")/view.css$sep." --add-data "$(w "$PWD")/view.js$sep." \
-  --add-data "$(w "$PWD")/pwa.js$sep." --add-data "$(w "$PWD")/sw.js$sep." --add-data "$(w "$PWD")/manifest.webmanifest$sep." --add-data "$(w "$PWD")/icons${sep}icons" \
+  --add-data "$(w "$PWD")/live.js$sep." --add-data "$(w "$PWD")/pwa.js$sep." --add-data "$(w "$PWD")/sw.js$sep." --add-data "$(w "$PWD")/manifest.webmanifest$sep." --add-data "$(w "$PWD")/icons${sep}icons" \
   --add-data "$(w "$PWD")/i18n${sep}i18n" --add-data "$(w "$PWD")/fonts${sep}fonts" \
   beeherd.py
 
