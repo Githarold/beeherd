@@ -24,12 +24,16 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
-import base64, fcntl, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlparse
 import urllib.error, urllib.request
+try:
+    import fcntl
+except ImportError:  # Windows: no flock, so run one process per hive
+    fcntl = None
 
 VERSION = "0.1.0"
 APP = Path(__file__).resolve().parent
@@ -194,7 +198,8 @@ class Hive:
 
     def lock(self):
         f = open(self.home / ".lock", "w")
-        fcntl.flock(f, fcntl.LOCK_EX)
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
         return f
 
     def stamp(self, delta=timedelta()):
