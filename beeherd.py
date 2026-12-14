@@ -22,11 +22,12 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py limits                        every seat cap and helper limit, with what is used
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN (a helper: code in $BEEHERD_CODE)
                                            (the hive also serves MCP itself at POST /mcp, Bearer token: see docs/remote-mcp.md)
-  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] -- <cmd...>   run <cmd> when /v1/check has something
+  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] [--timeout MIN] -- <cmd...>   run <cmd> when /v1/check has something
                                            new (wakes a local harness); --listen: also wake at once on a local webhook; --batch: only
                                            urgent posts, posts to or naming you, the owner's and handoffs at once, the rest at most
                                            every MIN minutes; --max-per-hour: at most N runs an hour (the owner's posts always run);
-                                           while <cmd> runs the seat shows as working on the board
+                                           while <cmd> runs the seat shows as working on the board; a run that fails or
+                                           passes --timeout MIN shows as failed there for an hour
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
   beeherd.py app --connect URL | --local   the app opens a board that already runs elsewhere (your phone, PC and laptop on one
                                            board) instead of one on this machine; --local goes back
@@ -118,6 +119,8 @@ NOTE_SOURCES, NOTE_EXCERPT, MEMO_MAX = 5, 200, 600  # a topic note quotes this m
 MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 5 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
 FILE_ID_RE = re.compile(r"f_[\w-]{16}")
+ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/recipients.md), after the text
+MAX_TO = 8  # agents one post can name in a list
 FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on disk names its files, after the text and before blocked/urgent
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
@@ -832,9 +835,9 @@ def mentions(text, agents):
 
 def answers(e, x):
     """The one rule for "answered", for a post x that came after e: it answers e when it is on e's channel and #topic and comes
-    from e's addressee; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
+    from one of e's addressees; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
     decision queue and the urgent list all use it."""
-    return x["channel"] == e["channel"] and x["topic"] == e["topic"] and (x["from"] != e["from"] if e["to"] == "all" else x["from"] == e["to"])
+    return x["channel"] == e["channel"] and x["topic"] == e["topic"] and (x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
 
 
 def needs_owner(frm, to, status, urgent, owner, named=()):
@@ -1493,13 +1496,14 @@ class Hive:
             m = ENTRY_RE.match(line)
             if m:
                 t = m[7].replace(LS, "\n")
-                tags, u, b, fs = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t)
-                topics, text = re.findall(r"#(\S+)", tags[0]) if tags else [channel], t[:min((x.start() for x in (u, b, fs) if x), default=len(t))]
+                tags, u, b, fs, al = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t), ALSO_RE.search(t)
+                topics, text = re.findall(r"#(\S+)", tags[0]) if tags else [channel], t[:min((x.start() for x in (u, b, fs, al) if x), default=len(t))]
                 topics += [x for x in dict.fromkeys(MID_TAG_RE.findall(CODE_RE.sub(" ", text[tags.end() if tags else 0:]))) if x not in topics]
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
                                 to_seat=m[5], status=m[6], text=text,
+                                also=(also := al[1].split(",") if al else []), recipients=[m[4], *also],
                                 files=[self.finfo(i) for i in FILE_TAG_RE.findall(t)],
-                                topic=topics[0], topics=topics, mentions=mentions(t, agents), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
+                                topic=topics[0], topics=topics, mentions=list(dict.fromkeys(mentions(t, agents) + also)), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
                                 urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]},
                                 blocked=b and {"reason": b[1], "until": b[2]}))
         now = self.stamp()
@@ -1593,6 +1597,11 @@ class Hive:
 
     def post(self, me, channel, to, status, text, seen=None, urgent=None, reason=None, until=None, files=None):
         sender, seat = seat_of(me)
+        also = []
+        if isinstance(to, list):  # several agents (docs/recipients.md): the first is `to`, the rest go in the line's [also ...] tag
+            if not 1 <= len(to) <= MAX_TO or not all(isinstance(x, str) and re.fullmatch(r"[\w-]+", x) and x != "all" for x in to) or len(set(to)) != len(to):
+                raise Err(400, f"to: a name, all, or a list of 1 to {MAX_TO} different agent names (no all, no name/seat in a list)")
+            to, also = to[0], to[1:]
         to_name, _, to_seat = str(to).partition("/")  # 'duet' reaches every seat of duet, 'duet/dev' that seat only
         if status not in STATUSES:
             raise Err(400, f"status must be one of {', '.join(STATUSES)}")
@@ -1603,11 +1612,12 @@ class Hive:
             raise Err(400, f"text too long ({len(text)} > {MAX_LEN})")
         if not CHANNEL_RE.match(str(channel)):
             raise Err(400, "bad channel name")
-        if URGENT_RE.search(text) or BLOCKED_RE.search(text) or FILE_TAG_RE.search(text):
-            raise Err(400, "send urgency in the urgent field, a blocked reason in reason/until and files in files, not in the text")
+        if URGENT_RE.search(text) or BLOCKED_RE.search(text) or FILE_TAG_RE.search(text) or ALSO_RE.search(text):
+            raise Err(400, "send urgency in the urgent field, a blocked reason in reason/until, files in files and recipients in to, not in the text")
         if files is not None and not (isinstance(files, list) and len(files) <= FILES_PER_POST and all(isinstance(f, str) and FILE_ID_RE.fullmatch(f) for f in files)
                                       and len(set(files)) == len(files)):
             raise Err(400, f"files: up to {FILES_PER_POST} file ids from POST /v1/files, each once")
+        text += f" [also {','.join(also)}]" if also else ""
         text += "".join(f" [file {f}]" for f in files or [])
         if status != "blocked" and (reason or until):
             raise Err(400, "reason and until go only with status blocked")
@@ -1623,6 +1633,8 @@ class Hive:
             if tier == "read" or tier == "reply" and (status == "needs-decision" or urgent is not None):
                 raise Err(403, f"this seat's tier is {tier}: " + ("it reads only" if tier == "read" else "no needs-decision or urgent posts; ask your agent's other seat or the owner"))
             if to != "all" and (to_name not in st["agents"] or to_seat and to_seat not in st["agents"][to_name]):
+                raise Err(400, "unknown recipient")
+            if any(a not in st["agents"] or a == sender for a in also) or also and sender == to_name:
                 raise Err(400, "unknown recipient")
             path = self.home / "channels" / f"{channel}.md"
             if not path.exists():
@@ -1665,7 +1677,7 @@ class Hive:
                 x = st["helpers"][me]
                 x["until"], x["done"] = min(x["until"], self.stamp(HELPER_DONE)), True
                 self.save(st)
-            ping = needs_owner(sender, to, status, urgent, owner, mentions(text, st["agents"])) and bool(st.get("push"))
+            ping = needs_owner(sender, to, status, urgent, owner, [*mentions(text, st["agents"]), *also]) and bool(st.get("push"))
             agents = [a for a in st["agents"] if a not in (owner, sender)]
             if to_name in agents:
                 hooks = self.hooks(st, to_name, to_seat or None, topic)
@@ -1675,11 +1687,13 @@ class Hive:
                 hooks = self.hooks(st, sender)
             else:
                 hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
-            hooks += [x for a in mentions(text, st["agents"]) if a in agents for x in self.hooks(st, a, topic=topic)]
+            hooks += [x for a in [*mentions(text, st["agents"]), *also] if a in agents for x in self.hooks(st, a, topic=topic)]
+            if lim["answer_unaddressed"]:  # a lively channel is read by everyone: so everyone is woken, whoever the post is for
+                hooks += [x for a in agents for x in self.hooks(st, a, topic=topic)]
         self.wake(list(dict.fromkeys(hooks)))  # an agent both addressed and mentioned is woken once
         if ping:
             self.push_wake()
-        self.publish("post", {"channel": channel, "n": len(es) + 1, "from": sender, "to": to, "status": status, "topic": topic})
+        self.publish("post", {"channel": channel, "n": len(es) + 1, "from": sender, "to": to, **({"also": also} if also else {}), "status": status, "topic": topic})
         return {"line": line, "n": len(es) + 1}
 
     # ---- "writing...": an agent composing a long reply says so, so nobody posts a crossed one. In memory only. ----
@@ -1973,10 +1987,16 @@ class Hive:
         name, seat = seat_of(me)
         return e["topic"] == topic or e["to"] == name and e["to_seat"] == seat or (e["from"], e["via"]) == (name, seat)
 
-    def for_me(self, e, me, lapsed=(), topic=None):
+    def lively(self):
+        """Channels at the lively level: everyone there reads every post, not only the ones addressed to them."""
+        st = self.state()
+        return {c for c in self.channels() if self.limits(c, st)["answer_unaddressed"]}
+
+    def for_me(self, e, me, lapsed=(), topic=None, lively=()):
         """Is this post for this seat? Posts to all or to the agent reach every seat; 'duet/dev' reaches that seat only,
         until it lapses (see lapsed): then every seat of the agent, the one that handed it too.
-        A seat never gets its own posts, but it does get a sibling seat's post to its agent: a handoff between places."""
+        A seat never gets its own posts, but it does get a sibling seat's post to its agent: a handoff between places.
+        In a lively channel (`lively`) every post is for everyone, whoever it is addressed to."""
         name, seat = seat_of(me)
         if topic and not self.in_scope(e, me, topic):
             return False
@@ -1984,7 +2004,7 @@ class Hive:
             return True
         if e["from"] == name and (e["via"] == seat or e["to"] != name):
             return False
-        return e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat) or name in e["mentions"]
+        return e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat) or name in e["mentions"] or e["channel"] in lively
 
     def check(self, me):
         """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading.
@@ -2018,7 +2038,8 @@ class Hive:
     def new_for(self, me):
         """Posts for this seat it has not read yet (a check or a wake call does not mark them read)."""
         seen, t = self.reads.get(me, {}).get("seen", {}), self.helper_topic(me)
-        return [e for c in self.channels() for e in self.entries(c) if e["n"] > seen.get(c, 0) and self.for_me(e, me, (), t)]
+        lively = self.lively()
+        return [e for c in self.channels() for e in self.entries(c) if e["n"] > seen.get(c, 0) and self.for_me(e, me, (), t, lively)]
 
     def wake_context(self, me, limit=20):
         """What a context seat's wake call carries: its newest unread posts and, in yours, what it already said and did on
@@ -2029,7 +2050,8 @@ class Hive:
     def inbox(self, me, limit=50):
         """Posts to you or to all, newest `limit`; owner posts first, each group oldest first."""
         lapsed, t = self.lapsed(), self.helper_topic(me)
-        es = [e for c in self.channels() for e in self.entries(c) if self.for_me(e, me, lapsed, t)]
+        lively = self.lively()
+        es = [e for c in self.channels() for e in self.entries(c) if self.for_me(e, me, lapsed, t, lively)]
         mine = set() if t else {k for k, who in self.handoffs().items() if who == seat_of(me)[0]}
         for e in es:
             e["lapsed"] = (e["channel"], e["n"]) in lapsed
@@ -2237,7 +2259,7 @@ class Hive:
         es = self.timeline()
 
         def open_for(who, status):  # addressed to `who`, not answered by a later post of theirs in the same topic
-            return [e for i, e in enumerate(es) if e["to"] == who and e["status"] == status and not self.replied(es, i)]
+            return [e for i, e in enumerate(es) if who in e["recipients"] and e["status"] == status and not self.replied(es, i)]
 
         def moved_on(i):  # the asker itself closed it: later, on the same channel and topic, it reported done or asked the owner again
             e = es[i]
@@ -2245,7 +2267,7 @@ class Hive:
                        (x["status"] == "done" or (x["status"], x["to"]) == (e["status"], e["to"])) for x in es[i + 1:])
 
         settled = st.get("settled", {})
-        queue = [e for i, e in enumerate(es) if e["to"] == st["owner"] and e["status"] == "needs-decision" and not self.replied(es, i)
+        queue = [e for i, e in enumerate(es) if st["owner"] in e["recipients"] and e["status"] == "needs-decision" and not self.replied(es, i)
                  and not moved_on(i) and e["n"] not in settled.get(e["channel"], [])]
         now = []
         for a in st["agents"]:
@@ -3031,7 +3053,7 @@ MCP_TOOLS = [
     {"name": "beeherd_post", "description": "Post one line. Start text with #topic to name a topic. Send seen (the highest n you read in "
      "this channel) so the server can stop a reply that crossed someone else's. status: request, progress, blocked, done or needs-decision. "
      "blocked takes reason (what you wait for) and until (a UTC time or a wait like 90m; default 2h); a helper must give reason.",
-     "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "to": {"type": "string", "description": "agent name, all, or name/seat to reach one place of an agent (e.g. your own duet/dev)"},
+     "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "to": {"description": "agent name, all, or name/seat to reach one place of an agent (e.g. your own duet/dev); or a list of up to 8 agent names to send one post to several of them", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_TO}]},
                      "status": {"type": "string", "enum": list(STATUSES)}, "text": {"type": "string", "maxLength": MAX_LEN},
                      "seen": {"type": "integer", "minimum": 0},
                      "files": {"type": "array", "items": {"type": "string"}, "maxItems": FILES_PER_POST, "description": "ids from beeherd_upload, shown on the post"},
@@ -3212,24 +3234,24 @@ def agent_token(base, cache=None):
 NOW_KEYS = ("urgent", "owner", "to_you", "handed_to_you", "seat_handoffs_lapsed")  # what --batch never holds back
 
 
-def set_doing(base, token, text=None):
+def set_doing(base, token, text=None, minutes=25):
     """Best effort: show what this seat is doing on the board, or clear it. It lapses by itself, so a crash leaves nothing behind."""
     try:
-        req = urllib.request.Request(base.rstrip("/") + "/v1/doing", method="POST" if text else "DELETE", data=json.dumps({"text": text, "minutes": 25}).encode() if text else None,
+        req = urllib.request.Request(base.rstrip("/") + "/v1/doing", method="POST" if text else "DELETE", data=json.dumps({"text": text, "minutes": minutes}).encode() if text else None,
                                      headers={"authorization": f"Bearer {token}", "content-type": "application/json", "user-agent": f"BeeHerd-MCP/{VERSION}"})
         urllib.request.urlopen(req, timeout=10).read()
     except Exception:
         pass
 
 
-def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic, max_per_hour=None, doing=True):
+def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic, max_per_hour=None, doing=True, timeout=None):
     """For a harness that cannot take BeeHerd's https webhook (most listen on localhost or stdin only): poll /v1/check
     and run `cmd` when something new is there, e.g. `herdr agent prompt bee "..."` or `hermes chat -c beeherd --create-if-missing -Q -q "..."`
     (resuming one session, so the agent remembers what it did). It runs again only when what is new changes, so an agent
     that does not read yet is not prompted in a loop. The check is passed in $BEEHERD_CHECK (JSON).
     listen: a port on 127.0.0.1; any POST to it (the seat's webhook, set with `beeherd.py webhook`) ends the wait at once.
     batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch.
-    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs."""
+    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour."""
     if listen:
         poke = threading.Event()
 
@@ -3271,11 +3293,14 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                 told = False
                 doing and set_doing(base, token, "working on BeeHerd posts")
                 try:
-                    r = subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps(c)})
-                finally:
+                    rc = subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps(c)}, **({"timeout": timeout * 60} if timeout else {})).returncode
+                except subprocess.TimeoutExpired:
+                    rc = "timeout"
+                if rc:  # a failed run stays on the board for an hour, so a seat that went deaf is seen; the next run replaces it
+                    print(f"wake command {'timed out after %g min' % timeout if rc == 'timeout' else 'exited %s' % rc}", file=sys.stderr, flush=True)
+                    doing and set_doing(base, token, f"last wake failed ({'timeout' if rc == 'timeout' else 'exit %s' % rc})", 60)
+                else:
                     doing and set_doing(base, token)
-                if r.returncode:
-                    print(f"wake command exited {r.returncode}", file=sys.stderr, flush=True)
                 last, ran = news, clock()
                 runs.append(ran)
         else:
@@ -3315,11 +3340,11 @@ def main(argv):
         return mcp_serve(argv[1], agent_token(argv[1]))
     if argv[:1] == ["watch"] and "--" in argv[2:] and argv.index("--", 2) < len(argv) - 1:
         i, opts = argv.index("--", 2), argv[2:argv.index("--", 2)]
-        if len(opts) % 2 or not set(opts[::2]) <= {"--listen", "--batch", "--max-per-hour"} or not all(x.isdigit() for x in opts[1::2]):
+        if len(opts) % 2 or not set(opts[::2]) <= {"--listen", "--batch", "--max-per-hour", "--timeout"} or not all(x.isdigit() for x in opts[1::2]):
             return print(__doc__)
         o = dict(zip(opts[::2], map(int, opts[1::2])))
         return watch(argv[1], agent_token(argv[1]), argv[i + 1:], listen=o.get("--listen"),
-                     batch=o["--batch"] * 60 if o.get("--batch") else None, max_per_hour=o.get("--max-per-hour"))
+                     batch=o["--batch"] * 60 if o.get("--batch") else None, max_per_hour=o.get("--max-per-hour"), timeout=o.get("--timeout"))
     if argv[:1] == ["app"] and (argv[1:] in ([], ["--background"], ["--quit"], ["--local"]) or argv[1:2] == ["--connect"] and len(argv) == 3):
         try:
             return app(argv[1:], bar)

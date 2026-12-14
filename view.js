@@ -747,8 +747,7 @@ $("say").addEventListener("submit", async (e) => {
   if (!text) return;
   $("msg").textContent = "";
   const who = [...new Set([...text.matchAll(MENTION)].map((m) => m[1]).filter((a) => data.agents.includes(a)))];
-  const many = data.flow.some((x) => x.recipients);  // shortcut: an older server takes one name only and is told so here; drop with mention_one once every board has docs/recipients.md
-  if (mode === "mentions" && (!who.length || who.length > (many ? 8 : 1))) return ($("msg").textContent = who.length ? T.mention_one : T.mention_none);
+  if (mode === "mentions" && !who.length) return ($("msg").textContent = T.mention_none);
   try {
     const headers = { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" };
     for (const f of attached) {  // one that is already up keeps its id if the post itself fails
