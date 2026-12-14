@@ -130,6 +130,8 @@ h2 .end { margin-left: auto; }
 #topic-note p { margin: 2px 0 0; }
 #topic-note b { font-weight: 500; color: var(--fg); }
 button.topic { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; font-weight: 600; color: var(--on-tint); white-space: normal; cursor: pointer; }
+.at { padding: 0 3px; border-radius: 4px; background: var(--hover); font-weight: 600; }
+.at.me { background: var(--tint); color: var(--on-tint); }
 button.topic:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
 .hash { color: var(--faint); font-weight: 400; }
 .pin { display: flex; align-items: baseline; gap: 6px; margin: 2px 20px 6px 32px; padding-left: 10px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--mute); }

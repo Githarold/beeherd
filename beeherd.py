@@ -151,6 +151,13 @@ class Err(Exception):
         self.status, self.extra = status, extra
 
 
+def build(made=[]):
+    """What the screen's files were when this server first served a view: an open view that sees another reloads itself."""
+    if not made:
+        made.append(hashlib.sha256(b"".join((APP / f).read_bytes() for f, _ in STATIC.values() if f.endswith((".html", ".js", ".css")))).hexdigest()[:12])
+    return made[0]
+
+
 def sha(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
@@ -2271,7 +2278,7 @@ class Hive:
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
                 "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]), "doing": self.doing_rows(),
                 "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()},
-                **({"update": self.update} if self.update else {})}
+                "build": build(), **({"update": self.update} if self.update else {})}
 
     def manifest(self, base):
         st = self.state()

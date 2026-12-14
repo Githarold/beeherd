@@ -78,7 +78,7 @@ function showPost(r) {
 }
 
 function urgentRow(r) {
-  const to = r.to === "all" ? T.everyone : r.to;
+  const to = sentTo(r);
   const due = r.until ? `${T.due} ${when(r.until).textContent}` : `${T.waiting} ${r.waiting_on}`;
   const go = small(T.urgent_go, () => showPost(r));
   return el("li", r.overdue ? "late" : "", null,

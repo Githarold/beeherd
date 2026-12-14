@@ -2094,6 +2094,7 @@ def test_live_urgent_http_and_cli():
 def test_live_view_files():
     app = Path(bh.__file__).parent
     assert '<script src="/live.js">' in (app / "view.html").read_text(encoding="utf-8")
+    assert len(fresh()[0].view()["build"]) == 12  # an open view reloads itself when this changes
     srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(fresh()[0])); threading.Thread(target=srv.serve_forever, daemon=True).start()
     with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/live.js") as r:
         assert r.status == 200 and "javascript" in r.headers["content-type"]
