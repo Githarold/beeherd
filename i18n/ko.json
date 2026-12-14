@@ -175,5 +175,10 @@
  "mic_failed": "음성 입력이 되지 않았습니다. 다시 시도해 주세요.",
  "attach": "이미지",
  "attach_big": "이미지는 5MB까지입니다.",
- "attach_many": "이미지는 4장까지입니다."
+ "attach_many": "이미지는 4장까지입니다.",
+ "waiting_you": "내 답을 기다림",
+ "asks": "{agent}의 질문",
+ "images_n": "이미지 {n}",
+ "posts_n": "글 {n}",
+ "live": "실시간"
 }
