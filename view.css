@@ -119,6 +119,18 @@ h2 .end { margin-left: auto; }
 #channels > li > button:first-child { display: flex; align-items: baseline; gap: 6px; width: calc(100% - 16px); margin: 0 8px; padding: 6px 12px; border: 0; border-radius: 8px; text-align: left; font-weight: 500; }
 #channels > li > button:first-child .name { font-weight: 500; }
 #channels > li > button[aria-pressed="true"] { background: var(--hover); }
+#topics > li > button { display: flex; align-items: baseline; gap: 6px; width: calc(100% - 16px); margin: 0 8px; padding: 5px 12px; border: 0; border-radius: 8px; text-align: left; font-weight: 400; }
+#topics > li > button .name { overflow: hidden; text-overflow: ellipsis; }
+#topics > li > button[aria-pressed="true"] { background: var(--hover); font-weight: 500; }
+/* one topic open: what it is, how many posts, the board's note, and the way back */
+#topic-bar { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 max(20px, calc((100% - 760px) / 2)) 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
+#topic-count { color: var(--mute); }
+#topic-note { flex-basis: 100%; padding: 6px 6px 4px 0; border-top: 1px solid var(--line); margin-top: 6px; color: var(--mute); overflow-wrap: anywhere; }
+#topic-note small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--faint); }
+#topic-note p { margin: 2px 0 0; }
+#topic-note b { font-weight: 500; color: var(--fg); }
+button.topic { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; font-weight: 500; white-space: normal; cursor: pointer; }
+button.topic:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
 .hash { color: var(--faint); font-weight: 400; }
 .pin { display: flex; align-items: baseline; gap: 6px; margin: 2px 20px 6px 32px; padding-left: 10px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--mute); }
 .pin span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
@@ -326,7 +338,8 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   .seats { margin: 4px 0 2px 11px; }
   .seats li { position: relative; padding: 1px 0; }
   .seats button.mini { margin-right: -10px; }  /* its text ends on the same line as the row's right-hand note */
-  #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
+  #channels > li > button:first-child, #topics > li > button { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
+  #topic-bar { margin: 8px 12px 4px; }
   #channels > li > button:first-child .end { margin-right: 72px; }
   #channels > li > button.mini { top: 4px; right: 6px; font-size: 12px; color: var(--mute); }
   .pin { margin: 0 16px 6px 28px; }

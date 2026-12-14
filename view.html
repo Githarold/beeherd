@@ -57,6 +57,8 @@
         <p id="mk-msg" role="alert"></p>
       </form>
       <ul id="channels"></ul>
+      <h2 id="topics-title" hidden data-i18n="topics"></h2>
+      <ul id="topics"></ul>
       <div id="device" hidden>
         <button type="button" id="install" class="ghost" hidden data-i18n="install"></button>
         <button type="button" id="notify" class="ghost" hidden></button>
@@ -65,6 +67,11 @@
     </aside>
     <section class="pane" id="p-flow" data-i18n-label="flow">
       <h2><span data-i18n="flow"></span> <button type="button" id="filter" class="ghost" hidden></button></h2>
+      <div id="topic-bar" hidden>
+        <b id="topic-name"></b> <span id="topic-count"></span>
+        <button type="button" id="topic-x" class="ghost end" data-i18n="close"></button>
+        <div id="topic-note" hidden></div>
+      </div>
       <ol id="flow"><li class="skel"></li><li class="skel"></li><li class="skel"></li></ol>
       <p id="typing" role="status" hidden></p>
       <form id="say">

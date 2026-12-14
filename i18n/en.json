@@ -136,5 +136,9 @@
  "update_cmd": "to update, run:",
  "update_confirm": "Update BeeHerd to {v} and restart it? The hive is backed up first; the page reloads when it is back.",
  "update_restarting": "Updating and restarting…",
- "update_failed": "The update did not finish. Reload the page, or run `beeherd update` on the server."
+ "update_failed": "The update did not finish. Reload the page, or run `beeherd update` on the server.",
+ "topics": "Topics",
+ "topic_posts": "{n} of the latest posts",
+ "topic_note": "Board note",
+ "close": "Close"
 }
