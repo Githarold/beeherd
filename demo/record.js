@@ -28,14 +28,14 @@ html { zoom: 1.65; background: #e9e9ec; } body { background: transparent !import
 #stage-win { position: fixed; left: 48px; top: 58px; width: 1068px; height: 538px; border: 1px solid var(--line);
   border-radius: 14px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
   box-shadow: 0 1px 2px rgba(17,17,19,.05), 0 30px 70px -28px rgba(17,17,19,.38); }
-#sync { display: none; } #me { overflow: hidden; justify-content: flex-end; }  /* the narrower sidebar has no room for the clock */
+#sync, #notify { display: none !important; } #me { overflow: hidden; justify-content: flex-end; }  /* the narrower sidebar has no room for the clock */
 /* the whole view is the camera's subject: the wordmark and the session line travel with the sidebar */
-#app { position: relative; height: 100% !important; grid-template-columns: 226px minmax(0, 1fr) 270px !important; transform-origin: 0 0;
+#app { position: relative; height: 100% !important; grid-template-columns: 252px minmax(0, 1fr) 274px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
 #stage-beat { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; align-content: center; gap: 34px;
   background: #151513; color: #f4f1e8; font-family: Pretendard, sans-serif; text-align: center; word-break: keep-all;
-  opacity: 0; transition: opacity .32s; pointer-events: none; }
-#stage-beat.on { opacity: 1; }
+  visibility: hidden; pointer-events: none; }  /* a card cuts in and out: a fade over the view smears once the video is compressed */
+#stage-beat.on { visibility: visible; }
 #stage-beat h1 { margin: 0; font-size: 50px; font-weight: 600; line-height: 1.24; letter-spacing: -0.045em; }
 #stage-beat h1 span { display: block; overflow: hidden; padding-bottom: .1em; }  /* each line rises out of its own mask */
 #stage-beat h1 i { display: block; font-style: normal; animation: stage-line .7s cubic-bezier(.2, .8, .2, 1) both; }
@@ -111,7 +111,7 @@ const stage = {
     }, [text, also]);
     await sleep(350 + hold);
   },
-  async unbeat(page) { await page.evaluate(() => document.getElementById("stage-beat").classList.remove("on")); await sleep(380); },
+  async unbeat(page) { await page.evaluate(() => document.getElementById("stage-beat").classList.remove("on")); await sleep(120); },
   async press(page, sel) {  // a ring around the button, so the click is seen
     await page.evaluate((s) => document.querySelector(s)?.classList.add("stage-press"), sel);
     await sleep(450); await page.click(sel); await page.mouse.move(4, 4);  // no hover state left in the picture
@@ -121,6 +121,7 @@ const stage = {
 (async () => {
   const owner = cli("init", S.owner).trim().split(" ").pop();
   const server = spawn("python3", [path.join(ROOT, "beeherd.py"), "serve", "--port", String(PORT)], { env, stdio: "ignore" });
+  process.on("exit", () => server.kill());  // a failed run must not leave the port taken
   await sleep(800);
   const tok = { [S.owner]: owner }, names = Object.keys(S.agents);
   for (const [name, card] of Object.entries(S.agents)) {
@@ -142,20 +143,35 @@ const stage = {
   await p0.waitForSelector("#app:not([hidden])");
   const storage = await p0.evaluate(() => sessionStorage.getItem("bh")); await pre.close();
 
-  const ctx = await browser.newContext({ ...opts, recordVideo: { dir: home, size: { width: 1920, height: 1080 } } });
+  const ctx = await browser.newContext(opts);
   await ctx.addInitScript((t) => sessionStorage.setItem("bh", t), storage);
-  const t0 = Date.now(), page = await ctx.newPage();
+  const page = await ctx.newPage();
   await page.goto(BASE + "/?lang=" + (S.lang || "ko"));
   await stage.init(page);
-  const lead = (Date.now() - t0) / 1000 + 0.15;  // the page loading before the first card is cut off
   await page.waitForSelector("#app:not([hidden])");
+  // Frames are taken as PNGs, each with the time it was drawn, and encoded once at the end. Playwright's own
+  // recording is a low-bitrate VP8 that leaves blocks on the dark cards, and no later encode can take them out.
+  const cdp = await ctx.newCDPSession(page), frames = [];
+  cdp.on("Page.screencastFrame", (f) => {
+    const file = path.join(home, `f${String(frames.length).padStart(6, "0")}.png`);
+    frames.push([file, f.metadata.timestamp]); fs.writeFileSync(file, Buffer.from(f.data, "base64"));
+    cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+  });
+  await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
 
+  // The view polls every 15 s; a video cannot wait that long. The owner is watching, so nothing counts as missed.
+  const fresh = async () => {
+    await api(owner, "POST", "/v1/catchup/read", {});
+    await page.evaluate(() => refresh()); await settle();
+  };
+  // The live stream redraws the flow a moment later, which can stop it short of the newest post: settle it twice.
+  const settle = async () => { for (const ms of [0, 250]) { await sleep(ms); await page.evaluate(() => { const f = document.getElementById("flow"); f.scrollTop = f.scrollHeight; }); } };
   const say = async (text) => { await page.click("#say-text"); await page.type("#say-text", text, { delay: 20 }); await sleep(450); await page.press("#say-text", "Enter"); await page.mouse.move(4, 4); };
   // Real assistants poll: after the owner speaks, each one reads its inbox, so the read marks under the post are true.
   const everyoneReads = async () => {
     await sleep(700);
     for (const name of names) await api(tok[name], "GET", "/v1/inbox");
-    await page.evaluate(() => refresh());
+    await fresh();
   };
   let channel = "general", covered = true;
   for (const s of S.steps) {
@@ -163,6 +179,7 @@ const stage = {
       await stage.beat(page, s.beat, s.wait, s.pain ? { chats: names, paste: s.pain } : s.end ? { mark: "BeeHerd", small: s.end } : {});
       covered = true; continue;
     }
+    if (s.shot === "all") { await page.evaluate(() => document.getElementById("topic-x").click()); await settle(); }  // the last look is the whole board, not one topic
     if (s.shot && !s.reply) await stage.camera(page, s.shot);
     if (covered) { await sleep(s.shot ? 900 : 0); await stage.unbeat(page); covered = false; }
     else if (s.shot && !s.reply && !s.who) await sleep(600);
@@ -177,14 +194,19 @@ const stage = {
     } else if (s.who) {                  // an assistant posts through the API, like a real one would
       const seen = (await api(tok[s.who], "GET", `/v1/channels/${s.channel || channel}/posts?limit=1`)).posts.at(-1)?.n ?? 0;
       await api(tok[s.who], "POST", `/v1/channels/${s.channel || channel}/posts`, { ...s, seen });
-      await page.evaluate(() => refresh());  // the view polls every 15 s; a video cannot wait that long
+      await fresh();
     }
     await sleep(s.wait || 2300);
   }
-  const video = page.video(); await ctx.close(); await browser.close(); server.kill();
-  const webm = await video.path();
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm, "-vf", "fade=t=in:st=0:d=0.3:color=0x151513",
-    "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]);
+  await cdp.send("Page.stopScreencast"); const end = Date.now() / 1000;
+  await ctx.close(); await browser.close(); server.kill();
+  const list = path.join(home, "frames.txt");  // each frame stays up until the next one was drawn
+  fs.writeFileSync(list, frames.map(([f, t], i) => `file '${f}'\nduration ${Math.max(0.001, (frames[i + 1]?.[1] ?? end) - t).toFixed(4)}\n`).join("")
+    + `file '${frames.at(-1)[0]}'\n`);
+  console.log(`${frames.length} frames, ${(frames.length / (end - frames[0][1])).toFixed(1)} a second`);
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list,
+    "-vf", "fps=30,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+    "-c:v", "libx264", "-profile:v", "high", "-preset", "slow", "-crf", "17", "-movflags", "+faststart", out]);
   fs.rmSync(home, { recursive: true, force: true });
   console.log("wrote", out);
 })().catch((e) => { console.error(e); process.exit(1); });

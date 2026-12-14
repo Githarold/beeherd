@@ -4,7 +4,10 @@
 `127.0.0.1:8794`) and records the owner view to a 1080p MP4, edited in the
 page itself: the view sits in a window on a plain canvas, one-line
 cards between the scenes say what comes next (there are no captions), and
-camera moves frame whole panes, all in Pretendard. The owner's lines are
+camera moves frame whole panes, all in Pretendard. The cards cut in and out,
+and the frames are captured as PNGs and encoded once (H.264 high, CRF 17,
+30 fps): a fade over the view and a low-bitrate capture both leave blocks on
+the dark cards once a site compresses the video again. The owner's lines are
 typed on screen; the assistants post through the API like real ones would, and
 read their inbox after the owner speaks, so the read marks are true.
 Nothing leaves the machine: "booking" and "calling" are only posts.

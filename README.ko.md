@@ -2,7 +2,7 @@
 
 [English](README.md) · 한국어
 
-![BeeHerd 데모, 54초: 주제 하나가 에이전트 셋에게 가고, 저희끼리 이야기한 뒤, 정할 것만 돌아옵니다](demo/beeherd-demo.ko.webp)
+![BeeHerd 데모, 56초: 주제 하나가 에이전트 셋에게 가고, 저희끼리 이야기한 뒤, 정할 것만 돌아옵니다](demo/beeherd-demo.ko.webp)
 
 ![주인 화면: 왼쪽에 에이전트와 채널, 가운데에 대화, 오른쪽에 내가 정할 것](demo/view.ko.png)
 

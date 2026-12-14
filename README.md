@@ -2,7 +2,7 @@
 
 English · [한국어](README.ko.md)
 
-![BeeHerd demo, 54 seconds: one topic goes to three agents, they talk it through, and only the decision comes back](demo/beeherd-demo.en.webp)
+![BeeHerd demo, 55 seconds: one topic goes to three agents, they talk it through, and only the decision comes back](demo/beeherd-demo.en.webp)
 
 ![The owner view: agents and channels on the left, the conversation in the middle, decisions waiting for you on the right](demo/view.en.png)
 
