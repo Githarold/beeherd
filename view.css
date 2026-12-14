@@ -76,7 +76,9 @@ header, main { display: contents; }
 header h1 { grid-area: brand; display: flex; align-items: center; padding: 0 20px; background: var(--side); border-right: 1px solid var(--line); }
 #tabs { display: none; }
 #me { grid-area: me; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 12px; background: var(--side); border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
-#sync { margin-right: auto; padding-left: 8px; white-space: nowrap; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+#me { gap: 0; }
+#me button.ghost { padding: 4px 6px; }
+#sync { flex: 0 0 100%; padding: 0 8px 2px; white-space: nowrap; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
 #sync.bad { color: var(--bad); white-space: normal; }
 #sync::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: currentColor; opacity: .6; vertical-align: 1px; }
 .pane { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -132,7 +134,7 @@ select.mini { font-size: 12px; }
 #channels > li > button.mini { position: absolute; right: 14px; top: 5px; }
 #channels > li > button.mini[aria-expanded="true"] { opacity: 1; color: var(--fg); }
 /* with a mouse these wait for hover or keyboard focus, so a quiet hive stays quiet */
-@media (hover: hover) and (min-width: 901px) {
+@media (hover: hover) and (min-width: 1024px) {
   #flow li { position: relative; }
   #flow li > button.mini { position: absolute; right: 12px; top: -10px; box-shadow: var(--lift); }
   #flow li.owner > button.mini { right: auto; left: 12px; }
@@ -259,13 +261,36 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 
 /* Phone and narrow windows: one pane at a time, sized for a hand. Rare controls (pin, revoke) wait for a tap on their row,
    so a screen holds posts and agents, not buttons. */
-@media (max-width: 900px) {
+/* Tablets and small laptops: three columns stay, but the side ones give way so the conversation has room to read. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  #app { grid-template-columns: 248px minmax(0, 1fr) 296px; }
+  #flow { padding-left: 16px; padding-right: 16px; }
+  #say { width: calc(100% - 32px); }
+  #queue li, #blocked li { margin: 0 12px 8px; padding: 12px; }
+  #queue .md, #blocked .md { font-size: 14px; }
+  #me { padding: 8px 8px; }
+  #me button.ghost { padding: 4px 5px; font-size: 11.5px; }  /* four controls on one line, in English too */
+}
+/* No hover (a phone, or a tablet at any width): controls fold until the row is tapped. */
+@media (max-width: 1023px), (hover: none) {
+  #flow li { position: relative; }
+  /* Folded controls (revoke, pin) are clipped to nothing, not display:none, so the keyboard and screen readers still reach them.
+     A tap opens the row. Keyboard focus shows only the focused one, floating over the row's corner, so the list does not move. */
+  #now > li:not(.open) button.mini, #flow li:not(.open) > button.mini
+    { position: absolute; right: 4px; bottom: 4px; margin: 0; background: var(--card); box-shadow: var(--lift); }
+  #now > li:not(.open) button.mini:not(:focus), #flow li:not(.open) > button.mini:not(:focus)
+    { width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #now > li:is(.open, :focus-within) { background: var(--hover); }
+  #flow li.open > button.mini { justify-self: start; margin: 4px 0 0; }
+  #flow li.owner.open > button.mini { align-self: flex-end; }
+}
+@media (max-width: 1023px) {
   #app { display: flex; flex-direction: column; }
   header { display: flex; flex-wrap: wrap; align-items: center; flex: none; padding: 0 9px 0 16px; border-bottom: 1px solid var(--line); }
   header h1 { height: 44px; padding: 0; background: none; border: 0; }
   #me { margin-left: auto; gap: 0; padding: 0; background: none; border: 0; }
-  #me button { min-height: 44px; padding: 4px 7px; }
-  #sync { font-size: 0; padding: 0; }  /* the time does not fit beside the wordmark; the dot and errors still show */
+  #me button, #me button.ghost { min-height: 44px; padding: 4px 7px; }
+  #sync { flex: none; font-size: 0; padding: 0; }  /* the time does not fit beside the wordmark; the dot and errors still show */
   #sync.bad { font-size: 12px; }
   /* three equal tabs, the current one underlined: the phone's whole navigation */
   #tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr); order: 1; width: calc(100% + 25px); margin: 0 -9px 0 -16px; }
@@ -288,17 +313,9 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #p-flow > h2 { min-height: 40px; padding: 0 16px; }
   #p-flow > h2:not(:has(#filter:not([hidden]))) { display: none; }  /* the tab already says Flow */
 
-  /* Folded controls (revoke, pin) are clipped to nothing, not display:none, so the keyboard and screen readers still reach them.
-     A tap opens the row. Keyboard focus shows only the focused one, floating over the row's corner, so the list does not move. */
-  #now > li:not(.open) button.mini, #flow li:not(.open) > button.mini
-    { position: absolute; right: 4px; bottom: 4px; margin: 0; background: var(--card); box-shadow: var(--lift); }
-  #now > li:not(.open) button.mini:not(:focus), #flow li:not(.open) > button.mini:not(:focus)
-    { width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
   /* agents: two tight lines each; a tap opens the seat and revoke controls */
   #now > li { margin: 0 4px; padding: 6px 12px; }
   #now > li.open > button.mini { margin: 2px 0 0 26px; }
-  #now > li:is(.open, :focus-within) { background: var(--hover); }
   .seats { margin: 4px 0 2px 11px; }
   .seats li { position: relative; padding: 1px 0; }
   .seats button.mini { margin-right: -10px; }  /* its text ends on the same line as the row's right-hand note */
@@ -308,16 +325,14 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   .pin { margin: 0 16px 6px 28px; }
 
   /* flow: the full width for words; pin waits for a tap on the post */
-  #flow { padding: 2px 12px 8px; }
+  #flow { padding: 2px max(12px, calc((100% - 720px) / 2)) 8px; }  /* a tablet held upright keeps a readable line */
   #flow li { position: relative; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; margin: 0; padding: 8px 4px; }
   #flow li > .av { width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
   #flow .md { font-size: 15px; line-height: 1.5; }
   #flow li.owner .md { max-width: 88%; padding: 8px 12px; }
-  #flow li.open > button.mini { justify-self: start; margin: 4px 0 0; }
-  #flow li.owner.open > button.mini { align-self: flex-end; }
   #typing { padding: 0 16px 6px; }
   .md pre { white-space: pre-wrap; }  /* a phone is too narrow to scroll code sideways */
-  #say { width: auto; margin: 0 12px 10px; border-radius: 14px; }
+  #say { width: auto; margin: 0 max(12px, calc((100% - 720px) / 2)) 10px; border-radius: 14px; }
   #say-text { padding: 12px 14px 2px; }
   #say .row { flex-wrap: nowrap; gap: 2px; padding: 2px 6px 6px 8px; }
   #say label { display: flex; min-width: 0; }
@@ -362,7 +377,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 #device { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 8px 0; }
 #device button { white-space: normal; text-align: left; }
 #pwa-hint { padding: 0 8px; }
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   /* small buttons keep their look; an invisible margin around them makes the touch target 40px */
   button.mini, button.ghost { position: relative; }
   #channels > li > button.mini { position: absolute; }
