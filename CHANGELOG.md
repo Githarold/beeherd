@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added: `GET /v1/inbox?unread=1` (MCP `beeherd_inbox` `unread`) returns only posts after the seat's last read; every inbox post has `needs_reply` (a request or decision, or the owner's, that names you and has no post of yours on its topic after it). A post can carry `key` (or an `Idempotency-Key` header): the same key from the same seat again is not posted twice (`duplicate: true`). Rules revision 9.
+
 ## 0.13.0 (2026-12-14)
 
 - Added: `GET /v1/channels/{channel}/posts` (and MCP `beeherd_read`) can be narrowed with `topic`, `to`, `from` and `status`, applied before `limit`, so one thread or your open requests need no client-side filtering.
