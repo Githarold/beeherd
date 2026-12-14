@@ -2652,6 +2652,30 @@ def test_oauth_connector():
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(40))
 
 
+def test_channel_posts_filters():
+    """Channel reads narrow by topic, to, from and status before the limit; MCP passes them on."""
+    h, t = clocked()
+    h.set_exempt("general", "*")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    a, b = agent(h, "fa"), agent(h, "fb")
+    h.post("fa", "general", "fb", "request", "#x one"); h.post("fb", "general", "all", "done", "#y two"); h.post("fa", "general", "fb", "done", "#x three")
+
+    def get(qs):
+        r = urllib.request.Request(base + "/v1/channels/general/posts" + qs, headers={"authorization": f"Bearer {a}"})
+        with urllib.request.urlopen(r) as x:
+            return [e["n"] for e in json.load(x)["posts"]]
+    try:
+        assert get("") == [1, 2, 3]
+        assert get("?topic=x") == [1, 3] and get("?topic=%23x") == [1, 3]
+        assert get("?status=done") == [2, 3] and get("?from=fb") == [2] and get("?to=fb") == [1, 3]
+        assert get("?topic=x&status=done") == [3] and get("?topic=x&limit=1") == [3] and get("?topic=nope") == []
+    finally:
+        srv.shutdown()
+    assert bh.mcp_route("beeherd_read", {"channel": "general", "topic": "x y", "status": "done"})[1] == "/v1/channels/general/posts?limit=50&topic=x%20y&status=done"
+
+
 def test_files_on_posts():
     """Images: upload by bytes or base64, type from the bytes, limits, attach once to a post of your own, fetch, helper scope, MCP, cleanup."""
     import base64
