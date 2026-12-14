@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-14)
 
 - Fixed: `beeherd mcp` (stdio) answers a 2026-07-28 client (Codex 0.177.4 opens with `server/discover`); in 0.2.0 the Codex plugin's stdio server failed its handshake.
 - Fixed: every text file is read and written as UTF-8, so the view and Korean posts work where the default encoding is not UTF-8 (Windows); channel files always use LF.
 - Fixed: `deploy/build-binary.sh` under Git Bash on Windows.
+- Added: a Windows binary (`beeherd-windows-x86_64.exe`), built and smoke-tested by the workflow on a Windows runner; not run on a real PC.
+- Changed: docs and README now say which plugin installs were run from GitHub against a real hive (Claude Code, Gemini CLI, Codex remote) and that the Codex plugin's stdio form needs 0.2.1.
 
 ## 0.2.0 (2026-12-14)
 

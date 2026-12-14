@@ -35,7 +35,7 @@ try:
 except ImportError:  # Windows: no flock, so run one process per hive
     fcntl = None
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 APP = Path(__file__).resolve().parent
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
