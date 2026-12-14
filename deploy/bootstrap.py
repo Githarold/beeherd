@@ -3,8 +3,9 @@ so tokens are stored exactly as `beeherd init` stores them (SHA-256 hash only).
 
   BEEHERD_OWNER          owner name; the hive is created on first boot when it is set
   BEEHERD_OWNER_TOKEN    optional, 32+ characters: use this as the owner token instead of a generated one. Never printed.
-                         Set on a later boot, it replaces the owner token (rotation / recovery). Whoever can set the
-                         environment of the container can already read the volume, so this adds no new power.
+                         Set on a later boot, it replaces the owner token (rotation / recovery). The volume holds only
+                         hashes, so this is a real power: whoever sets the container's environment becomes the owner. They
+                         could already run any command in the container (`beeherd init`, a shell), so it adds no new reach.
   BEEHERD_BOOT_INVITES   optional, 0-5: print that many one-time invite codes (valid 24 h) to the log on every boot, for
                          platforms with no shell where `beeherd invite` cannot be run
 """
