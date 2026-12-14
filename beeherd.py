@@ -26,6 +26,8 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            harness); --listen: also wake at once on a local webhook; --batch: only urgent posts, posts
                                            to or naming you and handoffs at once, the rest at most every MIN minutes
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
+  beeherd.py app --connect URL | --local   the app opens a board that already runs elsewhere (your phone, PC and laptop on one
+                                           board) instead of one on this machine; --local goes back
   beeherd.py app [--background|--quit]     this machine's BeeHerd in the browser: starts it in the background if needed and opens a
                                            one-time sign-in link (a double-click on the binary does the same). Hive: $BEEHERD_HOME,
                                            else the user's app data folder (Windows: %LOCALAPPDATA%\\BeeHerd\\hive)
@@ -531,13 +533,32 @@ def login_code(home):
     return code
 
 
+def board_url(url):
+    """The address of a board that already runs somewhere else, for an app that only opens it."""
+    u = urllib.parse.urlsplit(str(url).strip())
+    if u.scheme not in ("http", "https") or not u.hostname or u.username:
+        raise Err(400, "the board's address starts with https:// or http://")
+    return f"{u.scheme}://{u.netloc}"
+
+
+def show(url, env=os.environ, exists=os.path.exists, run=subprocess.Popen, nt=os.name == "nt"):
+    """Open the view. On Windows in a window of its own, not a browser tab: Edge (on every Windows 10 and 11) or Chrome in app mode."""
+    if env.get("BEEHERD_NO_BROWSER") in ("1", "true", "yes"):
+        return
+    if nt:
+        for exe in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+            for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+                if env.get(base) and exists(p := f"{env[base]}\\{exe}"):
+                    return run([p, f"--app={url}"])
+    import webbrowser
+    webbrowser.open(url)
+
+
 def open_app(home, port):
-    """The browser on this machine's BeeHerd, signed in through a one-time link."""
+    """This machine's BeeHerd, signed in through a one-time link."""
     url = f"http://127.0.0.1:{port}/#login={login_code(home)}"
     print(f"BeeHerd is running. Open (works once, for {LOGIN_MINUTES} minutes): {url}\n(beeherd --help lists the other commands)", flush=True)
-    if os.environ.get("BEEHERD_NO_BROWSER") not in ("1", "true", "yes"):
-        import webbrowser
-        webbrowser.open(url)
+    show(url)
 
 
 def tray(home, port, quit):
@@ -653,7 +674,7 @@ def desktop_entry():
 
 
 def app(argv, bar=False):
-    """beeherd app [--background|--quit]: start this machine's BeeHerd if it is not running, then open it in the browser.
+    """beeherd app [--background|--quit|--connect URL|--local]: start this machine's BeeHerd if it is not running, then open it in the browser.
     bar (macOS, BeeHerd.app opened from Finder): then stay in the menu bar until BeeHerd stops."""
     home = app_home()
     home.mkdir(parents=True, exist_ok=True)
@@ -665,6 +686,17 @@ def app(argv, bar=False):
         return print("BeeHerd stopped")
     if os.environ.get("APPIMAGE"):
         desktop_entry()
+    # A board that already runs elsewhere (the phone, the PC and the laptop on one board): this app only opens it.
+    remote = home / "board-url"
+    if argv[:1] == ["--connect"] and len(argv) == 2:
+        remote.write_text(board_url(argv[1]), encoding="utf-8")
+        argv = []
+    elif argv == ["--local"]:
+        remote.unlink(missing_ok=True)
+        argv = []
+    if remote.exists():
+        url = remote.read_text(encoding="utf-8").strip()
+        return print(f"BeeHerd opens the board at {url} (beeherd app --local goes back to a board on this machine)") or (argv == ["--background"] or show(f"{url}/?app=1"))
     port = app_running(home)
     if not port:
         cmd = [program()] + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]) + ["serve", "--app"]
@@ -849,7 +881,7 @@ class Hive:
                 self.channel(c)
         return tok
 
-    def app_login(self, code, name=None):
+    def app_login(self, code, name=None, connect=None):
         """The app's one-time link (see app()) -> the owner token. A hive with no owner yet first asks for a name:
         {setup, name} without spending the code, then the call with a name creates the hive."""
         p = self.home / "login-code"
@@ -861,6 +893,11 @@ class Hive:
             if not (c.get("until", 0) > time.time() and secrets.compare_digest(c.get("hash", ""), sha(str(code)))):
                 raise Err(403, "this link has expired or was used; open BeeHerd again")
             new = not self.state()
+        if new and connect:  # first run, and the owner's board is elsewhere: remember its address; this machine makes no hive
+            url = board_url(connect)
+            (self.home / "board-url").write_text(url, encoding="utf-8")
+            p.unlink(missing_ok=True)
+            return {"connect": url}
         if new and name is None:
             return {"setup": True, "name": default_owner()}
         tok = self.init(str(name)) if new else None  # init takes the lock itself and refuses a bad name before anything is spent
@@ -2552,7 +2589,10 @@ def make_handler(hive, public_url=None, app=False):
                 path, q = urlparse(self.path).path.rstrip("/") or "/", urlparse(self.path).query
                 if self.app_mode and method == "POST" and path == "/v1/login":  # public: the one-time link is the credential
                     b = self.body()
-                    return self.send(200, hive.app_login(b.get("code"), b.get("name")))
+                    r = hive.app_login(b.get("code"), b.get("name"), b.get("connect"))
+                    if "connect" in r:  # nothing to serve here any more
+                        threading.Thread(target=lambda: (time.sleep(0.5), self.server.shutdown()), daemon=True).start()
+                    return self.send(200, r)
                 if not hive.state() and not (self.app_mode and method == "GET" and (path in STATIC or path.startswith("/i18n/"))):
                     raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
@@ -3010,7 +3050,7 @@ def main(argv):
         o = dict(zip(opts[::2], map(int, opts[1::2])))
         return watch(argv[1], agent_token(argv[1]), argv[i + 1:], listen=o.get("--listen"),
                      batch=o["--batch"] * 60 if o.get("--batch") else None)
-    if argv[:1] == ["app"] and argv[1:] in ([], ["--background"], ["--quit"]):
+    if argv[:1] == ["app"] and (argv[1:] in ([], ["--background"], ["--quit"], ["--local"]) or argv[1:2] == ["--connect"] and len(argv) == 3):
         try:
             return app(argv[1:], bar)
         except Err as e:

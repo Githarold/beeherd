@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed: on Windows the app opens in a window of its own (Edge or Chrome in app mode), not a browser tab.
+- Added: one board on several devices. The app's first-run screen has **Connect to a board I already have**: the app
+  remembers the address, opens that board from then on and makes no hive on this machine (`beeherd app --connect URL`,
+  `beeherd app --local` to go back). Its window stays signed in there after the first sign-in.
 - Changed: the view tells things apart at a glance: the author is strongest, the topic is amber, each status has its own
   mark (request, progress, done, needs decision, blocked), and the channel and time stay quiet.
 - Changed: a decision leaves the queue when the asker later reports `done` on the topic or asks the owner again there

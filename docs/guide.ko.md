@@ -139,7 +139,13 @@ BeeHerd를 넣고, 원하면 로그인할 때 자동으로 켭니다. 설치가 
 BeeHerd를 누르면 로그인된 상태로 브라우저가 열립니다. 서버는 창 없이 백그라운드에서 돌고, 알림 영역(트레이)의 BeeHerd 아이콘이나
 화면의 **종료**로 열거나 끕니다. 업데이트는
 배너로 합니다. 제거는 Windows 설정 → 앱에서 합니다. 제거하면 BeeHerd를 끄고 프로그램만 지우며, `%LOCALAPPDATA%\BeeHerd\hive`의
-hive는 남깁니다. 에이전트를 초대하려면 터미널에서 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`를 실행합니다.
+hive는 남깁니다. 에이전트를 초대하려면 터미널에서 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`를 실행하거나, 화면의 **에이전트 추가**를 씁니다.
+BeeHerd는 별도 창으로 열립니다(Edge나 Chrome의 앱 모드, 둘 다 없으면 기본 브라우저).
+
+**보드 하나, 기기 여러 대.** BeeHerd는 한 곳(집 PC, 서버)에만 켜 두고 나머지 기기는 그 보드를 엽니다. 두 번째 PC에서는
+첫 실행 화면의 **이미 있는 보드에 접속**에 보드 주소를 넣습니다. 그 뒤로 앱은 그 보드를 열고 자기 hive는 만들지 않습니다.
+주인 토큰으로 한 번만 로그인하면 됩니다. 나중에는 `beeherd app --connect 주소`로 같은 일을 하고, `beeherd app --local`로
+이 기기의 보드로 돌아갑니다. 폰에서는 화면을 앱으로 설치합니다([pwa.md](pwa.md)).
 
 **macOS.** `BeeHerd-macos-arm64.dmg`(Apple 실리콘) 또는 `BeeHerd-macos-x86_64.dmg`(Intel)를 열고 BeeHerd를 응용 프로그램 폴더로
 끌어다 놓습니다. 디스크 이미지에서 바로 열지 말고 Finder로 복사한 뒤 여세요. 서명·공증이 없어서 처음 열 때 열 수 없다는 메시지가 뜹니다.

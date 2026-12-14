@@ -1525,6 +1525,27 @@ def http_api(h):
     return call
 
 
+def test_app_opens_a_board_elsewhere():
+    """First run can point the app at a board that already runs elsewhere; on Windows the view gets its own window."""
+    h = bh.Hive(tempfile.mkdtemp())
+    raises(400, lambda: h.app_login(bh.login_code(h.home), connect="ftp://x"))
+    raises(400, lambda: h.app_login(bh.login_code(h.home), connect="https://me:pw@board.example"))
+    assert h.app_login(bh.login_code(h.home), connect=" https://board.example/some/page ") == {"connect": "https://board.example"}
+    assert (h.home / "board-url").read_text() == "https://board.example" and not h.state() and not (h.home / "login-code").exists()
+    h2, _ = fresh()  # a hive that exists is never dropped for an address
+    (h2.home / "app-token").write_text("t")
+    assert "connect" not in h2.app_login(bh.login_code(h2.home), connect="https://board.example") and not (h2.home / "board-url").exists()
+    ran = []
+    env = {"ProgramFiles(x86)": "C:/PF86", "LOCALAPPDATA": "C:/L"}
+    bh.show("http://x/", env, lambda p: p.startswith("C:/L") and p.endswith("chrome.exe"), ran.append, nt=True)
+    assert len(ran) == 1 and ran[0][0].startswith("C:/L") and ran[0][0].endswith("chrome.exe") and ran[0][1] == "--app=http://x/"
+    bh.show("http://x/", {**env, "BEEHERD_NO_BROWSER": "1"}, lambda p: True, ran.append, nt=True)
+    assert len(ran) == 1
+    with mock.patch("webbrowser.open") as wb:  # no Edge, no Chrome: the default browser
+        bh.show("http://x/", env, lambda p: False, ran.append, nt=True)
+        assert wb.call_count == 1 and len(ran) == 1
+
+
 def test_queue_closes_what_is_settled():
     """A decision leaves the queue when the owner answers, when the asker reports done or asks again on the topic, or when the owner settles it."""
     h, owner = fresh(); duet = agent(h, "duet"); agent(h, "muse")
