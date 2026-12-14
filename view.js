@@ -339,6 +339,14 @@ async function refresh() {
 
 $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
 $("signout").addEventListener("click", () => signOut());
+// On a phone the rare controls (pin, revoke) stay folded until their row is tapped. The mark is on the element only:
+// the next refresh that redraws the list folds it again, which is what a list that just changed should do.
+for (const id of ["now", "flow"]) $(id).addEventListener("click", (e) => {
+  if (e.target.closest("button, a, input, select") || String(getSelection())) return;
+  const row = [...$(id).children].find((li) => li.contains(e.target));
+  if (row && !row.classList.contains("blank")) for (const li of $(id).children) li.classList.toggle("open", li === row && !li.classList.contains("open"));
+  if (row && row.classList.contains("open")) row.scrollIntoView({ block: "nearest" });  // the control it just showed may sit under the composer
+});
 $("reply-x").addEventListener("click", () => { replying(null); $("say-text").focus(); });
 function newChannel(on) {
   $("mkch").hidden = !on;

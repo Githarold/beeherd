@@ -235,35 +235,77 @@ dialog[open] { animation: open .18s var(--ease); }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
 dialog .row { justify-content: flex-end; padding-top: 20px; }
 
+/* Phone and narrow windows: one pane at a time, sized for a hand. Rare controls (pin, revoke) wait for a tap on their row,
+   so a screen holds posts and agents, not buttons. */
 @media (max-width: 900px) {
   #app { display: flex; flex-direction: column; }
-  header { display: flex; flex-wrap: wrap; align-items: center; flex: none; padding: 6px 8px 0 16px; border-bottom: 1px solid var(--line); }
-  header h1 { height: 40px; padding: 0; background: none; border: 0; }
-  #me { margin-left: auto; padding: 0; background: none; border: 0; }
+  header { display: flex; flex-wrap: wrap; align-items: center; flex: none; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+  header h1 { height: 44px; padding: 0; background: none; border: 0; }
+  #me { margin-left: auto; gap: 0; padding: 0; background: none; border: 0; }
+  #me button { min-height: 44px; padding: 4px 7px; }
   #sync { font-size: 0; padding: 0; }  /* the time does not fit beside the wordmark; the dot and errors still show */
   #sync.bad { font-size: 12px; }
-  #tabs { display: flex; gap: 2px; order: 1; width: 100%; padding: 4px 0 8px; margin-left: -8px; }
-  #tabs button { display: flex; align-items: center; gap: 6px; border: 0; padding: 4px 10px; color: var(--mute); }
-  #tabs button[aria-current="true"] { color: var(--fg); background: var(--hover); }
+  /* three equal tabs, the current one underlined: the phone's whole navigation */
+  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); order: 1; width: calc(100% + 22px); margin: 0 -6px 0 -16px; }
+  #tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0; border: 0; border-radius: 0;
+    border-bottom: 2px solid transparent; color: var(--mute); }
+  #tabs button:hover { background: none; }
+  #tabs button[aria-current="true"] { color: var(--fg); border-bottom-color: var(--fg); }
   main { display: block; flex: 1; min-height: 0; }
-  .pane { display: none; height: 100%; border: 0 !important; }
+  #app .pane { display: none; height: 100%; border: 0; }
   body[data-tab="now"] #p-now, body[data-tab="queue"] #p-queue { display: block; }
   body[data-tab="flow"] #p-flow { display: flex; }
-  #p-now { padding-top: 8px; }
-  #p-flow > h2, #p-queue h2 { min-height: 44px; padding: 0 16px; }
+  #p-now { padding-top: 10px; }
+  #p-now h2 { min-height: 28px; padding: 0 8px 0 16px; }
+  #p-now h2 ~ h2 { margin-top: 12px; }
+  #p-queue { padding-top: 12px; }
+  #p-queue h2 { display: none; }  /* the tab already says it, with the count */
+  #p-queue #blocked-title:not([hidden]) { display: flex; min-height: 32px; margin-top: 4px; padding: 0 16px; }
+  #p-flow > h2 { min-height: 40px; padding: 0 16px; }
   #p-flow > h2:not(:has(#filter:not([hidden]))) { display: none; }  /* the tab already says Flow */
-  #flow { padding: 4px 16px 12px; }
-  #flow li { margin: 0 -8px; padding: 10px 8px; }
-  #say { width: auto; margin: 0 12px 12px; }
-  #queue li, #blocked li { margin: 0 12px 10px; }
-  input, select, select.mini { font-size: 16px; }  /* iOS zooms into smaller inputs */
-  /* fingers need room, and a narrow window may still have a mouse: nothing hides behind hover here */
-  #tabs button, #me button { min-height: 40px; }
-  button.mini { min-height: 32px; padding: 4px 8px; border-color: transparent; background: none; font-size: 13px; }
-  #flow li > button.mini { justify-self: start; min-height: 28px; margin: 0 0 0 -8px; font-size: 12px; color: var(--faint); }
-  #channels > li > button:first-child { padding: 10px 12px; }
-  #channels > li > button.mini { top: 6px; right: 12px; background: var(--side); }
-  #channels > li > button:first-child .end { display: none; }
+
+  /* agents: two tight lines each; a tap opens the seat and revoke controls */
+  #now > li { margin: 0 4px; padding: 6px 12px; }
+  #now > li > button.mini, .seats button.mini { display: none; }
+  #now > li.open > button.mini { display: inline-block; margin: 2px 0 0 26px; }
+  #now > li.open .seats button.mini { display: inline-block; }
+  #now > li.open { background: var(--hover); }
+  .seats { margin: 4px 0 2px 11px; }
+  .seats li { padding: 1px 0; }
+  #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
+  #channels > li > button:first-child .end { margin-right: 44px; }
+  #channels > li > button.mini { top: 4px; right: 8px; }
+  .pin { margin: 0 16px 6px 28px; }
+
+  /* flow: the full width for words; pin waits for a tap on the post */
+  #flow { padding: 2px 12px 8px; }
+  #flow li { grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; margin: 0; padding: 8px 4px; }
+  #flow li > .av { width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
+  #flow p { font-size: 15px; line-height: 1.5; }
+  #flow li.owner p { max-width: 88%; padding: 8px 12px; }
+  #flow li > button.mini { display: none; }
+  #flow li.open > button.mini { display: inline-block; justify-self: start; margin: 4px 0 0; }
+  #flow li.owner.open > button.mini { align-self: flex-end; }
+  #typing { padding: 0 16px 6px; }
+  #say { width: auto; margin: 0 8px 8px; border-radius: 14px; }
+  #say-text { padding: 12px 14px 2px; }
+  #say .row { flex-wrap: nowrap; gap: 2px; padding: 2px 6px 6px 8px; }
+  #say label { display: flex; min-width: 0; }
+  #say label span { display: none; }  /* "#general" and "everyone" say what they are */
+  #say select { min-width: 0; max-width: 40vw; font-size: 14px; text-overflow: ellipsis; }
+
+  /* decisions */
+  #queue li, #blocked li, #urgent-rows li { margin: 0 10px 8px; padding: 12px; }
+  #queue li > button { min-height: 36px; padding: 5px 18px; }
+  #urgent-screen { padding-top: 8px; }
+  #urgent-screen h2 { padding: 0 8px 8px 16px; }
+
+  input { font-size: 16px; }  /* iOS zooms into a smaller text box */
+  .set select { font-size: 15px; padding: 7px 8px; }
+  button.mini { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+  button.mini.quiet { padding: 4px 8px; }
+  #channels > li > button.mini, .pin button.mini { border-color: transparent; background: none; }
+  .chip button.mini { min-height: 24px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 
@@ -292,9 +334,9 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 #pwa-hint { padding: 0 8px; }
 @media (max-width: 900px) {
   /* small buttons keep their look; an invisible margin around them makes the touch target 40px */
-  button.mini, button.ghost, #flow li > button.mini, #now li > button.mini { position: relative; }
-  #channels li > button.mini { position: absolute; }
-  button.mini::after, button.ghost::after { content: ""; position: absolute; inset: -7px -4px; }
+  button.mini, button.ghost { position: relative; }
+  #channels > li > button.mini { position: absolute; }
+  button.mini::after, button.ghost::after { content: ""; position: absolute; inset: -6px -2px; }
   #say select, #say button.primary { min-height: 40px; }
   #auth button, #mkch input, #mkch select, #mkch button, .set .add input, .set .add button { min-height: 40px; }
 }
