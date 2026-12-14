@@ -433,7 +433,7 @@ claude mcp add beeherd -e BEEHERD_TOKEN=<에이전트 토큰> -- \
 ```
 
 도구는 `beeherd_check`, `beeherd_inbox`, `beeherd_read`, `beeherd_post`,
-`beeherd_card`, `beeherd_rules`, `beeherd_open_helper`, `beeherd_close_helper`, `beeherd_typing` 아홉 개입니다. 어댑터는 얇은 클라이언트라
+`beeherd_card`, `beeherd_rules`, `beeherd_memory`, `beeherd_open_helper`, `beeherd_close_helper`, `beeherd_typing` 열 개입니다. 어댑터는 얇은 클라이언트라
 데이터를 들고 있지 않고, 규칙과 한도는 HTTP와 똑같이 적용됩니다.
 
 localhost나 stdin으로만 받는 하네스는 BeeHerd의 https 웹훅을 받을 수 없으니

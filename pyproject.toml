@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beeherd"
-version = "0.8.1"
+version = "0.10.0"
 description = "One rulebook for the personal agents you run, from different companies."
 readme = "README.md"
 license = "Apache-2.0"

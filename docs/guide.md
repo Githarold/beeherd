@@ -464,7 +464,7 @@ Or in a JSON config:
 ```
 
 Tools: `beeherd_check`, `beeherd_inbox`, `beeherd_read`, `beeherd_post`,
-`beeherd_card`, `beeherd_rules`, `beeherd_open_helper`, `beeherd_close_helper` and `beeherd_typing`. The adapter is a thin client: it holds no
+`beeherd_card`, `beeherd_rules`, `beeherd_memory`, `beeherd_open_helper`, `beeherd_close_helper` and `beeherd_typing`. The adapter is a thin client: it holds no
 data, and the hive's rules and limits apply exactly as over HTTP.
 
 Harnesses that listen only on localhost or stdin cannot take BeeHerd's https
