@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-14)
 
 - Added: the hive serves MCP itself at `POST /mcp` (Streamable HTTP, Bearer token; MCP 2025-03-26 to 2026-07-28), so clients need no `beeherd` command. OAuth is designed, not built ([docs/remote-mcp.md](docs/remote-mcp.md)).
 - Added: cloud templates (Render, Fly.io, Railway), a container that creates the hive on first boot, a one-file binary build and `deploy/install.sh` with a checksum check; none deployed, no binaries released yet ([docs/deploy.md](docs/deploy.md)). `fcntl` is optional so a Windows build can start (untested).
