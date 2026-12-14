@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-14)
+
+- Added: the view has a button to create a channel, a screen to exempt or restore a `#topic` per channel, tidier seat rows and empty and loading states ([#3](https://github.com/Githarold/beeherd/issues/3), [#4](https://github.com/Githarold/beeherd/issues/4), PR #5).
+- Fixed: the channel-name field's pattern was invalid in current browsers, so the browser skipped its check.
 
 - Added: `POST /v1/channels {name, level?, responder?}` (owner only) makes a channel without shell access; a name that exists answers 409 and a refused request creates nothing ([#3](https://github.com/Githarold/beeherd/issues/3)).
 - Added: `beeherd invite --json` prints the code as JSON for scripts ([#3](https://github.com/Githarold/beeherd/issues/3)).
