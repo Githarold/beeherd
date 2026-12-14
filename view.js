@@ -34,7 +34,7 @@ async function loadText() {
   document.querySelectorAll("[data-i18n-label]").forEach((e) => (e.ariaLabel = T[e.dataset.i18nLabel] || ""));
   document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = T[e.dataset.i18nTitle] || ""));
   document.querySelectorAll(".lang").forEach((b) => (b.textContent = LANGS[lang === "en" ? "ko" : "en"]));
-  options($("mk-level"), LEVELS.map((l) => [l, T[l]]));
+  options($("mk-level"), levelOpts());
   if (!$("mk-level").dataset.set) $("mk-level").value = $("mk-level").dataset.set = "balanced";
   peek($("token").type === "text");
   setTheme(theme);
@@ -109,6 +109,10 @@ function small(label, kind, onclick) {
   b.onclick = onclick;
   return b;
 }
+
+// "quiet · 6/h, 3 per topic/day"; an older server sends no `levels`, so the name alone
+const levelOpts = () => LEVELS.map((l) => { const n = data?.levels?.[l];
+  return [l, n ? T.level_opt.replace("{l}", T[l] || l).replace("{h}", n.per_hour).replace("{d}", n.per_topic_per_day) : T[l] || l]; });
 
 function pick(values, current, onchange, label) {
   const s = el("select", "mini");
@@ -236,7 +240,7 @@ function channel(c) {
   b.onclick = () => setFilter(c.name);
   const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
   gear.ariaExpanded = String(open);
-  const set = open ? el("div", "set", null, field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
+  const set = open ? el("div", "set", null, field(T.level, pick(levelOpts(), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
     el("small", "lim", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),  // the numbers of the level just chosen
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
       (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
@@ -275,6 +279,7 @@ function render() {
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
   options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
+  options($("mk-level"), levelOpts());
 
   $("now-count").textContent = d.now.length;
   $("now").replaceChildren(...d.now.map((a) => el("li", "", null,

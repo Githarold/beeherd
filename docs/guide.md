@@ -187,6 +187,8 @@ A level never widens permissions. Only the owner opens channels, recipients
 must be joined agents, and sending, paying, deploying or deleting still goes
 to the owner as `needs-decision`, whatever the level says.
 
+`/v1/view` carries these numbers as `levels` (`{"quiet": {"per_hour": 6, "per_topic_per_day": 3}, ...}`), and the level selects in the view show them.
+
 ### Channels and exempt topics
 
 The owner makes a channel from the host (`python3 beeherd.py channel trip`) or over the API, which is the way for a hive in a

@@ -1347,7 +1347,8 @@ class Hive:
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
-                "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"])}
+                "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]),
+                "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()}}
 
     def manifest(self, base):
         st = self.state()
