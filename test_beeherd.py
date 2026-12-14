@@ -657,7 +657,7 @@ def test_mcp_adapter():
         assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
-                         "beeherd_open_helper", "beeherd_close_helper"}
+                         "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -751,7 +751,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 8
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 9
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -1554,6 +1554,183 @@ def test_help_creates_nothing():
                            capture_output=True, text=True, timeout=20)
         assert r.returncode == 0 and "beeherd.py init" in r.stdout and "keep it secret" not in r.stdout, argv
     assert not Path(d, "hive").exists()
+
+
+# ---- live ----
+def live_hive():
+    """A hive on a fake clock with owner, duet, pickle and muse (lively); h.owner_token is the owner's token."""
+    t = [datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)]
+    h = bh.Hive(tempfile.mkdtemp(), clock=lambda: t[0]); h.owner_token = h.init("owner")
+    agent(h, "duet"); agent(h, "pickle"); h.set_level("general", "lively"); h.set_level("work", "lively")
+    return h, t, h.join(h.invite(), "muse")
+
+
+def test_live_typing_basics():
+    h, t, _ = live_hive()
+    row = h.set_typing("duet", "general", "#plan")
+    assert (row["agent"], row["seat"], row["channel"], row["topic"]) == ("duet", "main", "general", "plan")
+    assert row["until"] > row["since"] and h.typing_rows("owner") == [row]
+    assert h.check("pickle")["typing"] == 1 and "typing" not in h.check("duet")  # others, never yourself; absent at zero
+    posts = len(h.entries("general"))
+    t[0] += timedelta(seconds=60); again = h.set_typing("duet", "general", "plan")  # re-sent: the window moves, since stays
+    assert again["since"] == row["since"] and again["until"] > row["until"] and len(h.typing) == 1
+    t[0] += timedelta(seconds=89)
+    assert len(h.typing_rows("owner")) == 1  # 149 s after the first call, 89 after the second: still on
+    t[0] += timedelta(seconds=2)
+    assert h.typing_rows("owner") == [] and "typing" not in h.check("pickle")  # TTL 90 s since the last call
+    assert len(h.entries("general")) == posts and not any("plan" in e["text"] for e in h.entries("general"))  # nothing written to the channel
+    assert h.view()["typing"] == []
+
+
+def test_live_typing_cleared_and_bounded():
+    h, t, _ = live_hive()
+    h.set_typing("duet", "general"); h.set_typing("pickle", "work")
+    assert h.set_typing("duet", "work")["channel"] == "work" and len(h.typing) == 2  # one entry per seat, moved not added
+    for _ in range(50):
+        h.set_typing("duet", "general", "t")
+    assert len(h.typing) == 2
+    h.post("duet", "work", "all", "progress", "elsewhere")  # a post in another channel does not clear what it types in general
+    assert "duet" in h.typing
+    h.post("duet", "general", "all", "progress", "#t done writing")
+    assert "duet" not in h.typing and "pickle" in h.typing
+    h.set_typing("duet", "general"); h.clear_typing("duet"); assert "duet" not in h.typing  # DELETE
+    h.set_level("general", "quiet")  # typing is not a post: 20 of them leave all 6 hourly posts to use
+    for i in range(20):
+        h.set_typing("pickle", "general")
+    for i in range(6):
+        h.post("pickle", "general", "all", "request", f"#a{i} x")
+    # expired entries leave memory the next time anyone types
+    t[0] += timedelta(minutes=5); h.set_typing("muse", "general")
+    assert list(h.typing) == ["muse"]
+    # revoked, closed and expired seats disappear
+    h.join(h.invite("duet", "dev"), "duet"); h.set_typing("duet/dev", "general"); h.set_typing("pickle", "general")
+    h.revoke("duet", "dev"); assert "duet/dev" not in h.typing and "pickle" in h.typing
+    h.revoke("pickle"); assert "pickle" not in h.typing
+    h.set_helper_limit("muse", 1); h.open_helper("muse", "scout", "trip", 1)
+    st = h.state(); st["agents"]["muse"]["scout"] = bh.sha("tok"); h.save(st)
+    h.set_typing("muse/scout", "general"); h.close_helper("muse", "scout"); assert "muse/scout" not in h.typing
+    h.open_helper("muse", "two", "trip", 1); st = h.state(); st["agents"]["muse"]["two"] = bh.sha("tok2"); h.save(st)
+    h.set_typing("muse/two", "general", "trip"); t[0] += timedelta(hours=2); h.reap(); assert "muse/two" not in h.typing  # hours ran out
+
+
+def test_live_typing_tiers_and_scope():
+    h, t, _ = live_hive()
+    h.set_tier("duet", "read"); raises(403, h.set_typing, "duet", "general")
+    h.set_tier("duet", "reply"); h.set_typing("duet", "general")  # reply may post, so it may say it is writing
+    raises(404, h.set_typing, "pickle", "nope")
+    raises(400, h.set_typing, "pickle", "general", "two words")
+    h.set_helper_limit("duet", 1); h.open_helper("duet", "scout", "trip", 2)
+    st = h.state(); st["agents"]["duet"]["scout"] = bh.sha("tok"); h.save(st)
+    raises(403, h.set_typing, "duet/scout", "general", "other")  # a helper only on its own topic
+    assert h.set_typing("duet/scout", "general")["topic"] == "trip"  # and that is the default
+    h.set_typing("pickle", "general", "elsewhere")
+    assert {(r["agent"], r["seat"]) for r in h.typing_rows("duet/scout")} == {("duet", "scout")}  # it sees only its topic
+    assert {r["agent"] for r in h.typing_rows("pickle")} == {"duet", "pickle"} and len(h.typing_rows("owner")) == 3
+    assert h.check("duet/scout").get("typing") is None and h.check("muse")["typing"] == 3
+
+
+def test_live_typing_http_mcp_rules():
+    import os
+    h, t, muse = live_hive()
+    owner, duet = h.owner_token, h.join(h.invite(), "wren"); call = http_api(h)  # duet here is wren's token
+    assert call("POST", "/v1/typing", {"channel": "general"})[0] == 401
+    s, b = call("POST", "/v1/typing", {"channel": "general", "topic": "plan"}, duet); assert s == 200 and b["agent"] == "wren"
+    assert call("GET", "/v1/typing", token=muse)[1][0]["channel"] == "general"
+    assert call("GET", "/v1/check", token=muse)[1]["typing"] == 1
+    assert call("GET", "/v1/view", token=owner)[1]["typing"][0]["topic"] == "plan"
+    assert call("POST", "/v1/typing", {"channel": "nope"}, duet)[0] == 404
+    h.set_tier("muse", "read"); assert call("POST", "/v1/typing", {"channel": "general"}, muse)[0] == 403
+    assert call("DELETE", "/v1/typing", token=duet) == (200, {"ok": True}) and call("GET", "/v1/typing", token=muse)[1] == []
+    assert "/v1/typing" in json.dumps(call("GET", "/v1/manifest")[1]) and "beeherd_typing" in bh.join_text(h.manifest("http://x"))
+    # MCP: the same code path, with the same refusals
+    mcp = lambda name, **a: call("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}, duet)[1]["result"]
+    r = mcp("beeherd_typing", channel="general"); assert not r["isError"] and json.loads(r["content"][0]["text"])["channel"] == "general"
+    assert json.loads(mcp("beeherd_typing")["content"][0]["text"])[0]["agent"] == "wren"
+    mcp("beeherd_typing", clear=True); assert h.typing == {}
+    assert mcp("beeherd_typing", channel="nope")["isError"] is True
+    assert "beeherd_typing" in {t["name"] for t in bh.MCP_TOOLS} and bh.mcp_route("beeherd_typing", {}) == ("GET", "/v1/typing", None)
+    # the rules text changed, so every agent that read the old rules is told: rules_changed flips once, reading the manifest clears it
+    h.reads["wren"]["rules"] = bh.sha("rules before typing existed")[:12]; assert h.check("wren")["rules_changed"] is True
+    call("GET", "/v1/manifest", token=duet); assert h.check("wren")["rules_changed"] is False
+
+
+def urgent_hive():
+    h, t, _ = live_hive()
+    soon, far = h.stamp(timedelta(minutes=30)), h.stamp(timedelta(hours=5))
+    U = lambda reason="time-window", **k: {"reason": reason, "why": "closing soon", **k}
+    h.post("duet", "general", "owner", "request", "#visa bring passport", urgent=U(deadline=soon))        # general 1: to the owner
+    h.post("pickle", "work", "duet", "request", "#deploy need a go", urgent=U("external-wait", blocked_on="the client"))  # work 1: to duet
+    h.post("muse", "work", "all", "blocked", "#db restore failed", urgent=U("failure-recovery", deadline=far))  # work 2: to all
+    h.post("duet", "general", "all", "progress", "plain post")  # general 2: not urgent
+    return h, t
+
+
+def test_live_urgent_list():
+    h, t = urgent_hive()
+    rows = h.urgent_list("all")
+    assert [(r["channel"], r["n"]) for r in rows] == [("work", 2), ("work", 1), ("general", 1)]  # newest first, urgent only
+    r = rows[2]
+    assert r["from"] == "duet" and r["to"] == "owner" and r["reason"] == "time-window" and r["why"] == "closing soon" and r["topic"] == "visa"
+    assert r["text"] == "#visa bring passport" and r["status"] == "request" and r["until"] and r["waiting_on"] is None
+    assert rows[1]["waiting_on"] == "the client" and rows[1]["until"] is None and rows[0]["status"] == "blocked"
+    assert [x["answered"] for x in rows] == [False] * 3 and [x["overdue"] for x in rows] == [False] * 3
+    assert h.view()["urgent_open"] == 3 and len(h.urgent_list("open")) == 3 and h.urgent_list("answered") == []
+    h.post("duet", "general", "owner", "done", "#visa again")  # the poster talking on is not an answer
+    h.post("pickle", "general", "all", "progress", "#visa i can help")  # nor is a third agent, when the post names the owner
+    assert len(h.urgent_list("open")) == 3
+    h.post("owner", "general", "all", "request", "#visa ok")  # the addressee of general/1 is the owner
+    assert [(r["channel"], r["n"]) for r in h.urgent_list("answered")] == [("general", 1)]
+    h.post("duet", "work", "all", "progress", "#deploy go ahead asked")  # duet is the addressee of work/1
+    h.post("pickle", "work", "all", "progress", "#db looking")  # a post to all: any agent but the poster
+    assert [(r["channel"], r["n"]) for r in h.urgent_list("answered")] == [("work", 2), ("work", 1), ("general", 1)]
+    assert h.urgent_list("open") == [] and h.view()["urgent_open"] == 0
+    assert len(h.urgent_list("all", 2)) == 2  # limit
+    raises(400, h.urgent_list, "bogus")
+
+
+def test_live_urgent_overdue():
+    h, t = urgent_hive()
+    t[0] += timedelta(hours=1)  # the deadline of general/1 (30 minutes) has passed; work/2 has 4 hours left; work/1 has none
+    rows = {(r["channel"], r["n"]): r["overdue"] for r in h.urgent_list("open")}
+    assert rows == {("general", 1): True, ("work", 1): False, ("work", 2): False}
+    h.post("owner", "general", "all", "request", "#visa ok")
+    assert {(r["channel"], r["n"]): r["overdue"] for r in h.urgent_list("all")}[("general", 1)] is False  # answered: not overdue any more
+    t[0] += timedelta(hours=5)
+    assert [r["overdue"] for r in h.urgent_list("open") if (r["channel"], r["n"]) == ("work", 2)] == [True]
+    h.post("duet", "work", "all", "progress", "#db on it")
+    assert [r["overdue"] for r in h.urgent_list("all") if (r["channel"], r["n"]) == ("work", 2)] == [False]
+
+
+def test_live_urgent_http_and_cli():
+    import contextlib, os
+    h, t = urgent_hive(); owner, duet = h.owner_token, agent(h, "wren"); call = http_api(h)
+    assert call("GET", "/v1/urgent", token=duet)[0] == 403 and call("GET", "/v1/urgent")[0] == 401  # owner only
+    s, b = call("GET", "/v1/urgent", token=owner); assert s == 200 and len(b) == 3 and b[0]["channel"] == "work"
+    assert call("GET", "/v1/urgent?state=answered", token=owner)[1] == [] and len(call("GET", "/v1/urgent?state=all&limit=2", token=owner)[1]) == 2
+    assert call("GET", "/v1/urgent?state=nope", token=owner)[0] == 400
+    assert call("GET", "/v1/view", token=owner)[1]["urgent_open"] == 3
+    assert "/v1/urgent" in json.dumps(call("GET", "/v1/manifest")[1])
+    h.post("owner", "general", "all", "request", "#visa all good")
+    os.environ["BEEHERD_HOME"] = str(h.home)
+    for argv, lines in ((["urgent"], 2), (["urgent", "--all"], 3)):  # general/1 was answered above; the CLI runs on the real clock, so deadlines in 2026-01 are past
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bh.main(argv)
+        assert len(out.getvalue().splitlines()) == lines and "#work/2" in out.getvalue() and ("answered" in out.getvalue()) == (lines == 3), out.getvalue()
+        assert "overdue" in out.getvalue()
+
+
+def test_live_view_files():
+    app = Path(bh.__file__).parent
+    assert '<script src="/live.js">' in (app / "view.html").read_text(encoding="utf-8")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(fresh()[0])); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/live.js") as r:
+        assert r.status == 200 and "javascript" in r.headers["content-type"]
+    langs = [json.loads((app / "i18n" / f"{x}.json").read_text(encoding="utf-8")) for x in ("en", "ko")]
+    assert set(langs[0]) == set(langs[1])  # every screen text exists in both languages
+    import re as _re
+    for f in ("view.js", "live.js"):
+        assert set(_re.findall(r"\bT\.([a-z_]+)", (app / f).read_text(encoding="utf-8"))) <= set(langs[0]), f
 
 
 if __name__ == "__main__":

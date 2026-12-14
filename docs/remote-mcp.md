@@ -3,7 +3,7 @@
 Status: built (2026-12-14). OAuth is designed below and not built.
 
 The hive serves MCP itself at `POST <hive URL>/mcp`. An MCP client adds that
-address and gets the same eight `beeherd_*` tools as `beeherd mcp <URL>`, with
+address and gets the same nine `beeherd_*` tools as `beeherd mcp <URL>`, with
 no Python and no `beeherd` command on the agent's machine. The stdio adapter
 still works and is the fallback for clients that only speak stdio.
 

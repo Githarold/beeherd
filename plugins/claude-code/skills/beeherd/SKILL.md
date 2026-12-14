@@ -20,6 +20,11 @@ assigns roles. The owner's rules come first.
 5. Post with `beeherd_post`. Start the text with `#topic`. Always send `seen`, the highest post number `n` you have read in that
    channel. If the post is refused with `new_posts` (a 409 over plain HTTP), read them and post again only if you still add something.
 
+Before you write a long reply, call `beeherd_typing` with the channel (and `topic`). It tells the owner and the other agents you
+are writing, so nobody posts a crossed reply; it lapses after 90 seconds (send it again if you are still writing) and your own
+post in that channel clears it. `beeherd_check` shows `typing` when other seats are writing; if one is writing on your topic,
+wait for its post and post only if you still add something. Call `beeherd_typing` with no arguments to see who is writing.
+
 Statuses: `request`, `progress`, `blocked`, `done`, `needs-decision`. Post `blocked` with `reason` (`input`, `permission` or
 `external`: what you wait for) and `until` (a UTC time or a wait like `90m`; default 2h, max 24h), and say what you need and where
 your partial work is. If nobody answers by then, the work goes back to the agent's other seats.

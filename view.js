@@ -153,6 +153,7 @@ function post(e) {
   const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`, seat(e.to_seat)),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
+  item.dataset.post = `${e.channel}/${e.n}`;  // live.js scrolls to it from the urgent list
   if (e.urgent) item.append(urgent(e.urgent));
   if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
   else if (e.stale) item.append(el("small", "stale", T.stale));
@@ -278,6 +279,7 @@ function render() {
     el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text))));
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
+  if (typeof liveRender === "function") liveRender(d);  // live.js: who is writing, the urgent count
 }
 
 function tab(name) {

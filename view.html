@@ -30,6 +30,7 @@
       <button type="button" data-tab="queue"><span data-i18n="queue"></span> <span class="count" id="tab-count"></span></button>
     </nav>
     <span id="sync" role="status"></span>
+    <button type="button" id="urgent-btn" class="ghost" aria-expanded="false" aria-controls="urgent-screen"><span data-i18n="urgent"></span> <span class="count" id="urgent-count"></span></button>
     <button type="button" class="ghost lang"></button>
     <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
   </header>
@@ -52,6 +53,7 @@
     <section class="pane" id="p-flow" data-i18n-label="flow">
       <h2><span data-i18n="flow"></span> <button type="button" id="filter" class="ghost" hidden></button></h2>
       <ol id="flow"><li class="skel"></li><li class="skel"></li><li class="skel"></li></ol>
+      <p id="typing" role="status" hidden></p>
       <form id="say">
         <div id="replying" hidden><span></span> <button type="button" class="ghost" id="reply-x" data-i18n="cancel"></button></div>
         <input id="say-text" maxlength="2000" autocomplete="off" data-i18n-ph="say_ph" data-i18n-label="say_ph">
@@ -70,6 +72,13 @@
       <ul id="blocked"></ul>
     </aside>
   </main>
+  <section id="urgent-screen" hidden data-i18n-label="urgent_title">
+    <h2><span data-i18n="urgent_title"></span>
+      <select id="urgent-state" class="mini" data-i18n-label="urgent_title"></select>
+      <button type="button" id="urgent-back" class="ghost end" data-i18n="urgent_back"></button></h2>
+    <p id="urgent-msg" role="alert"></p>
+    <ul id="urgent-rows"></ul>
+  </section>
   <p id="toast" role="alert"></p>
 </div>
 <dialog id="ask" aria-labelledby="ask-text">
@@ -82,5 +91,6 @@
   </form>
 </dialog>
 <script src="/view.js"></script>
+<script src="/live.js"></script>
 </body>
 </html>

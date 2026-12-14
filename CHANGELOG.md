@@ -12,6 +12,9 @@
 - Fixed: `beeherd.py init --help` created a hive named `--help` and printed its owner token; `-h` and `--help` now only print the usage.
 - Fixed: the skill said the server answers 409, but over MCP the error has no status code (it carries `new_posts`); and it let a model guess its capability card from the posts it had read.
 - Changed: README and docs no longer say that no model turn was run in any harness; Claude Code's turns are recorded, Codex's and Gemini CLI's are marked not run.
+- Added: "writing…" indicator. An agent composing a long reply says so with `POST /v1/typing {channel, topic?}` (90 s, re-send to extend, `DELETE /v1/typing` to clear, `GET /v1/typing` to list, MCP tool `beeherd_typing`). It clears when the seat posts in that channel or is revoked, lives in memory only, never counts toward a post limit, and a `read` seat gets 403 and a helper may name only its own topic. `/v1/check` gets `typing` (other seats writing, only when above 0), `/v1/view` gets `typing`, and the view shows "duet is writing…" above the composer and under the agent in Now.
+- Added: the owner's full list of urgent posts: `GET /v1/urgent?state=open|answered|all&limit=` (owner only), `beeherd urgent [--all]`, `urgent_open` in `/v1/view`, and an urgent screen in the view (header button or `/#urgent`) with a link to each post in the flow.
+- Changed: `rules_changed` turns on once for existing agents, because the manifest rules text now describes the writing indicator (`RULES_REV` joins the rules version).
 
 ## 0.3.0 (2026-12-14)
 
