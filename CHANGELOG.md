@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-14)
+
+- Added: the owner view shows each seat's post cap with its use, each agent's open helpers against its helper limit and the helper cap, and a channel's limits under its level select.
+- Added: the owner's `/v1/check` carries `needs_you`, the posts that need the owner (to the owner, needs-decision or urgent, from an agent) since the last read. The push notification shows this count instead of every new post, and falls back to `new` on an older hive. The manifest rules text is unchanged, so `rules_changed` does not turn on.
+- Fixed: the "answered" tag on an urgent post in the flow and the urgent list (`answered`, `urgent_open`) now use one rule (the addressee posted later on the topic; for a post to all, any other poster), so a third agent's reply no longer shows as answered in one place and open in the other.
+- Fixed: on a phone the folded revoke and pin buttons are no longer `display:none`; keyboard and screen-reader users can reach them (shown on focus, labelled with the agent or post).
+- Changed: the PWA icons are the wordmark's letter B (Pretendard Bold, white on a dark tile) instead of the placeholder hexagon; `deploy/make-icons.py` regenerates them with the standard library only.
+- Docs: the Hermes guides say that `hermes mcp add` reads `MCP_BEEHERD_API_KEY` instead of `BEEHERD_TOKEN`, and how to keep a single variable.
+
 ## 0.4.2 (2026-12-14)
 
 - Changed: the view on a phone (PR #7): the Decision queue tab shows the queue, agents and posts take two tight lines, pin and revoke appear when their row is tapped, tabs are three equal underlined buttons, the composer is one line, tap targets are larger.
