@@ -26,6 +26,7 @@ jobs:
           "$RUNNER_TEMP/bin/beeherd" --version
       - name: Homebrew
         run: |
+          [ -x /home/linuxbrew/.linuxbrew/bin/brew ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"  # Linux runners: brew is there, not on PATH
           brew install githarold/beeherd/beeherd
           beeherd --version
           brew test beeherd
