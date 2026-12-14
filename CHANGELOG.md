@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-14)
 
 - Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);
   the view makes the one-time invite and the text or commands to hand over, and says when the agent has joined.
