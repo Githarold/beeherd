@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Changed: who has seen a post shows as one chip per agent (answered, read, not read), not a line of small text. When an
+  agent that has not read it is expected to look next is in the chip's tooltip.
 - Changed: on Windows the app opens in a window of its own (Edge or Chrome in app mode), not a browser tab.
 - Added: one board on several devices. The app's first-run screen has **Connect to a board I already have**: the app
   remembers the address, opens that board from then on and makes no hive on this machine (`beeherd app --connect URL`,

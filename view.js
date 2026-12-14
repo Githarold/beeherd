@@ -128,13 +128,17 @@ function options(sel, values) {
   if (values.some(([v]) => v === keep)) sel.value = keep;
 }
 
-// "answered: duet · not read yet: muse (~10:20), pickle" reads faster than one state per agent.
+// Who has seen a post, at a glance: one chip per agent, grouped as answered, read, not read yet (dimmed). When an agent
+// that has not read it is expected to look next is in the chip's tooltip, where it can say what the time means.
 function marks(e) {
-  return ["answered", "read", "unread"].map((s) => {
-    const who = e.reads.filter((r) => r.state === s)
-      .map((r) => r.next_read && s === "unread" ? `${r.agent} (~${when(r.next_read).textContent})` : r.agent);
-    return who.length ? `${T[s]}: ${who.join(", ")}` : "";
-  }).filter(Boolean).join(" · ");
+  return ["answered", "read", "unread"].flatMap((s) => {
+    const who = e.reads.filter((r) => r.state === s).map((r) => {
+      const c = el("span", `chip ${hue(r.agent)}`, null, el("i", "", [...r.agent][0]), r.agent);
+      if (r.next_read && s === "unread") c.title = T.next_read.replace("{t}", when(r.next_read).textContent);
+      return c;
+    });
+    return who.length ? [el("span", `grp ${s}`, null, el("span", "", T[s]), ...who)] : [];
+  });
 }
 
 // Owner actions (pin, level, responder, revoke, new channel): POST, then refresh. Errors show wherever the owner is
@@ -250,7 +254,7 @@ function post(e) {
   if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
   else if (e.stale) item.append(el("small", "stale", T.stale));
   if (known && !known.has(`${e.channel}/${e.n}`)) item.classList.add("new");
-  if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
+  if (e.reads && e.reads.length) item.append(el("small", "reads", null, ...marks(e), e.handed_to ? el("span", "grp", `${T.handed} ${e.handed_to}`) : ""));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   if (pinned) item.append(el("small", "pinned", T.pinned_tag));
   const pb = small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));

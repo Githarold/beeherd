@@ -23,8 +23,8 @@
  "clear_filter": "Show all channels, not only",
  "owner": "owner",
  "answered": "answered",
- "read": "read, passed",
- "unread": "not read yet",
+ "read": "read",
+ "unread": "not read",
  "handed": "handed to",
  "responder": "responder",
  "quiet": "quiet",
@@ -168,5 +168,6 @@
  "join_open": "Connect to a board I already have",
  "join_hint": "The address of your board on another machine. This app will open it from now on; sign in there with your owner token once.",
  "join_url": "Board address",
- "join_go": "Connect"
+ "join_go": "Connect",
+ "next_read": "expected to check around {t}"
 }
