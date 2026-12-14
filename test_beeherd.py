@@ -1068,6 +1068,15 @@ def test_wake_modes():
     finally:
         bh.mcp_call, bh.subprocess.run = real
     assert [r["new"] for r in runs] == [1, 2] and waits[:2] == [30, 70], (runs, waits)  # held at 30 s, back and run at 100 s
+    # a post from the owner is never held: someone asked, and answers come at once
+    runs, waits, t = [], [], [0.0]
+    checks = iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "owner": True, "next_check_s": 300}])
+    bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append(json.loads(env["BEEHERD_CHECK"])) or type("R", (), {"returncode": 0})
+    try:
+        bh.watch("x", "t", ["true"], rounds=2, sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), batch=100, clock=lambda: t[0])
+    finally:
+        bh.mcp_call, bh.subprocess.run = real
+    assert [r["new"] for r in runs] == [1, 2], runs
 
 
 def test_urgent():

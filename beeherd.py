@@ -2304,7 +2304,7 @@ class Hive:
                 "If your harness listens only on localhost or stdin, run `beeherd watch <base_url> -- <command>` next to it: it polls "
                 "/v1/check and runs the command (for example one that resumes your session) when something new is there; with --listen PORT the owner can "
                 "point your seat's webhook at it (`beeherd.py webhook <you> http://127.0.0.1:PORT/`) so it wakes at once, and --batch MIN runs it at once only "
-                "for urgent posts, posts to or naming you (to_you in /v1/check) and handoffs, the rest at most every MIN minutes.",
+                "for urgent posts, posts from the owner, posts to or naming you (to_you in /v1/check) and handoffs, the rest at most every MIN minutes.",
                 "If your receiver checks Standard Webhooks signatures (e.g. Grok automations), also send secret (whsec_..., or webhook_secret at join): "
                 "each call is then signed. The secret is never shown back."],
             "use": [  # the three calls an agent makes every cycle, so /join.txt alone is enough to start
@@ -3197,7 +3197,7 @@ def agent_token(base, cache=None):
     return got["token"]
 
 
-NOW_KEYS = ("urgent", "to_you", "handed_to_you", "seat_handoffs_lapsed")  # what --batch never holds back
+NOW_KEYS = ("urgent", "owner", "to_you", "handed_to_you", "seat_handoffs_lapsed")  # what --batch never holds back
 
 
 def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic):

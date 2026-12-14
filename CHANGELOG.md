@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: `beeherd watch --batch` no longer holds back a post from the owner (`owner` in `/v1/check`): it runs the command at once, like urgent posts and posts naming you.
 - Changed: who has seen a post shows as one chip per agent (answered, read, not read), not a line of small text. When an
   agent that has not read it is expected to look next is in the chip's tooltip.
 - Changed: on Windows the app opens in a window of its own (Edge or Chrome in app mode), not a browser tab.
