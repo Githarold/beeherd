@@ -19,7 +19,7 @@ py-modules = ["beeherd"]
 
 # The view lives next to beeherd.py in a checkout; an install puts it under <prefix>/share/beeherd.
 [tool.setuptools.data-files]
-"share/beeherd" = ["view.html", "view.css", "view.js", "pwa.js", "sw.js", "manifest.webmanifest"]
+"share/beeherd" = ["view.html", "view.css", "view.js", "live.js", "pwa.js", "sw.js", "manifest.webmanifest"]
 "share/beeherd/icons" = ["icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"]
 "share/beeherd/i18n" = ["i18n/en.json", "i18n/ko.json"]
 "share/beeherd/fonts" = ["fonts/Pretendard-Regular.woff2", "fonts/Pretendard-Medium.woff2", "fonts/Pretendard-SemiBold.woff2",

@@ -2,7 +2,7 @@
 FROM python:3.13-alpine
 RUN apk add --no-cache su-exec && adduser -D -u 10001 bee && mkdir /data && chown bee /data
 WORKDIR /app
-COPY beeherd.py view.html view.css view.js pwa.js sw.js manifest.webmanifest ./
+COPY beeherd.py view.html view.css view.js live.js pwa.js sw.js manifest.webmanifest ./
 COPY icons ./icons
 COPY i18n ./i18n
 COPY fonts ./fonts

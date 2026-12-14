@@ -1895,6 +1895,19 @@ def test_push_on_owner_post():
     assert len(sent) == n + 1  # urgent counts as needing the owner
 
 
+def test_packaging_lists_every_served_file():
+    """live.js was once served but missing from the wheel, the Dockerfile and the binary: every STATIC file must be listed in all three."""
+    app = Path(bh.__file__).parent
+    texts = {n: (app / n).read_text(encoding="utf-8") for n in ("pyproject.toml", "Dockerfile", "deploy/build-binary.sh")}
+    for url, (f, _) in bh.STATIC.items():
+        if f.startswith("fonts/"):
+            continue  # the fonts are copied as a folder; their names are listed in pyproject.toml only
+        for n, text in texts.items():
+            assert (f if "/" not in f else f.split("/")[0]) in text, (f, n)
+    for w in ("Regular", "Medium", "SemiBold", "Bold"):
+        assert f"Pretendard-{w}.woff2" in texts["pyproject.toml"]
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
