@@ -26,6 +26,54 @@ function el(tag, cls, text, ...kids) {
   return e;
 }
 
+// Post bodies as a small Markdown: paragraphs with their line breaks, lists, quotes, code, bold and links.
+// Built node by node from text, never as HTML, so a post cannot inject markup; links go to http(s) only.
+const INLINE = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]'"])/g;
+function inline(s) {
+  const out = []; let at = 0;
+  for (const m of s.matchAll(INLINE)) {
+    out.push(s.slice(at, m.index)); at = m.index + m[0].length;
+    if (m[1]) out.push(el("code", "", m[1]));
+    else if (m[2]) out.push(el("strong", "", null, ...inline(m[2])));
+    else { const a = el("a", "", m[3] || m[5]); a.href = m[4] || m[5]; a.target = "_blank"; a.rel = "noopener noreferrer"; out.push(a); }
+  }
+  return [...out, s.slice(at)];
+}
+// The server keeps a post as one line, so an agent's line breaks arrive as spaces. Put back the ones that are safe to
+// guess: ``` fences, "## headings", a run of "1. 2. 3." counted in order, and "- " bullets when there are two or more.
+// shortcut: a guess, so prose like "a - b - c" turns into a list; drop this once the server keeps line breaks.
+function unflatten(s) {
+  if (s.includes("\n")) return s;
+  return s.split(/```(?:\w* )?(.*?) ?```/).map((part, i) => {
+    if (i % 2) return `\n\`\`\`\n${part}\n\`\`\`\n`;
+    part = ` ${part}`.replace(/ (#{2,6} )/g, "\n$1");
+    const marks = [];
+    for (let k = 1, at = 0; (at = part.indexOf(` ${k}. `, at)) >= 0; k++) marks.push(at++);
+    if (marks.length > 1) for (const at of marks.reverse()) part = `${part.slice(0, at)}\n${part.slice(at + 1)}`;
+    return (part.match(/ - (?=\S)/g) || []).length > 1 ? part.replace(/ - (?=\S)/g, "\n- ") : part;
+  }).join("").trim();
+}
+function md(text) {
+  const box = el("div", "md"); let open = null, code = null;  // open: the paragraph, list or quote the next line may continue
+  for (const line of unflatten(String(text ?? "")).split("\n")) {
+    if (/^\s*```/.test(line)) { code = code ? null : box.appendChild(el("pre")); open = null; continue; }
+    if (code) { code.append(`${code.textContent ? "\n" : ""}${line}`); continue; }
+    const m = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)/.exec(line), q = /^\s*>\s?(.*)/.exec(line), h = /^\s*#{1,6}\s+(.*)/.exec(line);
+    if (!line.trim()) open = null;
+    else if (m) {
+      // div with list roles, not ul/li: the rows of the flow and the queue are li, and their styles must not reach in here
+      if (!open || open.className !== "list") { open = box.appendChild(el("div", "list")); open.role = "list"; }
+      const item = open.appendChild(el("div", "", null, ...inline(m[3])));
+      item.role = "listitem"; item.dataset.mark = m[1] ? "•" : `${m[2]}.`;
+    } else if (q || !h) {
+      const tag = q ? "BLOCKQUOTE" : "P";
+      if (open && open.tagName === tag) open.append(el("br")); else open = box.appendChild(el(tag));
+      open.append(...inline(q ? q[1] : line));
+    } else { box.append(el("p", "h", null, ...inline(h[1]))); open = null; }
+  }
+  return box;
+}
+
 async function loadText() {
   T = await (await fetch(`/i18n/${lang}.json`)).json();
   document.documentElement.lang = lang;
@@ -192,7 +240,7 @@ function post(e) {
   const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
   const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`, seat(e.to_seat)),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
-  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, el("p", "", e.text));
+  const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, md(e.text));
   item.dataset.post = `${e.channel}/${e.n}`;  // live.js scrolls to it from the urgent list
   if (e.urgent) item.append(urgent(e.urgent));
   if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
@@ -310,14 +358,14 @@ function render() {
     const b = el("button", "", T.reply);
     b.type = "button";
     b.onclick = () => reply(e);
-    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text), b);
+    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), md(e.text), b);
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
   // Blocked: taken, but waiting on someone. It stays listed until anyone posts on that topic again.
   $("blocked-title").hidden = !(d.blocked || []).length;
   $("blocked").replaceChildren(...(d.blocked || []).map((e) => el("li", "", null,
-    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text))));
+    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), md(e.text))));
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
   if (typeof liveRender === "function") liveRender(d);  // live.js: who is writing, the urgent count
