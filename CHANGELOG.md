@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (2026-12-14)
+
+- Changed: the view on a phone (PR #7): the Decision queue tab shows the queue, agents and posts take two tight lines, pin and revoke appear when their row is tapped, tabs are three equal underlined buttons, the composer is one line, tap targets are larger.
+- Fixed: on a phone the channel level ("balanced") no longer runs into the Settings button.
+
 ## 0.4.1 (2026-12-14)
 
 - Changed: the view has a new design (neutral greys, a centred conversation, the owner's words as bubbles), a theme button (system, light, dark; kept in the browser), and new demo films and a still in the README (PR #6). The PWA colours follow the new background.

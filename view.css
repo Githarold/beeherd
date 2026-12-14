@@ -273,7 +273,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   .seats { margin: 4px 0 2px 11px; }
   .seats li { padding: 1px 0; }
   #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
-  #channels > li > button:first-child .end { margin-right: 44px; }
+  #channels > li > button:first-child .end { margin-right: 72px; }
   #channels > li > button.mini { top: 4px; right: 8px; }
   .pin { margin: 0 16px 6px 28px; }
 
