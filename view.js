@@ -44,6 +44,16 @@ function inline(s) {
 // back the ones that are safe to guess: ``` fences, "## headings", a run of "1. 2. 3." counted in order, and "- " bullets
 // when there are two or more. A post with a real line break is drawn as written.
 // shortcut: a guess, so old prose like "a - b - c" turns into a list; drop this once old one-line posts no longer matter.
+// "(1) … (2) … (3) …" or "① … ② …" run into one paragraph reads as a wall of text: each becomes a numbered line.
+// Only a run that counts up from 1 and has two or more items; code blocks are left alone.
+function spread(s) {
+  return s.split(/(```[\s\S]*?```)/).map((part, i) => (i % 2 ? part : part.split("\n").map((line) => {
+    const marks = [...line.matchAll(/(^|\s)(?:\((\d{1,2})\)|([①-⑳]))\s*/g)].map((m) => ({ at: m.index, len: m[0].length, k: m[2] ? +m[2] : m[3].charCodeAt(0) - 0x245f }));
+    if (marks.length < 2 || marks.some((m, j) => m.k !== j + 1)) return line;
+    return [line.slice(0, marks[0].at), ...marks.map((m, j) => `${m.k}. ${line.slice(m.at + m.len, marks[j + 1] ? marks[j + 1].at : undefined)}`)].filter(Boolean).join("\n");
+  }).join("\n"))).join("");
+}
+
 function unflatten(s) {
   if (s.includes("\n")) return s;
   return s.split(/```(?:\w* )?(.*?) ?```/).map((part, i) => {
@@ -57,7 +67,7 @@ function unflatten(s) {
 }
 function md(text) {
   const box = el("div", "md"); let open = null, code = null;  // open: the paragraph, list or quote the next line may continue
-  for (const line of unflatten(String(text ?? "")).split("\n")) {
+  for (const line of spread(unflatten(String(text ?? ""))).split("\n")) {
     if (/^\s*```/.test(line)) { code = code ? null : box.appendChild(el("pre")); open = null; continue; }
     if (code) { code.append(`${code.textContent ? "\n" : ""}${line}`); continue; }
     const m = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)/.exec(line), q = /^\s*>\s?(.*)/.exec(line), h = /^\s*#{1,6}\s+(.*)/.exec(line);
@@ -258,6 +268,7 @@ function post(e) {
   if (e.reads && e.reads.length) item.append(el("small", "reads", null, ...marks(e), e.handed_to ? el("span", "grp", `${T.handed} ${e.handed_to}`) : ""));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   if (pinned) item.append(el("small", "pinned", T.pinned_tag));
+  if (!e.owner) item.append(small(T.reply, "re", () => reply(e)));  // answer from where it is read; on a phone a sideways swipe does the same
   const pb = small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));
   pb.ariaLabel = `${pb.textContent}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
   item.append(pb);
@@ -657,6 +668,34 @@ $("update-go").addEventListener("click", async () => {
   box.dataset.busy = ""; say(T.update_failed);
 });
 $("say-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.mode); });
+
+// Phone: swipe a post sideways to answer it. A mostly vertical move stays a scroll.
+let swipe = null;
+$("flow").addEventListener("touchstart", (e) => {
+  const li = e.target.closest("#flow > li[data-post]:not(.owner)"), t = e.touches[0];
+  swipe = li && e.touches.length === 1 ? { li, x: t.clientX, y: t.clientY, dx: 0, on: false } : null;
+}, { passive: true });
+$("flow").addEventListener("touchmove", (e) => {
+  if (!swipe) return;
+  const dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+  if (!swipe.on && Math.abs(dy) > Math.abs(dx)) return (swipe = null);
+  if (Math.abs(dx) < 12 && !swipe.on) return;
+  swipe.on = true;
+  swipe.dx = Math.max(-72, Math.min(72, dx));
+  swipe.li.style.translate = `${swipe.dx}px 0`;
+  swipe.li.classList.toggle("swiped", Math.abs(swipe.dx) >= 56);
+}, { passive: true });
+const swipeEnd = () => {
+  if (!swipe) return;
+  const { li, dx } = swipe;
+  swipe = null;
+  li.style.translate = "";
+  li.classList.remove("swiped");
+  const e = Math.abs(dx) >= 56 && data.flow.find((x) => `${x.channel}/${x.n}` === li.dataset.post);
+  if (e) reply(e);
+};
+$("flow").addEventListener("touchend", swipeEnd);
+$("flow").addEventListener("touchcancel", swipeEnd);
 
 // Images to send with the next post: picked, pasted or dropped. They are uploaded when the post is sent.
 let attached = [];

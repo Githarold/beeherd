@@ -150,6 +150,9 @@ select.mini { font-size: 12px; }
   #flow li { position: relative; }
   #flow li > button.mini { position: absolute; right: 12px; top: -10px; box-shadow: var(--lift); }
   #flow li.owner > button.mini { right: auto; left: 12px; }
+  #flow > li:first-child { margin-top: 12px; }  /* room for its buttons, which sit on the top edge */
+  #flow li > button.mini.re { min-width: 48px; color: var(--fg); }
+  #flow li > button.mini.re + button.mini { right: 66px; }  /* pin sits left of Reply, whose label is short in both languages */
   #now > li > button.mini { position: absolute; right: 12px; bottom: 6px; margin: 0; }
   #now > li:has(.seats) { padding-bottom: 28px; }
   button.mini { opacity: 0; }
@@ -185,6 +188,8 @@ select.mini { font-size: 12px; }
 #flow li > * { grid-column: 2; }
 #flow li > .av { grid-column: 1; grid-row: 1 / span 2; align-self: start; width: 28px; height: 28px; border-radius: 9px; font-size: 12px; }
 #flow li:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+#flow > li { transition: translate .18s var(--ease); }
+#flow > li.swiped { background: var(--hover); }
 #flow li.new, #queue li.new { animation: arrive .5s var(--ease) both; }
 @keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 13px; }
