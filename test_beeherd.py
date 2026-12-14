@@ -1171,6 +1171,8 @@ def test_watch_failure_and_lively():
     assert sorted(woke) == ["https://d.example/w", "https://h.example/w"], woke
     woke.clear(); h.post("pickle", "general", "hermes", "request", "#b again")
     assert woke == ["https://h.example/w"], woke
+    woke.clear(); h.post("pickle", "ideas", "hermes", "done", "#a settled")  # a finished answer wakes only who it names, but stays in everyone's inbox
+    assert woke == ["https://h.example/w"] and any(e["text"] == "#a settled" for e in h.inbox("duet")), woke
 
 
 def test_catchup_and_choices():
