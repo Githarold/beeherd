@@ -915,6 +915,12 @@ def test_remote_mcp():
         assert tool("beeherd_rules")[1]["base_url"] == base
         err, r = tool("beeherd_post", channel="general", to="nobody", status="done", text="x")
         assert err and "unknown recipient" in r["error"]  # REST's own error text, readable by the model
+        agent(h, "pickle"); agent(h, "hermes")
+        err, r = tool("beeherd_post", channel="general", to=["pickle", "hermes"], status="request", text="#lunch both of you")  # a list of recipients
+        assert not err and h.entries("general")[-1]["recipients"] == ["pickle", "hermes"]
+        assert tool("beeherd_read", channel="general", limit=1)[1]["posts"][0]["also"] == ["hermes"]
+        err, r = tool("beeherd_post", channel="general", to=["pickle", "all"], status="request", text="x")
+        assert err and "to:" in r["error"]
         assert tool("beeherd_nope")[0]
         # notifications and stray responses: 202, no body
         for m in ({"jsonrpc": "2.0", "method": "notifications/initialized"}, {"jsonrpc": "2.0", "id": 5, "result": {}}):
@@ -1091,6 +1097,73 @@ def test_wake_modes():
     assert [n for _, n in runs] == [1, 2, 4], runs  # 3 is held (two runs this hour), 4 is the owner's, 5 is held too
     assert shown == ["working on BeeHerd posts", None] * 3, shown
     assert waits[2] == 30 and all(w <= 3600 for w in waits)
+
+
+def test_several_recipients():
+    """docs/recipients.md: `to` may be a list; the first is `to`, the rest are `also`, stored as a tag and counted as mentions."""
+    h, t = clocked(); agent(h, "hermes")
+    r = h.post("owner", "general", ["pickle", "hermes"], "request", "#trip who can book?")
+    assert r["line"].endswith("| #trip who can book? [also hermes]"), r
+    e = h.entries("general")[0]
+    assert (e["to"], e["also"], e["recipients"], e["text"]) == ("pickle", ["hermes"], ["pickle", "hermes"], "#trip who can book?")
+    assert e["mentions"] == ["hermes"] and e["topic"] == "trip"
+    for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # inbox and /v1/check: every recipient has it, nobody else
+        assert len(h.inbox(who)) == mine and h.check(who)["new"] == mine and h.check(who).get("to_you", 0) == mine, who
+    # a post from the first recipient does not answer for the other: any recipient's does (urgent/answered use one rule)
+    assert bh.answers(e, dict(channel="general", topic="trip", **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topic="trip", **{"from": "duet"}))
+    # one name in a list is just that name; bad lists are refused and write nothing
+    assert h.post("owner", "general", ["pickle"], "request", "one")["line"].split(" | ")[1].endswith("→ pickle")
+    for bad in ([], ["all"], ["pickle", "pickle"], ["pickle", "nobody"], ["pickle/dev"], ["owner", "x"] * 5, [1], ["pickle", "duet"]):  # the last: the sender among the recipients
+        before = len(h.entries("general"))
+        raises(400, h.post, "duet", "general", bad, "request", "x")
+        assert len(h.entries("general")) == before, bad
+    raises(400, h.post, "owner", "general", "pickle", "request", "sneaky [also hermes]")  # the tag is the server's
+    # a webhook wakes every recipient once; text and the other tags still work with it
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"pickle": "https://p.example/w", "hermes": "https://h.example/w", "duet": "https://d.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []
+    h.wake = lambda urls: woke.extend(urls)
+    h.post("owner", "general", ["pickle", "hermes"], "request", "#trip again")
+    assert sorted(u for u, _ in woke) == ["https://h.example/w", "https://p.example/w"], woke
+    r = h.post("duet", "general", ["pickle", "hermes"], "blocked", "#trip waiting", reason="input", until="2h")
+    e = h.entries("general")[-1]
+    assert e["also"] == ["hermes"] and e["blocked"]["reason"] == "input" and e["text"] == "#trip waiting"
+
+
+def test_watch_failure_and_lively():
+    """A failed or timed-out wake command shows on the board for an hour; a lively channel's posts reach every agent, whoever they are for."""
+    shown, news = [], iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "to_you": 1, "next_check_s": 30}, {"new": 3, "to_you": 1, "next_check_s": 30}])
+    real, realdo = (bh.mcp_call, bh.set_doing), bh.set_doing
+    bh.mcp_call = lambda *a: (True, json.dumps(next(news)))
+    bh.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
+    try:
+        bh.watch("x", "t", ["sh", "-c", "exit 3"], rounds=1, sleep=lambda s: None)
+        bh.watch("x", "t", ["sleep", "5"], rounds=1, sleep=lambda s: None, timeout=0.01)  # 0.6 s
+        bh.watch("x", "t", ["true"], rounds=1, sleep=lambda s: None)
+    finally:
+        bh.mcp_call, bh.set_doing = real
+    assert shown == [("working on BeeHerd posts", 25), ("last wake failed (exit 3)", 60), ("working on BeeHerd posts", 25),
+                     ("last wake failed (timeout)", 60), ("working on BeeHerd posts", 25), (None, 25)], shown
+    h, t = clocked(); agent(h, "hermes")
+    h.post("owner", "ideas", "pickle", "request", "#a for pickle only")  # ideas does not exist yet: the owner opens it
+    h.set_level("ideas", "lively")
+    h.post("pickle", "ideas", "hermes", "request", "#a pickle to hermes")
+    h.set_level("general", "balanced")
+    h.post("pickle", "general", "hermes", "request", "#b pickle to hermes, balanced")
+    got = lambda who, ch: [e["text"] for e in h.inbox(who) if e["channel"] == ch]
+    assert got("duet", "ideas") == ["#a for pickle only", "#a pickle to hermes"] and got("duet", "general") == []  # lively: everything; balanced: only what is for you
+    assert h.check("duet")["new"] == 2 and h.check("duet").get("to_you", 0) == 0 and got("pickle", "ideas") == ["#a for pickle only"]  # never your own posts
+    # a post in a lively channel wakes every other agent
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://d.example/w", "hermes": "https://h.example/w", "pickle": "https://p.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []
+    h.wake = lambda urls: woke.extend(u for u, _ in urls)
+    h.post("pickle", "ideas", "hermes", "request", "#a again")
+    assert sorted(woke) == ["https://d.example/w", "https://h.example/w"], woke
+    woke.clear(); h.post("pickle", "general", "hermes", "request", "#b again")
+    assert woke == ["https://h.example/w"], woke
 
 
 def test_urgent():
