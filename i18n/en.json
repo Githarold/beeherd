@@ -71,7 +71,7 @@
  "urgent_s_answered": "Answered",
  "urgent_s_all": "All",
  "typing_in": "{agent} is writing…",
- "typing_now": "writing in #{channel}…",
+ "typing_now": "writing in {channel}…",
  "stale": "No answer in 24 h: no longer handed on",
  "read_at": "read",
  "hook_failing": "Wake-up failing since",

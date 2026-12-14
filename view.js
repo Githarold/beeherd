@@ -278,7 +278,7 @@ const sentTo = (e) => (e.recipients || [e.to]).map((t) => (t === "all" ? T.every
 function post(e) {
   const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
   const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${sentTo(e)}`, seat(e.to_seat)),
-    el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
+    el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", e.channel), when(e.time));
   const body = md(e.text);
   linkTopics(body, e);
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, body);
@@ -292,7 +292,7 @@ function post(e) {
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   if (pinned) item.append(el("small", "pinned", T.pinned_tag));
   const pb = drawn("pin", pinned ? T.unpin : T.pin, pinned ? "on" : "", () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));
-  pb.ariaLabel = `${pb.title}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
+  pb.ariaLabel = `${pb.title}: ${e.from} ${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
   // Reply: answer from where it is read; on a phone a sideways swipe does the same.
   item.append(el("div", "acts", null, pb, e.owner ? "" : drawn("reply", T.reply, "re", () => reply(e))));
   return item;
@@ -339,16 +339,16 @@ function exempt(c) {
 function channel(c) {
   const d = data, open = openCh.has(c.name);
   // One line per channel, as in any chat sidebar; its limits and responder are in its settings.
-  const b = el("button", "", null, el("span", "hash", "#"), el("span", "name", c.name), el("span", "end", T[c.level] || c.level));
+  const b = el("button", "", null, el("span", "name", c.name), el("span", "end", T[c.level] || c.level));
   b.type = "button";
   b.ariaPressed = String(filter === c.name);
   b.onclick = () => setFilter(c.name);
   const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
   gear.ariaExpanded = String(open);
-  const set = open ? el("div", "set", null, field(T.level, pick(levelOpts(), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
+  const set = open ? el("div", "set", null, field(T.level, pick(levelOpts(), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} ${c.name}`)),
     el("small", "lim", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),  // the numbers of the level just chosen
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
-      (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
+      (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} ${c.name}`)),
     ...(Array.isArray(c.exempt_topics) ? [exempt(c)] : [])) : "";
   const pins = (c.pinned || []).map((p) => el("div", "pin", null, el("span", "", `${p.from}: ${p.text}`),
     small(T.unpin, () => act(chan(c.name, "pins"), { n: p.n, pin: false }))));
@@ -423,7 +423,7 @@ function replying(e) {
   if (!e) return;
   const queued = !!data && data.queue.some((q) => q.channel === e.channel && q.n === e.n);
   $("replying-who").replaceChildren(face(e.from), el("span", "", (queued ? T.asks : T.replying_to).replace("{agent}", e.from).replace("{topic}", `#${e.topic}`)),
-    ...(queued ? [el("span", "ch", `#${e.topic}`)] : []), ...(e.urgent ? [dueChip(e.urgent)] : []));
+    ...(queued ? [el("span", "topic", `#${e.topic}`)] : []), ...(e.urgent ? [dueChip(e.urgent)] : []));
   $("replying-text").textContent = gist(e);
   $("reply-settle").hidden = !queued;
   // The asker's own options (docs/catchup.md): one press answers. Typing another answer stays possible.
@@ -475,7 +475,7 @@ function state(a, short) {
   if (doing) return el("span", "st on", doing.text);
   if (typing.length) return el("span", "st on", typing.map((r) => T.typing_now.replace("{channel}", r.channel)).join(" · "));
   if (short) return el("span", "st", a.agent);
-  return a.last ? el("span", "st", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
+  return a.last ? el("span", "st", null, `${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
 }
 
 // An agent in the left bar: its name and one line. Its card, seats, helpers and the revoke button open under it.
@@ -485,7 +485,7 @@ function agent(a) {
   b.type = "button"; b.ariaExpanded = String(open);
   b.onclick = () => { openAg[open ? "delete" : "add"](a.agent); render(); };
   return el("li", open ? "open" : "", null, b, ...(open ? [el("div", "more", null,
-    ...(a.last ? [el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time))] : []),
+    ...(a.last ? [el("span", "sub", null, `${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time))] : []),
     ...(a.card ? [card(a.card)] : []), ...helpers(a), ...seats(a), revokeAll(a))] : []));
 }
 
@@ -494,7 +494,7 @@ function render() {
   if (!d) return;
   if (!known && d.queue.length && !topic && !filter) tab("queue");  // a phone opens on what waits for the owner
   const first = !$("say-channel").options.length;
-  options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
+  options($("say-channel"), d.channels.map((c) => [c.name, c.name]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
   drawUpdate(d.update);
   drawInvite();
@@ -523,7 +523,7 @@ function render() {
     const last = es.at(-1), best = es.findLast((e) => e.status === "done" || e.status === "needs-decision") || last;
     const who = [...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4);
     return row({ topic: t, time: last.time }, last.status === "blocked" ? "bad" : last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
-      el("span", "stack", null, ...who.map(face)), el("span", "", `#${last.channel}`), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
+      el("span", "stack", null, ...who.map(face)), el("span", "ch", last.channel), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
   };
   // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
   // way to say "seen". When nothing is new, or on an older server, the latest topics.
@@ -536,7 +536,7 @@ function render() {
     if (es.length) return topicRow(c.topic, es, n);
     // no topic, or its posts are older than what the view holds: the channel and who wrote
     return row({ topic: c.topic, time: c.last_time }, "", c.topic === c.channel ? filter === c.channel : topic === c.topic, () => (c.topic === c.channel ? setFilter(c.channel) : setTopic(c.topic)), c.from.join(", "),
-      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), el("span", "", `#${c.channel}`), n);
+      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), el("span", "ch", c.channel), n);
   }) : moved.map(([t, es]) => topicRow(t, es))));
   $("topic-bar").hidden = !topic;
   $("topic-name").textContent = `#${topic}`;
@@ -546,16 +546,16 @@ function render() {
   drawNote();
   if (topic && shown.length) loadNote(shown[shown.length - 1]);
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", null,
-    el("b", "", topic || filter ? T.no_posts_in.replace("{channel}", `#${topic || filter}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
+    el("b", "", topic || filter ? T.no_posts_in.replace("{channel}", topic ? `#${topic}` : filter) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
   if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   $("filter").hidden = !filter;
-  $("filter").textContent = `#${filter} ×`;
-  $("filter").ariaLabel = `${T.clear_filter} #${filter}`;
+  $("filter").textContent = `${filter} ×`;
+  $("filter").ariaLabel = `${T.clear_filter} ${filter}`;
 
   $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
   document.title = `${d.queue.length ? `(${d.queue.length}) ` : ""}BeeHerd`;  // a waiting decision shows on the browser tab too
   // A decision is a row; pressing it opens its thread in the middle with the answer ready. Settling it without a reply is there too.
-  const same = (a, b) => !!a && a.channel === b.channel && a.n === b.n, meta = (e) => [face(e.from), el("span", "", `#${e.channel}`)];
+  const same = (a, b) => !!a && a.channel === b.channel && a.n === b.n, meta = (e) => [face(e.from), el("span", "ch", e.channel)];
   $("queue").replaceChildren(...d.queue.map((e) => {
     const item = row(e, "you", same(answering, e), () => openPost(e, true), `${e.from} · ${gist(e)}`, ...meta(e),
       ...(e.urgent ? [dueChip(e.urgent)] : []), ...(e.files && e.files.length ? [el("span", "chip", T.images_n.replace("{n}", e.files.length))] : []));
@@ -886,7 +886,7 @@ $("say").addEventListener("submit", async (e) => {
   await refresh();
   // The answer only clears a decision when it is in the same channel and #topic: say so instead of leaving it there silently.
   if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
-    $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", `#${was.channel}`);
+    $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", was.channel);
 });
 // Add an agent: the owner names it and picks how it connects; the view makes the one-time invite and the text to hand over.
 let invite = null;  // {code, before}: the code is shown only while the dialog stays open
