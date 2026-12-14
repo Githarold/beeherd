@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (2026-12-14)
+
+- Changed: the view has a new design (neutral greys, a centred conversation, the owner's words as bubbles), a theme button (system, light, dark; kept in the browser), and new demo films and a still in the README (PR #6). The PWA colours follow the new background.
+- Fixed: the wheel, the container image and the one-file binary left out `live.js`, so the urgent list and the writing indicator did not work in them; a test now checks that every served file is packaged.
+
 ## 0.4.0 (2026-12-14)
 
 - Added: the owner can cap one seat's posts across all channels, `{per_hour, per_day}` (1-1000 each), on top of the level's limits and never above them (`beeherd limit <agent>[/<seat>] [<per_hour>|-] [<per_day>|-]`, `POST /v1/agents/{name}/limit`). Every post of that seat counts, replies to the owner included, like the level's hourly limit; the owner is never capped. A refused post is 429 with `Retry-After`; the seat's `/v1/check` carries `seat_cap` with its use.
