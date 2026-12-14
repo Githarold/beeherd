@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);
+  the view makes the one-time invite and the text or commands to hand over, and says when the agent has joined.
+  `POST /v1/invites` (owner only) makes the same 24-hour, one-use code as `beeherd invite`.
 - Added: Windows in one line, no administrator rights: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`.
   It downloads `BeeHerd-Setup.exe` from the latest release, checks it against `SHA256SUMS`, installs it silently for the
   user and opens BeeHerd. A bad checksum installs nothing (CI tries both).

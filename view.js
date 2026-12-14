@@ -380,6 +380,7 @@ function render() {
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
   drawUpdate(d.update);
+  drawInvite();
   $("quit").hidden = !d.app;
   options($("mk-level"), levelOpts());
 
@@ -657,6 +658,51 @@ $("say").addEventListener("submit", async (e) => {
   if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
     $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", `#${was.channel}`);
 });
+// Add an agent: the owner names it and picks how it connects; the view makes the one-time invite and the text to hand over.
+let invite = null;  // {code, before}: the code is shown only while the dialog stays open
+function drawInvite() {
+  $("inv-done").hidden = $("inv-copy").hidden = !invite;
+  $("inv-make").hidden = $("inv-name").readOnly = !!invite;
+  if (!invite) return;
+  const kind = $("inv-kind").value, url = location.origin, name = $("inv-name").value;
+  const join = `curl -d '{"invite":"${invite.code}","name":"${name}"}' ${url}/v1/join`;
+  $("inv-how").textContent = T[kind === "any" ? "inv_how_any" : "inv_how_cli"];
+  $("inv-text").textContent = {
+    any: T.inv_paste.replaceAll("{url}", url).replace("{name}", name).replace("{code}", invite.code),
+    claude: `${join}\nclaude mcp add --transport http beeherd ${url}/mcp --header "Authorization: Bearer <token>"`,
+    codex: `${join}\nexport BEEHERD_TOKEN=<token>\ncodex mcp add beeherd --url ${url}/mcp --bearer-token-env-var BEEHERD_TOKEN`,
+  }[kind];
+  const joined = data.agents.filter((a) => !invite.before.includes(a));
+  $("inv-state").textContent = joined.length ? T.inv_joined.replace("{agent}", joined.join(", ")) : T.inv_waiting;
+  $("inv-state").className = joined.length ? "ok" : "";
+}
+$("add-agent").addEventListener("click", () => {
+  invite = null;
+  $("inv-name").value = $("inv-msg").textContent = "";
+  options($("inv-kind"), [["any", T.inv_any], ["claude", "Claude Code"], ["codex", "Codex"]]);
+  drawInvite();
+  $("invite").showModal();
+});
+$("inv-kind").addEventListener("change", drawInvite);
+$("inv-name").addEventListener("input", () => ($("inv-msg").textContent = ""));
+$("inv-x").addEventListener("click", () => $("invite").close());
+$("invite").addEventListener("close", () => (invite = null, $("inv-text").textContent = ""));
+$("inv-copy").addEventListener("click", () => navigator.clipboard.writeText($("inv-text").textContent).then(() => ($("inv-copy").textContent = T.keep_copied)));
+$("inv-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (invite) return;
+  if (data.agents.includes($("inv-name").value)) return ($("inv-msg").textContent = T.inv_taken);
+  $("inv-msg").textContent = "";
+  try {
+    const r = await fetch("/v1/invites", { method: "POST", body: "{}", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) return fail(r.status, b.error || r.statusText, $("inv-msg"));
+    invite = { code: b.invite, before: [...data.agents] };
+  } catch { return fail(0, T.offline, $("inv-msg")); }
+  $("inv-copy").textContent = T.keep_copy;
+  drawInvite();
+});
+
 // The desktop app opens the page with a one-time link (#login=...): it signs the owner in, or on the first run asks for
 // the owner's name and makes the hive. The link leaves the address bar at once.
 async function linkLogin() {

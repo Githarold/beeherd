@@ -278,6 +278,18 @@ dialog { width: min(380px, calc(100vw - 32px)); padding: 20px; border: 1px solid
 dialog[open] { animation: open .18s var(--ease); }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
 dialog .row { justify-content: flex-end; padding-top: 20px; }
+#add-agent { margin: 6px 12px 0; font-size: 13px; }
+#invite { width: min(520px, calc(100vw - 32px)); }
+#inv-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#inv-form h2 { font-size: 16px; font-weight: 600; color: var(--fg); }
+#inv-form label { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; font-size: 12px; color: var(--mute); }
+#inv-name { width: 100%; }
+#inv-done { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#inv-done p { margin: 0; font-size: 13px; }
+#inv-done[hidden] { display: none; }
+#inv-text { margin: 0; padding: 10px 12px; max-height: 40dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--hover); border-radius: 8px; }
+#inv-state.ok { color: var(--accent); font-weight: 600; }
+#inv-form .row { padding-top: 4px; }
 
 /* Phone and narrow windows: one pane at a time, sized for a hand. Rare controls (pin, revoke) wait for a tap on their row,
    so a screen holds posts and agents, not buttons. */

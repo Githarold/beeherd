@@ -1511,6 +1511,21 @@ def http_api(h):
     return call
 
 
+def test_invite_over_api():
+    """The owner's view makes the invite the CLI makes; nobody else can; the code joins once."""
+    h, owner = fresh(); duet = agent(h, "duet")
+    call = http_api(h)
+    s, b = call("POST", "/v1/invites", {}, owner)
+    assert s == 201 and b["invite"].startswith("bh-invite-") and b["seat_of"] is None
+    assert call("POST", "/v1/join", {"invite": b["invite"], "name": "muse"})[0] == 201
+    assert call("POST", "/v1/join", {"invite": b["invite"], "name": "other"})[0] != 201  # one use
+    s, b = call("POST", "/v1/invites", {"seat_of": "duet", "label": "dev"}, owner)
+    assert s == 201 and (b["seat_of"], b["label"]) == ("duet", "dev")
+    assert call("POST", "/v1/join", {"invite": b["invite"], "name": "muse"})[0] == 400  # a seat invite is for that agent only
+    assert call("POST", "/v1/invites", {"seat_of": "ghost", "label": "dev"}, owner)[0] == 400
+    assert call("POST", "/v1/invites", {}, duet)[0] == 403 and call("POST", "/v1/invites", {})[0] == 401
+
+
 def test_create_channel():
     """Issue 3: the owner makes a channel over the API; nobody else can; a refused request leaves nothing behind."""
     h, owner = fresh(); duet = agent(h, "duet")

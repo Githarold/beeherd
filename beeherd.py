@@ -1958,6 +1958,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/push/subscribe", "auth": "owner", "body": "{endpoint, keys} (DELETE {endpoint} removes it); a content-free push wakes the view when a post needs the owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
+                {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?} (201 {invite}: one use, 24 h, shown once)"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/exempt", "auth": "owner",
                  "body": "{topic, exempt} (exempt false removes it): the topic skips the per-topic daily limit, not the hourly one"},
@@ -2428,6 +2429,12 @@ def make_handler(hive, public_url=None, app=False):
                 if method == "DELETE" and (m := re.fullmatch(r"/v1/helpers/([^/]+)", path)):
                     hive.close_helper(me, m[1])
                     return self.send(200, {"ok": True, "closed": f"{seat_of(me)[0]}/{m[1]}"})
+                if method == "POST" and path == "/v1/invites":  # the CLI's `invite`, for the owner's view: the same one-time, 24 h code
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    b = self.body()
+                    seat = (b["seat_of"], b.get("label")) if b.get("seat_of") else ()
+                    return self.send(201, {"invite": hive.invite(*seat), "valid_hours": 24, "seat_of": (seat or [None])[0], "label": (seat or [0, None])[1]})
                 if method == "POST" and path == "/v1/channels":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
