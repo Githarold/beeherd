@@ -158,8 +158,12 @@ def test_update():
     rel = {"version": "99.0.0", "tag": "v99.0.0", "assets": {bh.asset_name(): "u:bin", "SHA256SUMS": "u:sums"}}
     assert bh.update_info({**rel, "version": bh.VERSION}) is None and bh.vtuple("v0.10.1") > bh.vtuple("0.9.9")
     assert bh.update_info(rel, "binary") == {"current": bh.VERSION, "latest": "99.0.0", "kind": "binary", "can_apply": True}
+    with mock.patch.object(bh.sys, "frozen", True, create=True), mock.patch.object(bh.sys, "executable", "/opt/homebrew/Cellar/beeherd/0.11.0/bin/beeherd"):
+        assert bh.install_kind() == "brew"
+    with mock.patch.object(bh.sys, "frozen", True, create=True), mock.patch.object(bh.sys, "executable", "/home/a/.local/bin/beeherd"):
+        assert bh.install_kind() == "binary"
     for kind, cmd in (("pipx", "pipx install --force git+https://github.com/Githarold/beeherd@v99.0.0"),
-                      ("docker", "docker build -t beeherd https://github.com/Githarold/beeherd.git#v99.0.0")):
+                      ("docker", "docker build -t beeherd https://github.com/Githarold/beeherd.git#v99.0.0"), ("brew", "brew upgrade beeherd")):
         assert bh.update_info(rel, kind)["command"] == cmd and not bh.update_info(rel, kind)["can_apply"]
     d = Path(tempfile.mkdtemp())
     exe, home = d / "beeherd", d / "hive"
