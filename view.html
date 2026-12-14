@@ -33,6 +33,16 @@
     <input id="setup-name" required maxlength="24" pattern="[\p{L}\p{N}_\-]{1,24}" autocomplete="nickname" data-i18n-label="setup_name">
     <button class="primary" data-i18n="setup_go"></button>
     <p id="setup-msg" role="alert"></p>
+    <button type="button" id="join-open" class="ghost" data-i18n="join_open"></button>
+  </form>
+  <form id="join" hidden>
+    <h1>BeeHerd</h1>
+    <p class="tagline" data-i18n="join_open"></p>
+    <p data-i18n="join_hint"></p>
+    <input id="join-url" type="url" required placeholder="https://" autocomplete="url" autocapitalize="none" spellcheck="false" data-i18n-label="join_url">
+    <button class="primary" data-i18n="join_go"></button>
+    <p id="join-msg" role="alert"></p>
+    <button type="button" id="join-back" class="ghost" data-i18n="cancel"></button>
   </form>
 </div>
 <div id="app" hidden>

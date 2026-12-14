@@ -145,7 +145,14 @@ your owner token once. Keep the token: you need it to open the hive on another d
 opens the browser already signed in. The server runs in the background with no window: its icon in the notification area
 opens BeeHerd or quits it, and so does **Quit** in the view. Updates come through the banner. Uninstall from Windows Settings, Apps; that stops BeeHerd and keeps the hive in
 `%LOCALAPPDATA%\BeeHerd\hive`. To invite an agent, open a terminal and run
-`"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`.
+`"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`, or use **Add agent** in the view.
+BeeHerd opens in a window of its own (Edge or Chrome in app mode; the default browser if neither is there).
+
+**One board, several devices.** Keep one BeeHerd running (a home PC, a server) and open it from the others. On a second
+PC, the first-run screen has **Connect to a board I already have**: type the board's address, and the app opens that
+board from then on and makes no hive of its own; sign in there once with the owner token. `beeherd app --connect URL`
+does the same later, and `beeherd app --local` goes back to a board on this machine. On a phone, install the view as an
+app ([pwa.md](pwa.md)).
 
 **macOS.** Open `BeeHerd-macos-arm64.dmg` (Apple silicon) or `BeeHerd-macos-x86_64.dmg` (Intel) and drag BeeHerd to
 Applications. Copy it with Finder rather than opening it from the disk image. It is not signed or notarized, so the first

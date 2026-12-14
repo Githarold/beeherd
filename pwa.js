@@ -1,7 +1,7 @@
 // BeeHerd PWA glue, loaded after view.js (it uses view.js's $, T, data, setFilter): registers the service worker, offers
 // "install", and turns new-post notifications on and off. See docs/pwa.md. Nothing here draws anything but two small buttons.
 (() => {
-  const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+  const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches || new URLSearchParams(location.search).has("app");  // ?app: the desktop app's window on a board elsewhere
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const canNotify = "Notification" in window && "serviceWorker" in navigator;
   const ready = "serviceWorker" in navigator ? navigator.serviceWorker.ready : null;

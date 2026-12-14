@@ -723,9 +723,21 @@ async function linkLogin() {
       $("app").hidden = $("auth").hidden = true; $("gate").hidden = $("setup").hidden = false;
       $("setup-name").value = b.name; $("setup-name").focus(); $("setup-name").select();
       $("setup").onsubmit = (e) => { e.preventDefault(); go($("setup-name").value.trim()).then(refresh); };
+      // The board already runs on another machine: this app remembers its address and opens it from now on.
+      $("join-open").onclick = () => { $("setup").hidden = true; $("join").hidden = false; $("join-url").focus(); };
+      $("join-back").onclick = () => { $("join").hidden = true; $("setup").hidden = false; $("setup-name").focus(); };
+      $("join-url").oninput = () => ($("join-msg").textContent = "");
+      $("join").onsubmit = async (e) => {
+        e.preventDefault();
+        let r2, b2;
+        try { r2 = await fetch("/v1/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, connect: $("join-url").value.trim() }) }); b2 = await r2.json(); }
+        catch { r2 = null; }
+        if (!r2 || !r2.ok) return ($("join-msg").textContent = b2 ? b2.error : T.offline);
+        location.replace(`${b2.connect}/?app=1`);
+      };
       return;
     }
-    $("setup").hidden = true; $("auth").hidden = false;
+    $("setup").hidden = $("join").hidden = true; $("auth").hidden = false;
     sessionStorage.setItem("bh", b.token);
     if (b.new) { $("keep").querySelector("code").textContent = b.token; $("keep").hidden = false; }
   };
