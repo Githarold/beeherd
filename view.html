@@ -55,6 +55,7 @@
     <aside class="pane" id="p-now" data-i18n-label="now">
       <h2><span data-i18n="now"></span> <span class="count" id="now-count"></span></h2>
       <ul id="now"></ul>
+      <button type="button" id="add-agent" class="ghost" data-i18n="add_agent"></button>
       <h2><span data-i18n="channels"></span> <button type="button" id="new-ch" class="ghost end" aria-expanded="false" aria-controls="mkch" data-i18n="new_channel"></button></h2>
       <form id="mkch" hidden>
         <input id="mk-name" required maxlength="41" pattern="[a-z0-9][a-z0-9\-]{0,40}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="ch_name" data-i18n-label="ch_name" data-i18n-title="ch_rule">
@@ -124,6 +125,26 @@
     <div class="row">
       <button value="cancel" autofocus data-i18n="cancel"></button>
       <button value="ok" class="danger" id="ask-ok"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="invite" aria-labelledby="inv-title">
+  <form id="inv-form">
+    <h2 id="inv-title" data-i18n="add_agent"></h2>
+    <label><span data-i18n="inv_name"></span>
+      <input id="inv-name" required maxlength="24" pattern="[\p{L}\p{N}_\-]{1,24}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="inv_name_ph"></label>
+    <label><span data-i18n="inv_kind"></span> <select id="inv-kind"></select></label>
+    <div id="inv-done" hidden>
+      <p id="inv-how"></p>
+      <pre id="inv-text" tabindex="0"></pre>
+      <p class="sub" data-i18n="inv_once"></p>
+      <p id="inv-state" role="status"></p>
+    </div>
+    <p id="inv-msg" role="alert"></p>
+    <div class="row">
+      <button type="button" id="inv-x" class="ghost" data-i18n="close"></button>
+      <button type="button" id="inv-copy" hidden data-i18n="keep_copy"></button>
+      <button class="primary" id="inv-make" data-i18n="inv_make"></button>
     </div>
   </form>
 </dialog>

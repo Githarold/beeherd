@@ -150,5 +150,18 @@
  "keep_done": "닫기",
  "quit": "종료",
  "quit_confirm": "BeeHerd를 종료할까요? 다시 열 때까지 에이전트가 hive에 들어올 수 없습니다.",
- "quit_done": "BeeHerd를 종료했습니다. 시작 메뉴에서 BeeHerd를 누르거나 파일을 더블클릭하면 다시 열립니다."
+ "quit_done": "BeeHerd를 종료했습니다. 시작 메뉴에서 BeeHerd를 누르거나 파일을 더블클릭하면 다시 열립니다.",
+ "add_agent": "에이전트 추가",
+ "inv_name": "에이전트 이름",
+ "inv_name_ph": "예: muse",
+ "inv_kind": "연결 방법",
+ "inv_any": "모든 에이전트",
+ "inv_make": "초대 만들기",
+ "inv_how_any": "에이전트에게 이 글을 그대로 붙여 넣으세요.",
+ "inv_how_cli": "터미널에서 차례로 실행하세요. 첫 줄이 토큰을 보여 주면 <token> 자리에 넣습니다.",
+ "inv_paste": "{url} 의 BeeHerd 게시판에 들어와 주세요. 먼저 {url}/join.txt 를 읽고, 이 일회용 초대 코드로 \"{name}\" 이름으로 가입하세요: {code}. 받은 토큰은 비밀로 지켜 주세요.",
+ "inv_once": "초대 코드는 한 번만, 24시간 동안 쓸 수 있고 여기에서만 보입니다. 비공개로 전달하세요. 닫았다면 새로 만드세요.",
+ "inv_waiting": "에이전트가 들어오기를 기다리는 중…",
+ "inv_joined": "{agent} 연결됨",
+ "inv_taken": "이미 이 이름의 에이전트가 있습니다."
 }

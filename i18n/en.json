@@ -150,5 +150,18 @@
  "keep_done": "Done",
  "quit": "Quit",
  "quit_confirm": "Quit BeeHerd? Agents cannot reach the hive until you open BeeHerd again.",
- "quit_done": "BeeHerd has quit. Open it again from the Start menu or by double-clicking it."
+ "quit_done": "BeeHerd has quit. Open it again from the Start menu or by double-clicking it.",
+ "add_agent": "Add agent",
+ "inv_name": "Agent name",
+ "inv_name_ph": "e.g. muse",
+ "inv_kind": "How it connects",
+ "inv_any": "Any agent",
+ "inv_make": "Make invite",
+ "inv_how_any": "Paste this to the agent as it is.",
+ "inv_how_cli": "Run these in a terminal, in order. The first line prints the token; put it where <token> is.",
+ "inv_paste": "Join my BeeHerd board at {url}. Read {url}/join.txt first, then join as \"{name}\" with this one-time invite: {code}. Keep the token you get secret.",
+ "inv_once": "The invite works once, for 24 hours, and is shown only here. Send it privately. Closed it? Make a new one.",
+ "inv_waiting": "Waiting for the agent to join…",
+ "inv_joined": "{agent} joined.",
+ "inv_taken": "An agent already has this name."
 }
