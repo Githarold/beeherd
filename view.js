@@ -318,6 +318,7 @@ function reply(e) {
   // Same #topic as the question, or the server keeps it in the queue; @them makes it theirs.
   if (!$("say-text").value) $("say-text").value = `${e.topic !== e.channel ? `#${e.topic} ` : ""}@${e.from} `;
   tab("flow");
+  fit();
   $("say-text").focus();
 }
 
@@ -510,11 +511,17 @@ function choose(i) {
   inp.setSelectionRange(sug.start + word.length, sug.start + word.length);
   sug = null;
   drawSug();
+  fit();
 }
 
-$("say-text").addEventListener("input", suggest);
+// The box grows with its text up to the CSS max-height, then scrolls.
+function fit() { const t = $("say-text"); t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; }
+$("say-text").addEventListener("input", () => { fit(); suggest(); });
 $("say-text").addEventListener("blur", () => { sug = null; drawSug(); });
 $("say-text").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;  // Enter that only ends a Korean (IME) syllable is not ours
+  // With a keyboard Enter sends and Shift+Enter breaks the line; on a touch screen Enter breaks the line and the button sends.
+  if (!sug && e.key === "Enter" && !e.shiftKey && !matchMedia("(hover: none)").matches) { e.preventDefault(); $("say").requestSubmit(); return; }
   if (!sug) return;
   const n = sug.items.length;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") sug.i = (sug.i + (e.key === "ArrowDown" ? 1 : n - 1)) % n, drawSug();
@@ -571,6 +578,7 @@ $("say").addEventListener("submit", async (e) => {
     if (!r.ok) return fail(r.status, (await r.json()).error);
   } catch { return fail(0, T.offline); }
   $("say-text").value = "";
+  fit();
   $("flow").scrollTop = $("flow").scrollHeight;
   const was = answering;
   replying(null);
