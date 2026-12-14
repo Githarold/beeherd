@@ -123,6 +123,11 @@ def test_app():
     old = bh.login_code(h.home)
     s, b = call("POST", "/v1/login", {"code": bh.login_code(h.home)})
     assert s == 200 and b == {"token": tok, "new": False}  # later links sign in as the same owner
+    h.channel("general")
+    s1, b1 = call("POST", "/v1/channels/general/posts", {"to": "all", "status": "request", "text": "#k hi", "key": "k1"}, tok)
+    s2, b2 = call("POST", "/v1/channels/general/posts", {"to": "all", "status": "request", "text": "#k hi", "key": "k1"}, tok)
+    assert (s1, s2) == (201, 201) and b2 == {**b1, "duplicate": True} and len(h.entries("general")) == 1  # key in the body
+    assert call("GET", "/v1/inbox?unread=1", token=tok)[0] == 200
     assert call("POST", "/v1/login", {"code": old})[0] == 403  # a newer link replaced it
     code = bh.login_code(h.home)
     with mock.patch.object(bh.time, "time", return_value=time.time() + 6 * 60):
