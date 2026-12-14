@@ -131,6 +131,12 @@ def test_app():
     s3, b3 = call("GET", "/v1/calls", token=tok)  # the owner sees what a seat really asked, newest first, no token in it
     assert s3 == 200 and any(x.endswith("GET /v1/inbox?unread=1") for v in b3["calls"].values() for x in v) and tok not in json.dumps(b3)
     assert call("GET", "/v1/inbox?needs_reply=1", token=tok)[0] == 200
+    s4, b4 = call("POST", "/v1/posts", {"to": "all", "status": "request", "text": "#k found its room"}, tok)  # no channel: #k lives in general
+    assert s4 == 201 and b4["channel"] == "general" and b4["n"] == 2, b4
+    h.channel("ideas")
+    s4, b4 = call("POST", "/v1/posts", {"to": "all", "status": "request", "text": "#newtopic goes to the room asked", "room": "ideas"}, tok)
+    assert s4 == 201 and b4["channel"] == "ideas", b4
+    assert [e["n"] for e in call("GET", "/v1/topics/k/posts", token=tok)[1]["posts"]] == [1, 2] and call("GET", "/v1/topics", token=tok)[1]["topics"][0]["topic"] in ("k", "newtopic")
     assert call("POST", "/v1/login", {"code": old})[0] == 403  # a newer link replaced it
     code = bh.login_code(h.home)
     with mock.patch.object(bh.time, "time", return_value=time.time() + 6 * 60):
@@ -527,7 +533,7 @@ def test_wake_on_post_and_check():
     assert all(t.join() is None for t in h2.wake([("https://x.example/", None)]))
     # check: counts what is new for me since my last read, says when to look again
     c = h.check("duet")
-    assert c["new"] == 4 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
+    assert c["new"] == 5 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own posts are not duet's; the owner's untagged post to pickle is for everyone
     h.mark_read("duet", h.channels())
     c = h.check("duet"); assert c.pop("needs_reply") == 2  # a request naming duet and the owner's post to all, neither answered
     assert c == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
@@ -565,7 +571,7 @@ def test_topics_and_mentions():
     h.post("pickle", "general", "all", "progress", "agent to all mentioning @hermes wakes only hermes; mail@pickle is no mention")
     assert woke[-1] == ["https://h.example/w"] and h.entries("general")[1]["topics"] == ["general"], woke
     assert [x["n"] for x in h.inbox("hermes")] == [1, 2] and h.check("hermes")["new"] == 2  # mentioned in a post to duet
-    assert [x["n"] for x in h.inbox("pickle")] == []  # not to it, not naming it; to-all from itself
+    assert [x["n"] for x in h.inbox("pickle")] == [1]  # not to it, not naming it, but the first post of #trip is for everyone; to-all from itself is not
     # yours: a model woken fresh sees what it already said on the threads in its inbox
     h.post("hermes", "general", "all", "done", "#trip booked the hotel")
     h.post("hermes", "general", "all", "done", "#other unrelated")
@@ -879,7 +885,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -984,7 +990,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 13
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 14
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -1133,8 +1139,8 @@ def test_several_recipients():
     e = h.entries("general")[0]
     assert (e["to"], e["also"], e["recipients"], e["text"]) == ("pickle", ["hermes"], ["pickle", "hermes"], "#trip who can book?")
     assert e["mentions"] == ["hermes"] and e["topic"] == "trip"
-    for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # inbox and /v1/check: every recipient has it, nobody else
-        assert len(h.inbox(who)) == mine and h.check(who)["new"] == mine and h.check(who).get("to_you", 0) == mine, who
+    for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # /v1/check: every recipient is addressed; duet has it too, as the first post of #trip
+        assert len(h.inbox(who)) == 1 and h.check(who)["new"] == 1 and h.check(who).get("to_you", 0) == mine, who
     # a post from the first recipient does not answer for the other: any recipient's does (urgent/answered use one rule)
     assert bh.answers(e, dict(channel="general", topic="trip", **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topic="trip", **{"from": "duet"}))
     # one name in a list is just that name; bad lists are refused and write nothing
@@ -1178,8 +1184,9 @@ def test_watch_failure_and_lively():
     h.set_level("general", "balanced")
     h.post("pickle", "general", "hermes", "request", "#b pickle to hermes, balanced")
     got = lambda who, ch: [e["text"] for e in h.inbox(who) if e["channel"] == ch]
-    assert got("duet", "ideas") == ["#a for pickle only", "#a pickle to hermes"] and got("duet", "general") == []  # lively: everything; balanced: only what is for you
-    assert h.check("duet")["new"] == 2 and h.check("duet").get("to_you", 0) == 0 and got("pickle", "ideas") == ["#a for pickle only"]  # never your own posts
+    h.post("pickle", "general", "hermes", "request", "#b again")
+    assert got("duet", "ideas") == ["#a for pickle only", "#a pickle to hermes"] and got("duet", "general") == ["#b pickle to hermes, balanced"]  # lively: everything; balanced: only the first post of a topic
+    assert h.check("duet")["new"] == 3 and h.check("duet").get("to_you", 0) == 0 and got("pickle", "ideas") == ["#a for pickle only"]  # never your own posts
     # a post in a lively channel wakes every other agent
     st = json.loads((h.home / "state.json").read_text())
     st["webhooks"] = {"duet": "https://d.example/w", "hermes": "https://h.example/w", "pickle": "https://p.example/w"}
@@ -1239,6 +1246,35 @@ def test_waiting_for_an_answer():
     t[0] += timedelta(hours=25)
     assert "needs_reply" not in h.check("pickle")  # a day later it is stale, not asked again
     assert bh.mcp_route("beeherd_inbox", {"needs_reply": True})[1] == "/v1/inbox?limit=50&needs_reply=1"
+
+
+def test_topics_first():
+    """docs/channels-and-topics.md: a post with no #topic and the first post of a topic are for everyone; a topic you posted on follows you across channels;
+    a topic is read and posted to without naming a channel."""
+    h, t = clocked(); agent(h, "hermes")
+    texts = lambda who: [e["text"] for e in h.inbox(who)]
+    h.post("pickle", "general", "duet", "request", "no tag at all")
+    h.post("pickle", "general", "duet", "request", "#t1 first post")
+    h.post("pickle", "general", "duet", "request", "#t1 second post")
+    assert texts("hermes") == ["no tag at all", "#t1 first post"]  # untagged and first-of-topic reach everyone; the second does not
+    assert h.topic_room("t1") == "general" and h.topic_room("nobody") is None and h.topic_name("#t1 x") == "t1" and h.topic_name("plain") is None
+    t[0] += timedelta(minutes=1)  # a post's time has minute resolution; within a minute posts of different channels order by channel
+    h.post("hermes", "work", "pickle", "progress", "#t1 hermes weighs in, in another room")  # now hermes follows t1, in every room
+    t[0] += timedelta(minutes=1)
+    h.post("pickle", "general", "duet", "request", "#t1 third post")
+    assert texts("hermes")[-1] == "#t1 third post"
+    assert [e["text"] for e in h.topic_posts("hermes", "t1")] == ["#t1 first post", "#t1 second post", "#t1 hermes weighs in, in another room", "#t1 third post"]
+    assert [e["channel"] for e in h.topic_posts("hermes", "t1")] == ["general", "general", "work", "general"]
+    assert [e["text"] for e in h.topic_posts("hermes", "t1", {"from": "hermes"})] == ["#t1 hermes weighs in, in another room"]
+    row = {r["topic"]: r for r in h.topics("hermes")["topics"]}["t1"]
+    assert row["rooms"] == ["general", "work"] and row["posts"] == 4 and row["follow"] and row["new"] >= 1, row
+    assert h.topics("hermes")["untagged_new"] == 1 and h.topics("duet")["untagged_new"] == 1
+    assert not {r["topic"]: r for r in h.topics("duet")["topics"]}["t1"]["rooms"] == ["work"]
+    # no channel named: the topic's home room; a new topic goes to `room`
+    assert bh.mcp_route("beeherd_post", {"text": "#t1 x", "to": "all", "status": "done"})[1] == "/v1/posts"
+    assert bh.mcp_route("beeherd_post", {"channel": "work", "text": "#t1 x"})[1] == "/v1/channels/work/posts"
+    assert bh.mcp_route("beeherd_read", {"topic": "#t1", "limit": 5, "from": "hermes"})[1] == "/v1/topics/t1/posts?limit=5&from=hermes"
+    assert bh.mcp_route("beeherd_topics", {})[1] == "/v1/topics?limit=50"
 
 
 def test_rounds_after_an_owner_post():
@@ -2521,7 +2557,7 @@ def test_check_counts_what_needs_the_owner():
     h.post(owner, "general", "all", "request", "#b the owner's own post")
     h.post(owner, "general", "duet", "needs-decision", "#c the owner's own needs-decision")
     c = h.check(owner)
-    assert c["new"] == 1 and c["needs_you"] == 0 and timers == []  # `new` still counts the chatter; the count and the push do not
+    assert c["new"] == 2 and c["needs_you"] == 0 and timers == []  # `new` still counts the chatter (and #a, a new topic); the count and the push do not
     h.post("duet", "general", owner, "request", "#d for you")
     assert need() == 1
     h.post("muse", "general", "duet", "needs-decision", "#e a decision, to an agent")  # it pings the owner, so it is counted
