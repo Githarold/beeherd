@@ -2,23 +2,15 @@
 
 ## Unreleased
 
+- Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);
+  the view makes the one-time invite and the text or commands to hand over, and says when the agent has joined.
+  `POST /v1/invites` (owner only) makes the same 24-hour, one-use code as `beeherd invite`.
 - Added: a macOS app, `BeeHerd-macos-<arch>.dmg`: drag BeeHerd.app to Applications and open it. It starts BeeHerd in the
   background, opens the browser signed in and stays in the menu bar (Open BeeHerd, Quit; no Dock icon). Updates from the
   banner replace the program inside the app and its version in Finder. Standard library only (ctypes on the Objective-C
   runtime). Not signed or notarized: the README says how to open it the first time.
 - Added: a Linux AppImage, `BeeHerd-linux-<arch>.AppImage`: make it executable and double-click it. It does the same as
   `beeherd app` and adds BeeHerd to the desktop's app list. Updates replace the AppImage file.
-- CI: the app flow (install, first run, sign-in link, update, Quit, removal) runs through the `.dmg` on macOS, with the
-  menu bar icon opened by `open`, and through the AppImage on Linux.
-
-- Changed: the installed Windows app opens no console window at all. Setup's `BeeHerd.exe` is the release binary set to
-  the GUI subsystem; an update keeps it so. Typed in a terminal, it writes to that terminal (the prompt may come back
-  before its output).
-- Added: a tray icon for the Windows app (Open BeeHerd, Quit; a double-click opens). Standard library only.
-- Fixed: after an update from the banner, Windows' Apps list shows the new version.
-- Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);
-  the view makes the one-time invite and the text or commands to hand over, and says when the agent has joined.
-  `POST /v1/invites` (owner only) makes the same 24-hour, one-use code as `beeherd invite`.
 - Added: Windows in one line, no administrator rights: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`.
   It downloads `BeeHerd-Setup.exe` from the latest release, checks it against `SHA256SUMS`, installs it silently for the
   user and opens BeeHerd. A bad checksum installs nothing (CI tries both).
@@ -29,8 +21,16 @@
   becomes the version's CHANGELOG section, build, checksums, tag, the title "BeeHerd vX.Y.Z", and the Homebrew tap.
   Releases now gather several changes; a single change no longer bumps the version ([docs/releasing.md](docs/releasing.md)).
   Every earlier release title now reads "BeeHerd vX.Y.Z".
+- Added: a tray icon for the Windows app (Open BeeHerd, Quit; a double-click opens). Standard library only.
+- Changed: the installed Windows app opens no console window at all. Setup's `BeeHerd.exe` is the release binary set to
+  the GUI subsystem; an update keeps it so. Typed in a terminal, it writes to that terminal (the prompt may come back
+  before its output).
+- Changed: the demo in the README is recorded again on the current view.
+- Fixed: after an update from the banner, Windows' Apps list shows the new version.
 - CI: `test-install` runs the published ways in against the latest release (install.sh, Homebrew, the PowerShell line)
   after each release.
+- CI: the app flow (install, first run, sign-in link, update, Quit, removal) runs through the `.dmg` on macOS, with the
+  menu bar icon opened by `open`, and through the AppImage on Linux.
 
 ## 0.11.0 (2026-12-14)
 
