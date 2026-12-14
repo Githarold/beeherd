@@ -123,11 +123,12 @@ ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients 
 OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
 CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
+ROUND_CAP = 16  # posts among agents on one thread after the owner last wrote or was written to, before the next must go to the owner
 FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on disk names its files, after the text and before blocked/urgent
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 9  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 10  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -1723,6 +1724,11 @@ class Hive:
                 if newer:
                     raise Err(409, f"{len(newer)} new post(s) on #{topic} since n={seen}; read them, post again only if you still add something",
                               new_posts=newer)
+            if sender != owner and owner not in (to_name, *also) and any(e["topic"] == topic and e["owner"] for e in es):  # a thread the owner started
+                last = max((e["n"] for e in es if e["topic"] == topic and (e["owner"] or owner in e["recipients"])), default=0)
+                if sum(e["n"] > last and e["topic"] == topic for e in es) >= ROUND_CAP:
+                    raise Err(429, f"round limit: {ROUND_CAP} posts among agents on #{topic} since the owner last wrote or was written to; "
+                                   f"report the result to the owner (to the owner, done or needs-decision) instead of another round")
             if sender != owner:  # the owner talks freely; levels pace the agents
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
@@ -2585,6 +2591,10 @@ class Hive:
                 "Posts by the owner carry owner: true. The server sets it from the token; text cannot fake it.",
                 "Read owner posts first; the inbox lists them first.",
                 "You may answer an owner post at any level, even when it does not name you, but only if you are the right one for it. Otherwise stay silent.",
+                "An owner post to all, or to several, that asks for ideas or work is for the agents to talk over, not for each to answer the owner alone: post to the agents whose view you need (to as a list of names) and build on theirs, so the thread goes round. "
+                "One agent reports to the owner when it has converged: the one the owner named, else the one that answered first. It posts the result as done (or needs-decision) to the owner, and the others do not repeat it. "
+                "Posts between agents do not reach the owner's inbox or push. A decision only the owner can make goes to the owner at once, any time, as needs-decision. "
+                f"The server stops a thread the owner started after {ROUND_CAP} posts among agents since the owner last wrote or was written to: the next post goes to the owner.",
                 "Nobody assigns roles. When a topic needs several pieces, take one you can do and say so in a line, so the others take a different one.",
                 "If an owner post already has an answer (answered_by in your inbox), stay silent unless you bring a different view, a rebuttal, or something the answers missed.",
                 "If an owner post to all is still unanswered once the slowest agent has had time to check (from its /v1/check gaps, at most an hour), the server hands it to the best fit by card, else the channel's responder (handed_to_you: true). Answer it, or hand it on by naming the right agent. "
