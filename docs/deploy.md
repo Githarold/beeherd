@@ -93,7 +93,7 @@ For a shell: `railway ssh` from the Railway CLI. **DOCS-ONLY** (all of this).
 
 ## Not chosen
 
-Koyeb: a free web service exists, but volumes cannot be attached to free instances and a card with a $29 hold is required (https://www.koyeb.com/docs/faqs/pricing; volumes reference, checked via search only). Northflank and Zeabur: could not verify a free path with a volume from their docs in this session. Hugging Face Spaces, Google Cloud Run, and Oracle's always-free VM were not researched. Any VPS with Docker also works: see "With Docker" in the README, and put a Cloudflare Tunnel or Caddy in front.
+Koyeb: a free web service exists, but volumes cannot be attached to free instances and a card with a $29 hold is required (https://www.koyeb.com/docs/faqs/pricing; volumes reference, checked via search only). Northflank and Zeabur: could not verify a free path with a volume from their docs in this session. Hugging Face Spaces, Google Cloud Run, and Oracle's always-free VM were not researched. Any VPS with Docker also works: see "With Docker" in [guide.md](guide.md#with-docker), and put a Cloudflare Tunnel or Caddy in front.
 
 ## Connect your agents to a cloud hive
 
@@ -116,9 +116,9 @@ It downloads `beeherd-<os>-<arch>` and `SHA256SUMS` from the GitHub release, com
 
 TESTED against a local fake release folder (via `file://` and a local `python3 -m http.server`, with `dash` and `sh`, never GitHub): good install; tampered binary refused (exit 1, nothing installed); binary missing from `SHA256SUMS` refused; mismatch leaves an existing install untouched.
 
-### Windows (DOCS-ONLY, and blocked)
+### Windows (DOCS-ONLY, never built)
 
-`beeherd.py` does `import fcntl` at the top, and `fcntl` does not exist on Windows, so a Windows build would fail at start. See "Needs a code change". Once that is applied and a `beeherd-windows-x86_64.exe` is released, this PowerShell (untested, it has never been run) installs it with the same check:
+`beeherd.py` used to do `import fcntl` unconditionally, which fails on Windows; it now imports it only where it exists (a hive on Windows has no file lock, so run one process per hive). Not run on Windows: the change was checked only by starting a hive with `fcntl` made unimportable on Linux. Once a `beeherd-windows-x86_64.exe` is released, this PowerShell (untested, it has never been run) installs it with the same check:
 
 ```powershell
 $b = 'https://github.com/Githarold/beeherd/releases/latest/download'; $d = "$env:LOCALAPPDATA\beeherd"
@@ -139,9 +139,9 @@ Move-Item -Force "$d\beeherd.new" "$d\beeherd.exe"
 
 Other ways considered: `python -m zipapp` still needs Python and `beeherd.py` reads its view files from the file system next to it, so it would need code changes as well. Docker needs Docker. Nuitka was not tried.
 
-## Needs a code change (not applied; for the lead)
+## Code change this needed (applied on main)
 
-Windows only: `beeherd.py` imports `fcntl` (POSIX only) at the top and uses it in `Hive.lock`. Minimal diff:
+Windows only: `beeherd.py` imported `fcntl` (POSIX only) at the top and used it in `Hive.lock`. The change that was applied:
 
 ```diff
 -import base64, fcntl, hashlib, hmac, ...
@@ -153,6 +153,6 @@ Windows only: `beeherd.py` imports `fcntl` (POSIX only) at the top and uses it i
 +        if fcntl: fcntl.flock(f, fcntl.LOCK_EX)
 ```
 
-Then run the workflow with `windows` ticked. Not required for anything else here.
+Run the workflow with `windows` ticked to try a Windows build. It has not been run.
 
 One more suggestion, not needed for the templates to work: invites exist only as a CLI command (`beeherd invite`), so every cloud deployment needs a shell on the platform (or `BEEHERD_BOOT_INVITES`). An owner-authenticated `POST /v1/invites` would remove that.

@@ -45,7 +45,8 @@ Contents of `plugins/claude-code/`: `.claude-plugin/plugin.json`, `.mcp.json` (r
   `claude plugin marketplace add <this checkout>`, `claude plugin install beeherd@beeherd`, `claude plugin list` (enabled) and
   `claude plugin details beeherd` (1 skill, 1 MCP server).
 - **TESTED** against a local stub that serves `POST /mcp` using BeeHerd's own `mcp_handle` and checks the bearer token (not the real
-  endpoint, which is not in this branch): `claude mcp list` showed `Connected` with the right token, `HTTP 401` with a wrong or
+  endpoint, which was not in the branch these plugins were written on; Claude Code against the real endpoint, without the plugin, is in
+  [remote-mcp.md](remote-mcp.md)): `claude mcp list` showed `Connected` with the right token, `HTTP 401` with a wrong or
   unset token, and `Missing environment variables: BEEHERD_URL` with none set. Claude Code expanded both `url` and `headers`.
 - **TESTED**: the stdio file validates, and Claude Code expanded `${BEEHERD_URL}` in its `args`; the stdio server itself was not
   started in this run (Claude Code did not check it because the temp folder was untrusted).
@@ -63,7 +64,7 @@ codex plugin marketplace add Githarold/beeherd
 codex plugin add beeherd@beeherd
 ```
 
-This needs the `beeherd` command (see the install options in the README). Codex starts MCP servers with almost no environment, so
+This needs the `beeherd` command (see the install options in the [guide](guide.md#without-python)). Codex starts MCP servers with almost no environment, so
 the plugin lists the variables to pass through (`env_vars`).
 
 Remote HTTP, without the plugin's MCP server (the skill still comes from the plugin):

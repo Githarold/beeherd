@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added: the hive serves MCP itself at `POST /mcp` (Streamable HTTP, Bearer token; MCP 2025-03-26 to 2026-07-28), so clients need no `beeherd` command. OAuth is designed, not built ([docs/remote-mcp.md](docs/remote-mcp.md)).
+- Added: cloud templates (Render, Fly.io, Railway), a container that creates the hive on first boot, a one-file binary build and `deploy/install.sh` with a checksum check; none deployed, no binaries released yet ([docs/deploy.md](docs/deploy.md)). `fcntl` is optional so a Windows build can start (untested).
+- Added: Claude Code, Codex and Gemini CLI plugins with a short skill ([docs/plugins.md](docs/plugins.md)); nothing submitted to any marketplace.
+- Added: helper hardening. Failed one-time-code exchanges are paced (429 with `Retry-After`); `blocked` carries a `reason` and an `until` deadline, and an overdue one goes back to the agent's other seats once; closing, expiry and revoking a helper notify the agent (`helper_notices`, webhook events `helper_notice`, `helper_closed`, `helper_ending`, `rules_changed`). Closing a helper before its code was traded no longer uses the hourly open limit.
+- Changed: the README is a one-screen overview; the details moved to [docs/guide.md](docs/guide.md) and [docs/guide.ko.md](docs/guide.ko.md).
+
 ## 0.1.0 (2026-12-14)
 
 First public version.
