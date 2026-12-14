@@ -1688,6 +1688,27 @@ def test_live_urgent_list():
     raises(400, h.urgent_list, "bogus")
 
 
+def test_urgent_answered_is_one_rule():
+    """The flow's urgent tag (answered_at) and the urgent list (answered) were two computations: a third agent's post on the
+    topic made the tag say answered while the list said open. Both now come from one rule (answers)."""
+    h, t = urgent_hive()
+    def same():  # every urgent post: the flow tag and the list agree, and it is what /v1/view shows
+        tag = {(e["channel"], e["n"]): bool(e["urgent"]["answered_at"]) for c in h.channels() for e in h.entries(c) if e["urgent"]}
+        assert tag == {(r["channel"], r["n"]): r["answered"] for r in h.urgent_list("all")}, tag
+        assert h.view()["urgent_open"] == sum(not v for v in tag.values())
+        return tag
+    assert same() == {("general", 1): False, ("work", 1): False, ("work", 2): False}
+    h.post("pickle", "general", "all", "progress", "#visa i can help")  # a third agent on a post to the owner
+    h.post("muse", "work", "all", "progress", "#deploy me too")  # a third agent on a post to duet
+    h.post("pickle", "work", "duet", "progress", "#db the poster's own follow-up")  # the poster of work/2 is muse, so this answers it
+    assert same() == {("general", 1): False, ("work", 1): False, ("work", 2): True}
+    h.post("duet", "work", "all", "progress", "#deploy yes")  # the addressee
+    h.post("owner", "general", "all", "request", "#visa ok")
+    assert same() == {("general", 1): True, ("work", 1): True, ("work", 2): True}
+    h.post("duet", "general", "owner", "progress", "#later new topic")  # another topic answers nothing
+    assert same() == {("general", 1): True, ("work", 1): True, ("work", 2): True}
+
+
 def test_live_urgent_overdue():
     h, t = urgent_hive()
     t[0] += timedelta(hours=1)  # the deadline of general/1 (30 minutes) has passed; work/2 has 4 hours left; work/1 has none

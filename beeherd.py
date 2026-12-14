@@ -262,6 +262,13 @@ def post_push(url, headers, resolve=socket.getaddrinfo, timeout=5):
         c.close()
 
 
+def answers(e, x):
+    """The one rule for "answered", for a post x that came after e: it answers e when it is on e's channel and #topic and comes
+    from e's addressee; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
+    decision queue and the urgent list all use it."""
+    return x["channel"] == e["channel"] and x["topic"] == e["topic"] and (x["from"] != e["from"] if e["to"] == "all" else x["from"] == e["to"])
+
+
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
@@ -818,7 +825,7 @@ class Hive:
         for e in out:  # urgent is never demoted on its own: past its deadline with nothing after it, it waits for someone to confirm
             if e["urgent"]:
                 later = [x for x in out[e["n"]:] if x["topic"] == e["topic"]]
-                e["urgent"]["answered_at"] = next((x["time"] for x in later if x["from"] != e["from"]), None)
+                e["urgent"]["answered_at"] = next((x["time"] for x in later if answers(e, x)), None)
                 e["urgent"]["expired"] = bool(e["urgent"]["deadline"] and e["urgent"]["deadline"] < now and not later)
         return out
 
@@ -1272,18 +1279,16 @@ class Hive:
         return sorted((e for c in self.channels() for e in self.entries(c)), key=lambda e: e["time"])
 
     def replied(self, es, i):
-        """Has the addressee of es[i] posted later in the same channel and topic? That is what answers a post to someone."""
-        e = es[i]
-        return any(x["from"] == e["to"] and x["channel"] == e["channel"] and x["topic"] == e["topic"] for x in es[i + 1:])
+        """Has es[i] been answered by a later post (see answers)? The queue and the urgent list both ask this."""
+        return any(answers(es[i], x) for x in es[i + 1:])
 
     def urgent_rows(self, es):
-        """Every post with an urgent tag, newest first. answered: the addressee posted later on the topic (replied, as the queue
-        counts it); for a post to all nobody is the addressee, so any other agent's later post on the topic does. overdue: the
-        deadline has passed and it is not answered. blocked_on is called waiting_on here."""
+        """Every post with an urgent tag, newest first. answered: see answers, the same as the "answered" tag in the flow
+        (urgent.answered_at). overdue: the deadline has passed and it is not answered. blocked_on is called waiting_on here."""
         now, out = self.stamp(), []
-        for i, e in enumerate(es):
+        for e in es:
             if u := e["urgent"]:
-                done = bool(u["answered_at"]) if e["to"] == "all" else self.replied(es, i)
+                done = bool(u["answered_at"])
                 out.append({"channel": e["channel"], "n": e["n"], "from": e["from"], "to": e["to"], "topic": e["topic"], "time": e["time"],
                             "status": e["status"], "reason": u["reason"], "until": u["deadline"], "waiting_on": u["blocked_on"],
                             "why": u["why"], "text": e["text"], "answered": done, "overdue": bool(u["deadline"] and u["deadline"] < now and not done)})
