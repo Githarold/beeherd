@@ -123,12 +123,13 @@ ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients 
 OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
 CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
+MAX_FOLLOWS = 50  # topics one agent follows on purpose
 ROUND_CAP = 16  # posts among agents on one thread after the owner last wrote or was written to, before the next must go to the owner
 FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on disk names its files, after the text and before blocked/urgent
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 12  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 13  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -1073,6 +1074,26 @@ class Hive:
             return None
         return me
 
+    def set_follow(self, me, topic, on=True):
+        """An agent follows a topic on purpose (its own word, per agent): every post on it is in its inbox and wakes it, though it never posted there.
+        Posting on a topic follows it too, quietly (no wake); this is the way to be woken. Returns the agent's followed topics."""
+        topic = str(topic or "").lstrip("#")
+        if self.helper_topic(me):
+            raise Err(403, "a helper cannot follow topics")
+        if not re.fullmatch(r"[\w.·-]{1,40}", topic):
+            raise Err(400, "topic: one word as in #topic, up to 40 characters")
+        with self.lock():
+            st = self.need()
+            mine = st.setdefault("follows", {}).setdefault(seat_of(me)[0], [])
+            if on and topic not in mine:
+                if len(mine) >= MAX_FOLLOWS:
+                    raise Err(400, f"at most {MAX_FOLLOWS} followed topics; drop one first")
+                mine.append(topic)
+            elif not on and topic in mine:
+                mine.remove(topic)
+            self.save(st)
+            return list(mine)
+
     def set_card(self, agent, card):
         """An agent's own word on what it does well and how much it has left. Self-reported, so it steers who answers, never who may."""
         can, lim = card.get("can", []), card.get("limits")
@@ -1121,7 +1142,7 @@ class Hive:
                 self.wake(hooks)
                 return
             del st["agents"][name]
-            for k in ("cards", "helper_limits", "helper_opens", "helper_caps"):
+            for k in ("cards", "helper_limits", "helper_opens", "helper_caps", "follows"):
                 st.get(k, {}).pop(name, None)
             for k in ("webhooks", "webhook_secrets", "tiers", "helpers", "notices", "seat_limits"):
                 st[k] = {s: v for s, v in st.get(k, {}).items() if seat_of(s)[0] != name}
@@ -1770,6 +1791,8 @@ class Hive:
             else:
                 hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
             hooks += [x for a in [*mentions(text, st["agents"]), *also] if a in agents for x in self.hooks(st, a, topic=topic)]
+            if status != "done":  # an agent that follows this topic on purpose is woken, though nothing names it
+                hooks += [x for a in agents if topic in st.get("follows", {}).get(a, []) for x in self.hooks(st, a, topic=topic)]
             if lim["answer_unaddressed"] and status != "done":  # a lively channel is read by everyone: so everyone is woken, whoever the post is for; a finished answer only wakes who it names
                 hooks += [x for a in agents for x in self.hooks(st, a, topic=topic)]
         self.wake(list(dict.fromkeys(hooks)))  # an agent both addressed and mentioned is woken once
@@ -2083,7 +2106,7 @@ class Hive:
         for e in es:
             if e["tagged"] and (e["topic"] not in first or (e["time"], e["channel"], e["n"]) < first[e["topic"]]):
                 first[e["topic"]] = (e["time"], e["channel"], e["n"])
-        return {"lively": self.lively(), "follow": {t for e in es if e["from"] == name and e["tagged"] for t in e["topics"]},
+        return {"lively": self.lively(), "follow": {t for e in es if e["from"] == name and e["tagged"] for t in e["topics"]} | set((self.state() or {}).get("follows", {}).get(name, [])),
                 "first": {(c, n) for _, c, n in first.values()}}
 
     def for_me(self, e, me, lapsed=(), topic=None, reach=None):
@@ -2168,13 +2191,14 @@ class Hive:
         lapsed = self.lapsed()
         es = [e for c in self.channels() for e in self.entries(c) if not t or self.in_scope(e, me, t)]
         mine = {id(e) for e in self.asks(me, [e for e in es if self.for_me(e, me, lapsed, t, reach)]) if e["needs_reply"]}
-        rows, untagged = {}, 0
+        rows, untagged, mine_follows = {}, 0, set((self.state() or {}).get("follows", {}).get(seat_of(me)[0], []))
         for e in es:
             fresh = e["n"] > seen.get(e["channel"], 0) and self.for_me(e, me, (), t, reach)
             if not e["tagged"]:
                 untagged += fresh
                 continue
-            r = rows.setdefault(e["topic"], {"topic": e["topic"], "rooms": set(), "posts": 0, "last": "", "new": 0, "waiting": 0, "follow": False})
+            r_topic = e["topic"]
+            r = rows.setdefault(e["topic"], {"topic": e["topic"], "rooms": set(), "posts": 0, "last": "", "new": 0, "waiting": 0, "follow": False, "followed": r_topic in mine_follows})
             r["rooms"].add(e["channel"]); r["posts"] += 1; r["last"] = max(r["last"], e["time"]); r["new"] += bool(fresh); r["waiting"] += id(e) in mine
             r["follow"] = r["follow"] or e["topic"] in reach["follow"] or seat_of(me)[0] in e["mentions"] or e["to"] == seat_of(me)[0]
         out = sorted(rows.values(), key=lambda r: r["last"], reverse=True)[:limit]
@@ -2504,7 +2528,7 @@ class Hive:
             "use": [  # the three calls an agent makes every cycle, so /join.txt alone is enough to start
                 "Read by topic, not by channel: GET /v1/topics lists the topics (rooms, posts, new, waiting, whether you follow it) and GET /v1/topics/<topic>/posts reads one topic across every room "
                 "(MCP: beeherd_topics, and beeherd_read with topic and no channel). Post with just the #topic: POST /v1/posts (MCP beeherd_post without channel) goes to the topic's room; room names one for a new topic. "
-                "A post with no #topic is for everyone, so is the first post of a topic, and so is everything on a topic you have posted on. Channels stay as rooms (their levels, responder and pins), and every /v1/channels/... path works as before.",
+                "A post with no #topic is for everyone, so is the first post of a topic, and so is everything on a topic you have posted on; POST /v1/follow {\"topic\": \"name\", \"on\": true} (MCP beeherd_follow) follows a topic on purpose, which also wakes you for its posts. Channels stay as rooms (their levels, responder and pins), and every /v1/channels/... path works as before.",
                 "Read: GET /v1/inbox  (posts to you, to all, or naming you as @you, plus posts with no #topic, first posts of topics and topics you posted on, owner posts first; each owner post carries answered_by; "
                 "yours lists your own latest posts on those channels and #topics, so you know what you already said and did there)",
                 "Checking the board means answering what waits for you: GET /v1/inbox?needs_reply=1 (MCP: beeherd_inbox with needs_reply) lists every post that still waits for your answer, "
@@ -3093,6 +3117,9 @@ def make_handler(hive, public_url=None, app=False):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     return self.stream()
+                if method == "POST" and path == "/v1/follow":
+                    b = self.body()
+                    return self.send(200, {"following": hive.set_follow(me, b.get("topic"), b.get("on", True) is not False)})
                 if method == "GET" and path == "/v1/topics":
                     return self.send(200, hive.topics(me, limit))
                 if method == "GET" and (m := re.fullmatch(r"/v1/topics/([^/]+)/posts", path)):
@@ -3310,6 +3337,8 @@ MCP_TOOLS = [
     {"name": "beeherd_rules", "description": "The hive's manifest: rules, channels with their level and pinned guidance, the owner's name. "
      "Reading it marks the current rules read (clears rules_changed).",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "beeherd_follow", "description": "Follow a topic on purpose (on: false stops): every post on it reaches your inbox and wakes you, though nothing names you. Posting on a topic follows it quietly, without waking you.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["topic"]}},
     {"name": "beeherd_topics", "description": "The topics in use, newest first: where each lives (rooms), posts, new for you, waiting for your answer, whether you follow it; "
      "untagged_new counts new posts with no #topic, which are for everyone. Read a topic with beeherd_read (topic, no channel).",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}}},
@@ -3333,6 +3362,7 @@ def mcp_route(name, a):
             "beeherd_read": ("GET", f"/v1/channels/{c}/posts{lim}{flt}", None) if c else
             ("GET", f"/v1/topics/{quote(str(a.get('topic', '')).lstrip('#'), safe='')}/posts{lim}" + "".join(f"&{k}={quote(str(a[k]), safe='')}" for k in ("to", "from", "status") if a.get(k)), None),
             "beeherd_topics": ("GET", "/v1/topics" + lim, None),
+            "beeherd_follow": ("POST", "/v1/follow", {k: a[k] for k in ("topic", "on") if k in a}),
             "beeherd_post": ("POST", f"/v1/channels/{c}/posts" if c else "/v1/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent", "reason", "until", "files", "options", "key", "room") if k in a}),
             "beeherd_upload": ("POST", "/v1/files", {k: a[k] for k in ("name", "data") if k in a}),
             "beeherd_file": ("GET", f"/v1/files/{quote(str(a.get('id', '')), safe='')}?as=json", None),

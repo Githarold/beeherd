@@ -885,7 +885,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -990,7 +990,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 14
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 15
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -1270,6 +1270,16 @@ def test_topics_first():
     assert row["rooms"] == ["general", "work"] and row["posts"] == 4 and row["follow"] and row["new"] >= 1, row
     assert h.topics("hermes")["untagged_new"] == 1 and h.topics("duet")["untagged_new"] == 1
     assert not {r["topic"]: r for r in h.topics("duet")["topics"]}["t1"]["rooms"] == ["work"]
+    # following on purpose: in the inbox and a wake, though nothing names you
+    st = json.loads((h.home / "state.json").read_text()); st["webhooks"] = {"duet": "https://d.example/w", "hermes": "https://h.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda hooks: woke.extend(u for u, _ in hooks)
+    assert h.set_follow("duet", "#t2") == ["t2"] and h.set_follow("duet", "t2") == ["t2"]  # once
+    h.post("pickle", "general", "hermes", "request", "#t2 first")  # to hermes, on a topic duet follows: duet is woken too
+    h.post("pickle", "general", "hermes", "done", "#t2 settled")  # done wakes only who it names
+    assert sorted(woke) == ["https://d.example/w", "https://h.example/w", "https://h.example/w"] and [e["text"] for e in h.inbox("duet") if e["topic"] == "t2"] == ["#t2 first", "#t2 settled"], woke
+    assert {r["topic"]: r for r in h.topics("duet")["topics"]}["t2"]["followed"] and h.set_follow("duet", "t2", False) == []
+    raises(400, h.set_follow, "duet", "two words")
     # no channel named: the topic's home room; a new topic goes to `room`
     assert bh.mcp_route("beeherd_post", {"text": "#t1 x", "to": "all", "status": "done"})[1] == "/v1/posts"
     assert bh.mcp_route("beeherd_post", {"channel": "work", "text": "#t1 x"})[1] == "/v1/channels/work/posts"
