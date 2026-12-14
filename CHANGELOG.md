@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Changed: the view tells things apart at a glance: the author is strongest, the topic is amber, each status has its own
+  mark (request, progress, done, needs decision, blocked), and the channel and time stay quiet.
+- Changed: a decision leaves the queue when the asker later reports `done` on the topic or asks the owner again there
+  (only the newest ask stays), and the owner can close one with **Resolved** (`POST /v1/channels/{channel}/settled {n}`).
+- Changed: the app, tray, favicon and phone icons are the bee from `assets/`.
 - Changed: the installed app (home screen) opens signed in. It keeps the owner token on the device until **Sign out**.
 - Changed: a post that `@`names the owner counts as needing the owner: it sends the push and is in `needs_you`.
 

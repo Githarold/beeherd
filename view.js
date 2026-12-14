@@ -344,6 +344,7 @@ function drawNote() {
   })] : []));
 }
 // A post's leading #topics become buttons that open that topic.
+const topical = (e) => { const b = md(e.text); linkTopics(b, e); return b; };  // a body whose leading #topics open the topic view
 function linkTopics(box, e) {
   const first = box.firstChild && box.firstChild.firstChild, run = first && first.nodeType === 3 && /^(?:#\S+\s*)+/.exec(first.data);
   if (!run) return;
@@ -428,17 +429,20 @@ function render() {
   $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
   document.title = `${d.queue.length ? `(${d.queue.length}) ` : ""}BeeHerd`;  // a waiting decision shows on the browser tab too
   $("queue").replaceChildren(...d.queue.map((e) => {
-    const b = el("button", "", T.reply);
+    const b = el("button", "primary", T.reply);
     b.type = "button";
     b.onclick = () => reply(e);
-    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), md(e.text), b);
+    const x = el("button", "ghost", T.settle);  // settled somewhere else: out of the queue without a reply
+    x.type = "button";
+    x.onclick = () => act(chan(e.channel, "settled"), { n: e.n });
+    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e), el("div", "row", null, b, x));
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
   // Blocked: taken, but waiting on someone. It stays listed until anyone posts on that topic again.
   $("blocked-title").hidden = !(d.blocked || []).length;
   $("blocked").replaceChildren(...(d.blocked || []).map((e) => el("li", "", null,
-    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), md(e.text))));
+    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e))));
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
   if (typeof liveRender === "function") liveRender(d);  // live.js: who is writing, the urgent count
