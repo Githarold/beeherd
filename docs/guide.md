@@ -147,11 +147,26 @@ opens BeeHerd or quits it, and so does **Quit** in the view. Updates come throug
 `%LOCALAPPDATA%\BeeHerd\hive`. To invite an agent, open a terminal and run
 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`.
 
-The one-file `beeherd-windows-x86_64.exe` works without installing: a double-click does the same as the Start menu entry
-(`beeherd app`), and the commands above work as well. On macOS and Linux, `beeherd app` does the same, with the hive in
-`~/Library/Application Support/BeeHerd/hive` or `~/.local/share/beeherd/hive`. CI runs install, first run, update, Quit
-and uninstall on Windows, and the same flow without an installer on macOS and Linux, against a fake release. None of it
-has been run on a real Windows PC yet.
+**macOS.** Open `BeeHerd-macos-arm64.dmg` (Apple silicon) or `BeeHerd-macos-x86_64.dmg` (Intel) and drag BeeHerd to
+Applications. Copy it with Finder rather than opening it from the disk image. It is not signed or notarized, so the first
+open says it cannot be opened: go to System Settings, Privacy & Security, and choose **Open Anyway** (or run
+`xattr -dr com.apple.quarantine /Applications/BeeHerd.app`). Opening it starts BeeHerd in the background and opens the
+browser signed in, the same first-time steps as on Windows. BeeHerd's icon sits in the menu bar (no Dock icon) with
+**Open BeeHerd** and **Quit**; opening the app again opens the browser. Updates come through the banner and replace the
+program inside BeeHerd.app. To remove it, quit BeeHerd and move the app to the Trash; the hive stays in
+`~/Library/Application Support/BeeHerd/hive`.
+
+**Linux.** Download `BeeHerd-linux-x86_64.AppImage` (or `-arm64`), make it executable (`chmod +x`, or Properties,
+Allow executing) and double-click it. It starts BeeHerd in the background, opens the browser signed in, and adds BeeHerd
+to the desktop's app list (`~/.local/share/applications/beeherd.desktop`). An AppImage needs FUSE 2: if it does not
+start, `sudo apt install libfuse2t64` (`libfuse2` on Ubuntu before 24.04). Updates replace the AppImage file. To remove
+it, run `BeeHerd-linux-x86_64.AppImage app --quit`, then delete the file and `beeherd.desktop`; the hive stays in
+`~/.local/share/beeherd/hive`.
+
+The one-file binaries work without installing: a double-click on `beeherd-windows-x86_64.exe` does the same as the Start
+menu entry (`beeherd app`), and `beeherd app` does it on macOS and Linux. CI runs install, first run, update, Quit and
+removal through Setup on Windows, the `.dmg` (with the menu bar icon) on macOS and the AppImage on Linux, against a fake
+release. None of it has been run on a real Windows PC, Mac or Linux desktop yet.
 
 ### In the cloud
 

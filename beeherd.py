@@ -40,7 +40,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data; with no ./data, the hive `beeherd app` made, if there is one). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
-import base64, hashlib, hmac, html, http.client, ipaddress, json, os, platform, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, hmac, html, http.client, ipaddress, json, os, platform, plistlib, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -335,7 +335,14 @@ def update_command(kind, tag):
 def asset_name():
     o = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform)
     a = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    if o == "linux" and a and os.environ.get("APPIMAGE"):  # an AppImage replaces itself with the next AppImage
+        return f"BeeHerd-linux-{a}.AppImage"
     return o and a and f"beeherd-{o}-{a}" + (".exe" if o == "windows" else "")
+
+
+def program():
+    """The file this BeeHerd runs from and would replace: the AppImage when inside one, else the binary itself."""
+    return os.environ.get("APPIMAGE") or sys.executable
 
 
 def fetch(url, timeout=30):
@@ -400,7 +407,7 @@ def apply_update(rel, home=None, exe=None):
     hive, then swap; nothing changes when a step before the swap fails, and a failed swap leaves the old binary in place.
     Windows cannot overwrite a running .exe but can rename it: it becomes <name>.old, removed at the next start.
     Returns the backup folder (or None without a hive)."""
-    exe, name = Path(exe or sys.executable), asset_name()
+    exe, name = Path(exe or program()), asset_name()
     if name not in rel["assets"] or "SHA256SUMS" not in rel["assets"]:
         raise Err(400, f"release {rel['tag']} has no {name} or SHA256SUMS")
     try:
@@ -442,6 +449,14 @@ def apply_update(rel, home=None, exe=None):
         raise Err(500, f"could not replace {exe} ({e}); the old binary is still in place")
     if os.name == "nt":
         note_installed_version(rel["version"], exe)
+    plist = exe.parent.parent / "Info.plist"
+    if exe.parent.name == "MacOS" and plist.exists():  # BeeHerd.app: Finder's Get Info shows the new version too
+        try:  # plistlib is imported at the top: after the swap a one-file binary cannot load modules from itself
+            info = plistlib.loads(plist.read_bytes())
+            info["CFBundleShortVersionString"] = info["CFBundleVersion"] = rel["version"]
+            plist.write_bytes(plistlib.dumps(info))
+        except (OSError, ValueError):
+            pass
     return backup
 
 
@@ -450,9 +465,9 @@ FRESH = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # else a one-file 
 
 def restart_self():
     """Run the (new) binary with the same arguments in place of this one. The caller has closed the listening socket."""
-    args = [sys.executable, *sys.argv[1:]]
+    args = [program(), *sys.argv[1:]]
     if os.name != "nt":
-        os.execve(sys.executable, args, FRESH)  # same PID, so a service manager keeps tracking it
+        os.execve(args[0], args, FRESH)  # same PID, so a service manager keeps tracking it
     hide = 0x08000000 if "--app" in args else 0  # CREATE_NO_WINDOW: the app's server has no console
     try:  # leave a job object the old process may be in, so the new one outlives it
         subprocess.Popen(args, env=FRESH, creationflags=0x01000000 | hide)  # CREATE_BREAKAWAY_FROM_JOB
@@ -604,27 +619,55 @@ def tray(home, port, quit):
     return lambda: s32.Shell_NotifyIconW(2, ctypes.byref(nid))  # shortcut: no re-add after Explorer restarts; reopen BeeHerd to get it back
 
 
-def app(argv):
-    """beeherd app [--background|--quit]: start this machine's BeeHerd if it is not running, then open it in the browser."""
+def app_stop(home):
+    """Stop this machine's BeeHerd (the app's Quit, `app --quit`, the uninstallers). True once it is down."""
+    port = app_running(home)
+    if not port:
+        return True
+    tok = (home / "app-token").read_text(encoding="utf-8").strip() if (home / "app-token").exists() else ""
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/v1/quit", method="POST",
+                                                      headers={"authorization": f"Bearer {tok}"}), timeout=10).close()
+    except OSError:  # no owner yet (setup never finished): stop it the hard way
+        os.kill(json.loads((home / "app.json").read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
+    for _ in range(50):
+        if not app_running(home):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def desktop_entry():
+    """Linux AppImage: put BeeHerd in the desktop's app list (again on each start, as the AppImage may have moved)."""
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    try:
+        (data / "applications").mkdir(parents=True, exist_ok=True)
+        icon = data / "icons" / "hicolor" / "512x512" / "apps" / "beeherd.png"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes((APP / "icons" / "icon-512.png").read_bytes())
+        (data / "applications" / "beeherd.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=BeeHerd\nComment=The go-between for your personal agents\n"
+            f"Exec=\"{os.environ['APPIMAGE']}\" app\nIcon=beeherd\nTerminal=false\nCategories=Network;Office;\n", encoding="utf-8")
+    except OSError as e:  # no app-list entry is no reason not to start
+        print(f"could not add BeeHerd to the app list: {e}")
+
+
+def app(argv, bar=False):
+    """beeherd app [--background|--quit]: start this machine's BeeHerd if it is not running, then open it in the browser.
+    bar (macOS, BeeHerd.app opened from Finder): then stay in the menu bar until BeeHerd stops."""
     home = app_home()
     home.mkdir(parents=True, exist_ok=True)
-    port = app_running(home)
     if argv == ["--quit"]:
-        if not port:
+        if not app_running(home):
             return print("BeeHerd is not running")
-        tok = (home / "app-token").read_text(encoding="utf-8").strip() if (home / "app-token").exists() else ""
-        try:
-            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/v1/quit", method="POST",
-                                                          headers={"authorization": f"Bearer {tok}"}), timeout=10).close()
-        except OSError:  # no owner yet (setup never finished): stop it the hard way
-            os.kill(json.loads((home / "app.json").read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
-        for _ in range(50):
-            if not app_running(home):
-                return print("BeeHerd stopped")
-            time.sleep(0.2)
-        raise Err(500, "BeeHerd did not stop")
+        if not app_stop(home):
+            raise Err(500, "BeeHerd did not stop")
+        return print("BeeHerd stopped")
+    if os.environ.get("APPIMAGE"):
+        desktop_entry()
+    port = app_running(home)
     if not port:
-        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]) + ["serve", "--app"]
+        cmd = [program()] + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]) + ["serve", "--app"]
         env = {**FRESH, "BEEHERD_HOME": str(home)}
         if os.name == "nt":  # no console window, and not tied to the console this was started from
             subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -641,6 +684,88 @@ def app(argv):
     if argv == ["--background"]:
         return print(f"BeeHerd is running on http://127.0.0.1:{port}")
     open_app(home, port)
+    if bar:
+        menubar(home)
+
+
+def menubar(home):
+    """macOS: BeeHerd's icon in the menu bar while its server runs (Open BeeHerd, Quit); opening BeeHerd.app again opens
+    the browser. Standard library only: ctypes on the Objective-C runtime. Runs on the main thread until BeeHerd stops."""
+    import ctypes, ctypes.util
+    V, S = ctypes.c_void_p, ctypes.c_char_p
+    objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+    ctypes.cdll.LoadLibrary(ctypes.util.find_library("AppKit"))
+    for f, res, args in (("objc_getClass", V, [S]), ("sel_registerName", V, [S]), ("objc_allocateClassPair", V, [V, S, ctypes.c_size_t]),
+                         ("class_addMethod", ctypes.c_bool, [V, V, V, S]), ("objc_registerClassPair", None, [V])):
+        getattr(objc, f).restype, getattr(objc, f).argtypes = res, args
+    send = ctypes.cast(objc.objc_msgSend, V).value
+
+    def msg(obj, name, *args, restype=V, argtypes=()):  # objc_msgSend with this call's exact types (arm64 needs them)
+        return ctypes.CFUNCTYPE(restype, V, V, *argtypes)(send)(obj, objc.sel_registerName(name.encode()), *args)
+
+    cls = lambda n: objc.objc_getClass(n.encode())
+    text = lambda t: msg(cls("NSString"), "stringWithUTF8String:", t.encode(), argtypes=(S,))
+    lang = msg(msg(cls("NSLocale"), "preferredLanguages"), "firstObject")
+    ko = (msg(lang, "UTF8String", restype=S) or b"").startswith(b"ko") if lang else False
+    nsapp = msg(cls("NSApplication"), "sharedApplication")
+
+    def log(line):
+        with open(home / "beeherd.log", "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def do_open(*_):
+        try:
+            open_app(home, app_running(home))
+        except Exception as e:  # a failed open must not take the icon down
+            log(f"menu bar: {e}")
+
+    def do_quit(*_):
+        app_stop(home)
+        msg(nsapp, "terminate:", None, restype=None, argtypes=(V,))
+
+    def reopen(*_):
+        do_open()
+        return True
+
+    keep = [ctypes.CFUNCTYPE(None, V, V, V)(do_open), ctypes.CFUNCTYPE(None, V, V, V)(do_quit),
+            ctypes.CFUNCTYPE(ctypes.c_bool, V, V, V, ctypes.c_bool)(reopen)]  # held, or ctypes frees them under AppKit
+    delegate_cls = objc.objc_allocateClassPair(cls("NSObject"), b"BeeHerdMenu", 0)
+    for name, fn, types in (("openBeeHerd:", keep[0], b"v@:@"), ("quitBeeHerd:", keep[1], b"v@:@"),
+                            ("applicationShouldHandleReopen:hasVisibleWindows:", keep[2], b"c@:@c")):
+        objc.class_addMethod(delegate_cls, objc.sel_registerName(name.encode()), ctypes.cast(fn, V), types)
+    objc.objc_registerClassPair(delegate_cls)
+    delegate = msg(msg(delegate_cls, "alloc"), "init")
+    msg(nsapp, "setActivationPolicy:", 1, restype=ctypes.c_bool, argtypes=(ctypes.c_long,))  # accessory: menu bar, no Dock icon
+    msg(nsapp, "setDelegate:", delegate, restype=None, argtypes=(V,))
+    item = msg(msg(cls("NSStatusBar"), "systemStatusBar"), "statusItemWithLength:", -1.0, argtypes=(ctypes.c_double,))
+    msg(item, "retain")
+    button = msg(item, "button")
+    img = msg(msg(cls("NSImage"), "alloc"), "initWithContentsOfFile:", text(str(APP / "icons" / "icon-192.png")), argtypes=(V,))
+
+    class NSSize(ctypes.Structure):
+        _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+    if img:
+        msg(img, "setSize:", NSSize(18, 18), restype=None, argtypes=(NSSize,))
+        msg(button, "setImage:", img, restype=None, argtypes=(V,))
+    else:
+        msg(button, "setTitle:", text("BeeHerd"), restype=None, argtypes=(V,))
+    msg(button, "setToolTip:", text(f"BeeHerd {VERSION}"), restype=None, argtypes=(V,))
+    menu = msg(msg(cls("NSMenu"), "alloc"), "init")
+    for title, action in ((("BeeHerd 열기" if ko else "Open BeeHerd"), "openBeeHerd:"), (("종료" if ko else "Quit"), "quitBeeHerd:")):
+        mi = msg(msg(cls("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", text(title),
+                 objc.sel_registerName(action.encode()), text(""), argtypes=(V, V, V))
+        msg(mi, "setTarget:", delegate, restype=None, argtypes=(V,))
+        msg(menu, "addItem:", mi, restype=None, argtypes=(V,))
+    msg(item, "setMenu:", menu, restype=None, argtypes=(V,))
+    log(f"menu bar icon {'on' if item and button else 'failed'}")
+
+    def watch():  # BeeHerd stopped some other way (the view's Quit, an uninstall): the icon goes with it
+        while app_running(home):
+            time.sleep(3)
+        msg(nsapp, "performSelectorOnMainThread:withObject:waitUntilDone:", objc.sel_registerName(b"terminate:"), None, False,
+            restype=None, argtypes=(V, V, ctypes.c_bool))
+    threading.Thread(target=watch, daemon=True).start()
+    msg(nsapp, "run", restype=None)
 
 
 def mentions(text, agents):
@@ -2840,8 +2965,9 @@ def main(argv):
             Path(sys.executable + ".old").unlink(missing_ok=True)
         except OSError:
             pass
-    if not argv and getattr(sys, "frozen", False):  # a double-click on the binary
-        argv = ["app"]
+    bar = False
+    if getattr(sys, "frozen", False) and all(a.startswith("-psn") for a in argv):  # a double-click (old macOS adds -psn_...)
+        argv, bar = ["app"], sys.platform == "darwin" and ".app/Contents/MacOS/" in sys.executable
     if os.name == "nt" and sys.stdout is None:  # the installed BeeHerd.exe has no console: typed in a terminal, write there
         import ctypes
         if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS; fails when started from the Start menu
@@ -2861,7 +2987,7 @@ def main(argv):
                      batch=o["--batch"] * 60 if o.get("--batch") else None)
     if argv[:1] == ["app"] and argv[1:] in ([], ["--background"], ["--quit"]):
         try:
-            return app(argv[1:])
+            return app(argv[1:], bar)
         except Err as e:
             if os.name == "nt" and not argv[1:]:  # started by a double-click or the Start menu: show the message
                 if sys.stderr is None:  # no console at all (the installed app)
