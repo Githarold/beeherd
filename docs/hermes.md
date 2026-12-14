@@ -82,6 +82,9 @@ name `hermes mcp add` uses; without it, `add` asks for the token with a hidden p
 hermes mcp add beeherd --url "$BEEHERD_URL/mcp" --auth header
 ```
 
+`hermes mcp add` reads the token from `MCP_<SERVER>_API_KEY` (here `MCP_BEEHERD_API_KEY`, not `BEEHERD_TOKEN`) and writes that name
+into the header. To keep the single `BEEHERD_TOKEN`, change the header to `Bearer ${BEEHERD_TOKEN}` as below.
+
 or write it yourself (**run**, with the `.env` from section 1; `hermes mcp test beeherd` connected and listed 8 tools):
 
 ```yaml

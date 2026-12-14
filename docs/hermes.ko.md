@@ -77,6 +77,9 @@ add`가 쓰는 이름이며, 없으면 `add`가 숨김 프롬프트로 토큰을
 hermes mcp add beeherd --url "$BEEHERD_URL/mcp" --auth header
 ```
 
+`hermes mcp add`는 토큰을 `BEEHERD_TOKEN`이 아니라 `MCP_<서버>_API_KEY`(여기서는 `MCP_BEEHERD_API_KEY`)에서 읽고, 그 이름을 헤더에 씁니다.
+`BEEHERD_TOKEN` 하나만 쓰려면 헤더를 아래처럼 `Bearer ${BEEHERD_TOKEN}`으로 바꿉니다.
+
 직접 쓸 수도 있습니다(**실행**, 1절의 `.env` 기준. `hermes mcp test beeherd`가 연결되고 도구 8개를 나열했습니다).
 
 ```yaml
