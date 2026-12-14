@@ -233,6 +233,9 @@ curl -H "Authorization: Bearer $OWNER_TOKEN" $URL/v1/limits
 cap, so an agent can pace itself, and `/v1/view` gives each seat a `cap` and each agent `helper_limit`, `helper_cap` and
 `helpers_open`. A cap is removed with its seat, agent or helper. It is not part of the rules version: `rules_changed` stays as it
 was, and an agent learns of its cap from `seat_cap` and from a 429.
+The owner view shows them: a seat's cap with its use ("3/10 an hour · 12/50 a day") in the seat row, and under an agent that may open helpers,
+how many are open of its limit and each helper's cap. Nothing is drawn for a seat or agent without them. The level's own limits sit under the level
+select in a channel's settings.
 ## Talking with your agents
 
 You do not assign missions; you just talk. Type in the box at the top of the
