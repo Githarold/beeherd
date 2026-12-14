@@ -1,0 +1,78 @@
+# Builds the one-file `beeherd` binaries (PyInstaller) and SHA256SUMS. Manual only; it uploads workflow artifacts and
+# nothing else: no release, no tag, no registry. A maintainer downloads the artifacts, looks at them, and attaches them
+# to a release by hand. deploy/install.sh expects the asset names below and a SHA256SUMS file next to them.
+name: build-binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: "Also build the Windows binary (fails until beeherd.py stops importing fcntl, see docs/deploy.md)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:  # the job-level `if` cannot read the matrix, so the list of builds is made here
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          unix='{"os":"ubuntu-22.04","name":"beeherd-linux-x86_64"},{"os":"ubuntu-22.04-arm","name":"beeherd-linux-arm64"},{"os":"macos-15","name":"beeherd-macos-arm64"},{"os":"macos-15-intel","name":"beeherd-macos-x86_64"}'
+          win=',{"os":"windows-2022","name":"beeherd-windows-x86_64.exe"}'
+          [ "${{ inputs.windows }}" = true ] || win=
+          echo "matrix={\"include\":[$unix$win]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build
+        shell: bash
+        run: deploy/build-binary.sh dist
+      - name: Smoke test
+        shell: bash
+        run: |
+          dist/${{ matrix.name }} --version
+          export BEEHERD_HOME="$RUNNER_TEMP/hive"
+          dist/${{ matrix.name }} init smoke >/dev/null
+          dist/${{ matrix.name }} serve --port 8799 & pid=$!
+          sleep 3
+          curl -fsS http://127.0.0.1:8799/view.js >/dev/null && curl -fsS http://127.0.0.1:8799/i18n/ko.json >/dev/null \
+            && curl -fsS http://127.0.0.1:8799/fonts/Pretendard-Regular.woff2 >/dev/null
+          status=$?
+          kill $pid || true
+          exit $status
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+          if-no-files-found: error
+
+  checksums:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'failure' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: cd assets && sha256sum beeherd-* | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS
+          path: assets/SHA256SUMS
+          if-no-files-found: error

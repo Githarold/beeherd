@@ -1,0 +1,35 @@
+#!/bin/sh
+# Build a one-file `beeherd` for the machine this runs on, with PyInstaller.
+#   deploy/build-binary.sh [OUTDIR]     (default ./dist) -> OUTDIR/beeherd-<os>-<arch>[.exe]
+# Needs Python 3.12+ with venv. PyInstaller is installed into a throwaway venv, never into your system.
+set -eu
+cd "$(dirname "$0")/.."
+out=${1:-dist}
+PYINSTALLER_VERSION=${PYINSTALLER_VERSION:-6.22.3}   # pinned; bump on purpose
+
+case "$(uname -s)" in
+  Linux) os=linux ;; Darwin) os=macos ;; MINGW*|MSYS*|CYGWIN*) os=windows ;;
+  *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=x86_64 ;; arm64|aarch64) arch=arm64 ;;
+  *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;;
+esac
+name=beeherd-$os-$arch; sep=:; ext=
+[ "$os" = windows ] && { ext=.exe; sep=';'; }
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+python3 -m venv "$work/venv"
+if [ "$os" = windows ]; then py="$work/venv/Scripts/python"; else py="$work/venv/bin/python"; fi
+"$py" -m pip install --quiet "pyinstaller==$PYINSTALLER_VERSION"
+
+# The view files sit next to beeherd.py inside the bundle, which is where beeherd.py looks (APP = its own folder).
+"$py" -m PyInstaller --onefile --clean --noconfirm --name "$name" \
+  --distpath "$work/dist" --workpath "$work/build" --specpath "$work" \
+  --add-data "$PWD/view.html$sep." --add-data "$PWD/view.css$sep." --add-data "$PWD/view.js$sep." \
+  --add-data "$PWD/i18n${sep}i18n" --add-data "$PWD/fonts${sep}fonts" \
+  beeherd.py
+
+mkdir -p "$out"
+mv "$work/dist/$name$ext" "$out/"
+echo "built $out/$name$ext"

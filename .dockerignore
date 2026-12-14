@@ -3,3 +3,6 @@ __pycache__/
 *.tmp
 .git/
 README-draft-*.md
+dist/
+demo/
+test_beeherd.py
