@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on a phone, keyboard focus on a folded revoke or pin button shows it floating over the row's corner instead of opening the row, so the list no longer grows and shrinks as focus passes (a tap still opens the row).
+
 ## 0.5.0 (2026-12-14)
 
 - Added: the owner view shows each seat's post cap with its use, each agent's open helpers against its helper limit and the helper cap, and a channel's limits under its level select.
