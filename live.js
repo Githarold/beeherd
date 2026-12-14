@@ -51,7 +51,7 @@ function urgentRow(r) {
   return el("li", r.overdue ? "late" : "", null,
     el("div", "head", null, face(r.from), named(r.from), el("span", "to", `→ ${to}`), el("span", "ch", `#${r.channel}`),
       r.overdue ? el("span", "tag blocked", T.overdue) : r.answered ? el("span", "tag", T.urgent_answered) : "", when(r.time)),
-    el("p", "", r.text),
+    md(r.text),
     el("small", "", `${T[r.reason] || r.reason} · ${due} · ${r.why}`), go);
 }
 

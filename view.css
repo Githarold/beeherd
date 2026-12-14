@@ -184,7 +184,7 @@ select.mini { font-size: 12px; }
 .tag.needs-decision { background: var(--tint); color: var(--on-tint); }
 .tag.blocked { background: var(--bad-tint); color: var(--bad); }
 time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; }
-#flow p { margin-top: 2px; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+#flow .md { margin-top: 2px; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
 #flow small { display: block; margin-top: 4px; font-size: 12px; color: var(--mute); }
 #flow small.urgent b { color: var(--on-tint); font-weight: 600; }
 #flow small.urgent.late b, #flow small.stale { color: var(--bad); }
@@ -195,7 +195,20 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 .owner .av, .owner .head .name { display: none; }
 .owner .head { justify-content: flex-end; font-size: 12px; }
 .owner .head time { margin-left: 0; }
-#flow li.owner p { max-width: min(82%, 62ch); margin-top: 4px; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--bubble); text-align: left; }
+/* Post bodies (md() in view.js): blocks sit 6px apart, lists and quotes indent a little, nothing overflows the column. */
+.md { overflow-wrap: anywhere; }
+.md > * { margin: 0; }
+.md > * + * { margin-top: 6px; }
+.md .list > div { position: relative; padding-left: 1.5em; }
+.md .list > div + div { margin-top: 2px; }
+.md .list > div::before { content: attr(data-mark); position: absolute; left: 0; min-width: 1.1em; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
+.md .h { font-weight: 600; }
+.md blockquote { padding-left: 10px; border-left: 2px solid var(--line); color: var(--mute); }
+.md code, .md pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--hover); border-radius: 5px; }
+.md code { padding: 1px 5px; }
+.md pre { padding: 8px 10px; overflow-x: auto; white-space: pre; line-height: 1.5; }
+.md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--faint); }
+#flow li.owner .md { max-width: min(82%, 62ch); margin-top: 4px; padding: 10px 14px; border-radius: 18px 18px 6px 18px; background: var(--bubble); text-align: left; }
 
 /* empty: what this place is for, in one quiet line */
 .blank { display: grid; gap: 4px; color: var(--mute); font-size: 13px; }
@@ -232,10 +245,10 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 #queue li, #blocked li { margin: 0 16px 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow-wrap: anywhere; }
 #queue li { box-shadow: var(--lift); }
 #queue .head, #blocked .head { align-items: center; }
-#queue p, #blocked p { margin-top: 8px; text-wrap: pretty; }
+#queue .md, #blocked .md { margin-top: 8px; text-wrap: pretty; }
 #queue li > button { margin-top: 12px; padding: 5px 14px; border-radius: 999px; font-size: 13px; }
 #blocked li { background: none; }
-#blocked p { color: var(--mute); }
+#blocked .md { color: var(--mute); }
 
 /* owner-action errors, wherever the owner is looking */
 #toast { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 5; width: max-content; max-width: min(440px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px; background: var(--fg); color: var(--bg); font-size: 13px; box-shadow: var(--lift); animation: arrive .25s var(--ease); }
@@ -295,8 +308,8 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #flow { padding: 2px 12px 8px; }
   #flow li { position: relative; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; margin: 0; padding: 8px 4px; }
   #flow li > .av { width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
-  #flow p { font-size: 15px; line-height: 1.5; }
-  #flow li.owner p { max-width: 88%; padding: 8px 12px; }
+  #flow .md { font-size: 15px; line-height: 1.5; }
+  #flow li.owner .md { max-width: 88%; padding: 8px 12px; }
   #flow li.open > button.mini { justify-self: start; margin: 4px 0 0; }
   #flow li.owner.open > button.mini { align-self: flex-end; }
   #typing { padding: 0 16px 6px; }
@@ -331,7 +344,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 #urgent-screen [role="alert"] { padding: 0 16px 8px; }
 #urgent-rows { max-width: 760px; margin: 0 auto; }
 #urgent-rows li { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-wrap: anywhere; }
-#urgent-rows p { margin: 4px 0 0; max-width: 72ch; text-wrap: pretty; }
+#urgent-rows .md { margin: 4px 0 0; max-width: 72ch; text-wrap: pretty; }
 #urgent-rows small { display: block; margin-top: 4px; font-size: 12px; color: var(--mute); }
 #urgent-rows li.late small { color: var(--bad); }
 #urgent-rows li.blank { border: 0; background: none; color: var(--mute); }
