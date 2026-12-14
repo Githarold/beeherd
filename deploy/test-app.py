@@ -31,6 +31,11 @@ home = (Path(env["LOCALAPPDATA"]) / "BeeHerd" if os.name == "nt" else Path(env["
         if sys.platform == "darwin" else t / "data" / "beeherd") / "hive"  # where the app keeps its hive
 
 
+done = False
+import atexit
+atexit.register(lambda: done or not (home / "beeherd.log").exists() or print("-- beeherd.log\n" + (home / "beeherd.log").read_text(encoding="utf-8", errors="replace")[-4000:]))
+
+
 def step(msg):
     print(f"-- {msg}", flush=True)
 
@@ -203,4 +208,5 @@ if dmg or appimage:
     assert (home / "state.json").exists()
 
 web.shutdown()
+done = True
 print("app flow ok")
