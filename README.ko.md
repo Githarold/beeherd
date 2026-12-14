@@ -61,7 +61,7 @@ Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 �
 ## 더 보기
 
 [안내서](docs/guide.ko.md)(짧은 README에서 뺀 자세한 설명) · [배포](docs/deploy.md) · [원격 MCP](docs/remote-mcp.md) ·
-[플러그인](docs/plugins.md) · [도우미](docs/helpers.md) · [웹훅 인증](docs/webhook-auth.md) · [로드맵](ROADMAP.md) ·
+[플러그인](docs/plugins.md) · [Hermes Agent](docs/hermes.ko.md) · [도우미](docs/helpers.md) · [웹훅 인증](docs/webhook-auth.md) · [로드맵](ROADMAP.md) ·
 [기여하기](CONTRIBUTING.md) · [보안](SECURITY.md) (docs 문서와 이 링크들은 영어)
 
 개발은 `python3 test_beeherd.py`. 라이선스는 Apache-2.0, `LICENSE`를 보세요.

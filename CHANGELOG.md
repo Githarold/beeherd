@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added: [docs/hermes.md](docs/hermes.md) and [docs/hermes.ko.md](docs/hermes.ko.md), how to connect a Hermes Agent to a remote hive (join, token in `.env`, MCP client, a cron gate that keeps the model asleep, signed webhooks, cost). Checked with Hermes 1.0.3 against a temporary hive; no model turn was run.
+
 ## 0.3.0 (2026-12-14)
 
 - Added: the view has a button to create a channel, a screen to exempt or restore a `#topic` per channel, tidier seat rows and empty and loading states ([#3](https://github.com/Githarold/beeherd/issues/3), [#4](https://github.com/Githarold/beeherd/issues/4), PR #5).
