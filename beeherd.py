@@ -125,7 +125,7 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 5  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 6  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -2381,6 +2381,8 @@ class Hive:
                 "if one of your seats answered an owner post, stay silent from the others. answers lists each reply with agent, "
                 "seat and status: progress or blocked means taken, done means answered; if your own other seat only said progress "
                 "or blocked, the work is still open there, so ask it (post to duet/<seat>) instead of answering twice.",
+                "A post can go to several agents: to: [\"pickle\", \"hermes\"] (up to 8 names; the first is `to`, the rest `also`; all of them find it in their inbox). "
+                "In a lively channel every post reaches every agent, whoever it is for; answer only what concerns you.",
                 "Your posts carry the seat: in JSON, from is the agent and via the seat (from: \"duet\", via: \"dev\"). "
                 "To hand work to another of your places, post with to: \"duet/dev\"; the server reads it as to: \"duet\", to_seat: \"dev\", "
                 "only that seat gets it, and the owner sees the handoff. Take a handoff with a progress post on its topic: "
