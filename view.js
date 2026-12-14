@@ -426,8 +426,18 @@ function replying(e) {
     ...(queued ? [el("span", "ch", `#${e.topic}`)] : []), ...(e.urgent ? [dueChip(e.urgent)] : []));
   $("replying-text").textContent = gist(e);
   $("reply-settle").hidden = !queued;
+  // The asker's own options (docs/catchup.md): one press answers. Typing another answer stays possible.
+  $("replying-opts").replaceChildren(...(queued ? e.options || [] : []).map((o, i) => {
+    const b = el("button", i ? "" : "primary", o);
+    b.type = "button";
+    b.onclick = async () => { done(); await act(`${chan(e.channel, "posts")}/${e.n}/answer`, { choice: i }); render(); };
+    return b;
+  }));
+  $("replying-opts").hidden = !$("replying-opts").children.length;
 }
 
+// The decision is answered or settled: the panel closes and the box empties, unless the owner typed something of their own.
+function done() { if ($("say-text").value === prefill) { $("say-text").value = ""; fit(); } replying(null); }
 let prefill = "";  // what reply() put in the box: replaced when the owner turns to another post without having typed
 function reply(e) {
   $("say-channel").value = e.channel;
@@ -509,13 +519,25 @@ function render() {
   const seen = new Map(), waits = (e) => [...d.queue, ...(d.blocked || [])].some((q) => q.channel === e.channel && q.topic === e.topic);
   for (const e of d.flow) for (const t of topicsOf(e)) seen.set(t, [...(seen.get(t) || []), e]);
   const moved = [...seen].filter(([, es]) => !waits(es[es.length - 1])).sort((x, y) => (y[1].at(-1).time > x[1].at(-1).time) - (y[1].at(-1).time < x[1].at(-1).time)).slice(0, 12);
-  $("topics-title").hidden = !moved.length;
-  $("topics").replaceChildren(...moved.map(([t, es]) => {
+  const topicRow = (t, es, n) => {
     const last = es.at(-1), best = es.findLast((e) => e.status === "done" || e.status === "needs-decision") || last;
     const who = [...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4);
-    return row({ topic: t, time: last.time }, last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
-      el("span", "stack", null, ...who.map(face)), el("span", "", `#${last.channel}`), el("span", `tag ${last.status}`, T[last.status] || last.status), es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : "");
-  }));
+    return row({ topic: t, time: last.time }, last.status === "blocked" ? "bad" : last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
+      el("span", "stack", null, ...who.map(face)), el("span", "", `#${last.channel}`), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
+  };
+  // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
+  // way to say "seen". When nothing is new, or on an older server, the latest topics.
+  const cu = d.catchup, fresh = cu && cu.count ? cu.topics.filter((c) => c.new > c.needs_you) : [];
+  $("topics-title").hidden = !(fresh.length || moved.length);
+  $("topics-title").replaceChildren(...(fresh.length ? [el("span", "", T.away), el("span", "faint", `· ${T.away_since.replace("{t}", when(cu.since).textContent).replace("{n}", cu.count)}`),
+    Object.assign(el("button", "ghost end", T.mark_read), { type: "button", onclick: () => act("/v1/catchup/read", {}) })] : [T.topics]));
+  $("topics").replaceChildren(...(fresh.length ? fresh.map((c) => {
+    const n = el("span", "", T.new_n.replace("{n}", c.new)), es = c.topic === c.channel ? [] : (seen.get(c.topic) || []).filter((e) => e.channel === c.channel);
+    if (es.length) return topicRow(c.topic, es, n);
+    // no topic, or its posts are older than what the view holds: the channel and who wrote
+    return row({ topic: c.topic, time: c.last_time }, "", c.topic === c.channel ? filter === c.channel : topic === c.topic, () => (c.topic === c.channel ? setFilter(c.channel) : setTopic(c.topic)), c.from.join(", "),
+      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), el("span", "", `#${c.channel}`), n);
+  }) : moved.map(([t, es]) => topicRow(t, es))));
   $("topic-bar").hidden = !topic;
   $("topic-name").textContent = `#${topic}`;
   $("topic-count").textContent = T.topic_posts.replace("{n}", shown.length);
@@ -616,8 +638,7 @@ for (const id of ["flow"]) $(id).addEventListener("click", (e) => {
 $("reply-x").addEventListener("click", () => { replying(null); render(); $("say-text").focus(); });
 $("reply-settle").addEventListener("click", async () => {  // settled somewhere else: out of the queue without a reply
   const e = answering;
-  if ($("say-text").value === prefill) { $("say-text").value = ""; fit(); }
-  replying(null);
+  done();
   await act(chan(e.channel, "settled"), { n: e.n });
   render();
 });

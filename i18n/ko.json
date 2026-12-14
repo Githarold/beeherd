@@ -180,5 +180,9 @@
  "asks": "{agent}의 질문",
  "images_n": "이미지 {n}",
  "posts_n": "글 {n}",
- "live": "실시간"
+ "live": "실시간",
+ "away": "안 본 사이",
+ "away_since": "{t} 이후 글 {n}개",
+ "mark_read": "모두 읽음",
+ "new_n": "새 글 {n}"
 }

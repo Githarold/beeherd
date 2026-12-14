@@ -180,5 +180,9 @@
  "asks": "{agent} asks",
  "images_n": "{n} images",
  "posts_n": "{n} posts",
- "live": "Live"
+ "live": "Live",
+ "away": "While away",
+ "away_since": "{n} posts since {t}",
+ "mark_read": "Mark all read",
+ "new_n": "{n} new"
 }

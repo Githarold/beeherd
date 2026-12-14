@@ -1173,6 +1173,56 @@ def test_watch_failure_and_lively():
     assert woke == ["https://h.example/w"], woke
 
 
+def test_catchup_and_choices():
+    """docs/catchup.md: the owner's catch-up mark (all, channel, topic), and options on a decision answered with one tap."""
+    h, t = clocked(); agent(h, "hermes")
+    h.post("duet", "general", "all", "request", "#trip where?")
+    h.post("pickle", "general", "all", "done", "#trip booked")
+    h.post("duet", "general", "all", "progress", "#food ideas")
+    h.post("owner", "general", "all", "request", "#trip mine")  # the owner's own posts are never new
+    t[0] += timedelta(hours=30)
+    h.post("hermes", "general", "all", "done", "#trip after a day")
+    c = h.view()["catchup"]
+    assert c["first"] and c["count"] == 1 and c["channels"] == {"general": 1}, c  # before the first mark: the last 24 hours
+    c = h.catchup_read("general", "trip")  # the first mark, one topic: older than a day counts as seen elsewhere
+    assert not c["first"] and c["count"] == 0, c  # trip is marked, the rest is older than a day
+    h.post("pickle", "general", "all", "done", "#trip again")
+    h.post("pickle", "general", "all", "done", "#food again")
+    c = h.view()["catchup"]
+    topics = {x["topic"]: x for x in c["topics"]}
+    assert c["count"] == sum(x["new"] for x in c["topics"]) and topics["trip"]["new"] == 1 and topics["food"]["from"][0] == "pickle", c
+    assert h.catchup_read()["count"] == 0 and h.view()["catchup"]["since"] == h.stamp()  # everything
+    h.post("duet", "general", "all", "done", "#food third")
+    assert h.view()["catchup"]["count"] == 1 and h.catchup_read("general")["count"] == 0
+    raises(404, h.catchup_read, "nope")
+    # options: a decision with choices; one tap answers it as the owner, to the asker, and leaves the queue
+    r = h.post("duet", "general", "owner", "needs-decision", "#hotel Which one?", options=["A cheap", "B central"])
+    assert r["line"].endswith("| #hotel Which one? [options A cheap|B central]")
+    e = h.entries("general")[-1]
+    assert e["options"] == ["A cheap", "B central"] and e["text"] == "#hotel Which one?" and h.entries("general")[0]["options"] == []
+    assert any(q["n"] == e["n"] for q in h.view()["queue"]) and h.view()["catchup"]["topics"][0]["needs_you"] == 1
+    for bad in ([], ["only"], ["a"] * 7, ["a", "b|c"], ["a", "b]"], ["a", ""], ["a", "x" * 41], ["a", 1], "ab"):
+        raises(400, lambda o: h.post("duet", "general", "owner", "needs-decision", "#hotel x", options=o), bad)
+    raises(400, lambda o: h.post("duet", "general", "owner", "request", "#hotel x", options=o), ["a", "b"])  # only with needs-decision
+    raises(400, h.post, "duet", "general", "owner", "needs-decision", "#hotel x [options a|b]")
+    raises(400, h.answer, "general", e["n"], 2); raises(400, h.answer, "general", 1, 0); raises(404, h.answer, "general", 99, 0)
+    a = h.answer("general", e["n"], 1)
+    reply = h.entries("general")[a["n"] - 1]
+    assert (reply["from"], reply["to"], reply["status"], reply["text"], reply["owner"]) == ("owner", "duet", "request", "#hotel B central", True)
+    assert not any(q["n"] == e["n"] for q in h.view()["queue"])
+    # HTTP: owner only
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    dtok = agent(h, "newbie")
+    for method, path in (("GET", "/v1/catchup"), ("POST", "/v1/catchup/read"), ("POST", "/v1/channels/general/posts/1/answer")):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", method=method, data=b"{}" if method == "POST" else None,
+                                     headers={"authorization": f"Bearer {dtok}", "content-type": "application/json"})
+        try:
+            urllib.request.urlopen(req); assert False, path
+        except urllib.error.HTTPError as err:
+            assert err.code == 403, (path, err.code)
+    srv.shutdown()
+
+
 def test_urgent():
     h, t = clocked()
     u = {"reason": "time-window", "why": "booking closes at 13:00", "deadline": "2026-01-01 13:00"}
