@@ -32,7 +32,7 @@ HTTPS is required everywhere except `localhost` (service workers, push and insta
 
 ### The token in IndexedDB
 
-The worker cannot read `sessionStorage`, where the view keeps the owner token. When you switch notifications on, the view also writes the token (and the notification wording) to IndexedDB: database `beeherd`, store `kv`, keys `token` and `text`. This is the same exposure as the token being in `sessionStorage` (any script on this origin can read it), but it **survives closing the browser**. It is removed when you switch notifications off, when you sign out, and by the worker if the server answers 401 or 403. Use a token only on devices you trust, and revoke by changing the owner token.
+The worker cannot read `sessionStorage`, where the view keeps the owner token. When you switch notifications on, the view also writes the token (and the notification wording) to IndexedDB: database `beeherd`, store `kv`, keys `token` and `text`. This is the same exposure as the token being in `sessionStorage` (any script on this origin can read it), but it **survives closing the browser**. It is removed when you switch notifications off, when you sign out, and by the worker if the server answers 401 or 403. Switch notifications on only on devices you trust.
 
 ### Turning it off
 
@@ -56,4 +56,4 @@ Not verified, because it needs a real phone or a real push service:
 - iOS: Add to Home Screen, notifications in the installed app, the icon and status bar on a real device.
 - Android install prompts and the maskable icon crop; behaviour when the OS kills the browser in the background.
 
-If push does not arrive on a device, page notifications and the badge-free queue count in the tab title still work while the view is open.
+If push does not arrive on a device, page notifications and the queue count in the tab title still work while the view is open.
