@@ -17,6 +17,39 @@ function writing(d) {
   });
 }
 
+// What each agent says it is doing ("on the phone"): its newest line, under its name in Now. The server drops a lapsed one.
+function doing(d) {
+  d.now.forEach((a, i) => {
+    const mine = (d.doing || []).filter((r) => r.agent === a.agent).sort((x, y) => (x.since < y.since ? 1 : -1))[0];
+    if (mine && $("now").children[i]) $("now").children[i].children[0].after(el("span", "sub doing", mine.text));
+  });
+}
+
+// The server's stream says when something changed (no content): look once, a moment later, since events come in bursts.
+// An older server has no stream (404): ask again in a minute and leave the 15-second poll as it was.
+async function stream() {
+  const tk = sessionStorage.getItem("bh");
+  let wait = 3000;
+  if (tk && !$("app").hidden) try {
+    const r = await fetch("/v1/stream", { headers: { authorization: `Bearer ${tk}`, accept: "text/event-stream" } });
+    if (r.ok && r.body) {
+      const rd = r.body.getReader(), dec = new TextDecoder();
+      live = true;
+      for (let buf = ""; ;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        if (sessionStorage.getItem("bh") !== tk) { rd.cancel(); break; }  // signed out
+        const events = (buf += dec.decode(value, { stream: true })).split("\n\n");
+        buf = events.pop();
+        if (events.some((x) => /^event: /m.test(x))) { clearTimeout(stream.t); stream.t = setTimeout(refresh, 300); }
+      }
+    } else wait = 60000;
+  } catch { /* the connection dropped: try again */ }
+  live = false;
+  setTimeout(stream, wait);
+}
+stream();
+
 function urgentOn() { return location.hash === "#urgent" && !$("app").hidden; }
 
 function urgentSync() {
@@ -68,6 +101,8 @@ async function loadUrgent() {
 
 function liveRender(d) {
   writing(d);
+  doing(d);
+  $("say-attach").hidden = !("doing" in d);  // a server from before files and "doing" (docs/live.md) takes no upload
   $("urgent-count").textContent = d.urgent_open || "";
   if (liveRender.lang !== lang) {  // first render, or the language was switched
     liveRender.lang = lang;

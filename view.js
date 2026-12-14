@@ -249,6 +249,7 @@ function post(e) {
   const body = md(e.text);
   linkTopics(body, e);
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, body);
+  if (e.files && e.files.length) item.append(pics(e.files));
   item.dataset.post = `${e.channel}/${e.n}`;  // live.js scrolls to it from the urgent list
   if (e.urgent) item.append(urgent(e.urgent));
   if (e.lapsed) item.append(el("small", "stale", e.stale ? T.lapsed_stale : T.lapsed));
@@ -261,6 +262,20 @@ function post(e) {
   pb.ariaLabel = `${pb.textContent}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
   item.append(pb);
   return item;
+}
+
+// Images on a post. An <img src> cannot carry the token, so each file is fetched with it once and shown from a blob: URL.
+const blobs = new Map();
+const blobOf = (f) => blobs.get(f.id) || blobs.set(f.id, fetch(`/v1/files/${encodeURIComponent(f.id)}`, { headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}` } })
+  .then((r) => (r.ok ? r.blob() : Promise.reject(r.status))).then((b) => URL.createObjectURL(b)).catch(() => (blobs.delete(f.id), ""))).get(f.id);
+function pics(files) {
+  return el("div", "pics", null, ...files.map((f) => {
+    const img = el("img"), b = el("button", "pic", null, img);
+    b.type = "button"; b.title = f.name; img.alt = f.name; img.loading = "lazy";
+    blobOf(f).then((u) => { if (u) img.src = u; else b.replaceWith(el("span", "pic gone", f.name)); });
+    b.onclick = () => { $("pic-img").src = img.src; $("pic-img").alt = $("pic-name").textContent = f.name; $("pic").showModal(); };
+    return b;
+  }));
 }
 
 const field = (label, control) => el("label", "field", null, el("span", "", label), control);
@@ -439,7 +454,7 @@ function render() {
     const x = el("button", "ghost", T.settle);  // settled somewhere else: out of the queue without a reply
     x.type = "button";
     x.onclick = () => act(chan(e.channel, "settled"), { n: e.n });
-    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e), el("div", "row", null, b, x));
+    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e), e.files && e.files.length ? pics(e.files) : "", el("div", "row", null, b, x));
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
@@ -643,6 +658,35 @@ $("update-go").addEventListener("click", async () => {
 });
 $("say-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.mode); });
 
+// Images to send with the next post: picked, pasted or dropped. They are uploaded when the post is sent.
+let attached = [];
+function drawAttached() {
+  $("say-files").hidden = !attached.length;
+  $("say-files").replaceChildren(...attached.map((f) => {
+    const img = el("img"), x = el("button", "ghost", "×");
+    img.src = f.url; img.alt = f.file.name;
+    x.type = "button"; x.ariaLabel = `${T.close}: ${f.file.name}`;
+    x.onclick = () => { URL.revokeObjectURL(f.url); attached = attached.filter((a) => a !== f); drawAttached(); };
+    return el("li", "", null, img, x);
+  }));
+}
+function attach(files) {
+  $("msg").textContent = "";
+  for (const file of files) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
+    if (file.size > 5 * 1024 * 1024) { $("msg").textContent = T.attach_big; continue; }
+    if (attached.length >= 4) { $("msg").textContent = T.attach_many; break; }
+    attached.push({ file, url: URL.createObjectURL(file) });
+  }
+  drawAttached();
+}
+const b64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = no; r.readAsDataURL(file); });
+$("say-attach").addEventListener("click", () => $("say-file").click());
+$("say-file").addEventListener("change", () => { attach($("say-file").files); $("say-file").value = ""; });
+$("say-text").addEventListener("paste", (e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); attach(f); } });
+$("say").addEventListener("dragover", (e) => e.preventDefault());
+$("say").addEventListener("drop", (e) => { e.preventDefault(); attach(e.dataTransfer.files); });
+
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("say-text").value.trim();
@@ -651,11 +695,21 @@ $("say").addEventListener("submit", async (e) => {
   const who = [...new Set([...text.matchAll(MENTION)].map((m) => m[1]).filter((a) => data.agents.includes(a)))];
   if (mode === "mentions" && who.length !== 1) return ($("msg").textContent = who.length ? T.mention_one : T.mention_none);
   try {
+    const headers = { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" };
+    for (const f of attached) {  // one that is already up keeps its id if the post itself fails
+      if (f.id) continue;
+      const u = await fetch("/v1/files", { method: "POST", headers, body: JSON.stringify({ name: f.file.name, data: await b64(f.file) }) });
+      if (!u.ok) return fail(u.status, (await u.json().catch(() => ({}))).error || u.statusText);
+      f.id = (await u.json()).id;
+    }
     const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
-      method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
-      body: JSON.stringify({ to: mode === "mentions" ? who[0] : "all", status: "request", text }) });
+      method: "POST", headers,
+      body: JSON.stringify({ to: mode === "mentions" ? who[0] : "all", status: "request", text, ...(attached.length ? { files: attached.map((f) => f.id) } : {}) }) });
     if (!r.ok) return fail(r.status, (await r.json()).error);
   } catch { return fail(0, T.offline); }
+  attached.forEach((f) => URL.revokeObjectURL(f.url));
+  attached = [];
+  drawAttached();
   $("say-text").value = "";
   fit();
   $("flow").scrollTop = $("flow").scrollHeight;
@@ -757,4 +811,5 @@ $("quit").addEventListener("click", async () => {
 tab("flow");
 if (sessionStorage.getItem("bh")) { $("gate").hidden = true; $("app").hidden = false; }  // a reload opens straight into the hive, not the token form
 loadText().then(linkLogin).then(refresh);
-setInterval(refresh, 15000);
+let live = false, beat = 0;  // live.js: the server's stream is up, so it says when to look; the poll drops to once a minute
+setInterval(() => { if (!live || ++beat % 4 === 0) refresh(); }, 15000);
