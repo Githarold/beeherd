@@ -9,7 +9,7 @@ function writing(d) {
   const rows = d.typing || [], seat = (r) => (r.seat && r.seat !== "main" ? `${r.agent}/${r.seat}` : r.agent);
   const shown = rows.filter((r) => !filter || r.channel === filter);
   $("typing").hidden = !shown.length;
-  $("typing").textContent = shown.map((r) => T.typing_in.replace("{agent}", seat(r)) + (filter ? "" : ` #${r.channel}`)).join(" · ");
+  $("typing").textContent = shown.map((r) => T.typing_in.replace("{agent}", seat(r)) + (filter ? "" : ` (${r.channel})`)).join(" · ");
 }
 
 // The server's stream says when something changed (no content): look once, a moment later, since events come in bursts.
@@ -70,7 +70,7 @@ function urgentRow(r) {
   const due = r.until ? `${T.due} ${when(r.until).textContent}` : `${T.waiting} ${r.waiting_on}`;
   const go = small(T.urgent_go, () => showPost(r));
   return el("li", r.overdue ? "late" : "", null,
-    el("div", "head", null, face(r.from), named(r.from), el("span", "to", `→ ${to}`), el("span", "ch", `#${r.channel}`),
+    el("div", "head", null, face(r.from), named(r.from), el("span", "to", `→ ${to}`), el("span", "ch", r.channel),
       r.overdue ? el("span", "tag blocked", T.overdue) : r.answered ? el("span", "tag", T.urgent_answered) : "", when(r.time)),
     md(r.text),
     el("small", "", `${T[r.reason] || r.reason} · ${due} · ${r.why}`), go);

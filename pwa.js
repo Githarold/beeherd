@@ -82,7 +82,7 @@
   const needs = (e, d) => e.from !== d.owner && (e.to === d.owner || (e.mentions || []).includes(d.owner) || e.status === "needs-decision" || e.urgent);
   async function tell(fresh) {
     const reg = await ready;
-    const one = (e) => reg.showNotification(`${e.from} · #${e.channel}`, { body: e.text.slice(0, 140), tag: `${e.channel}/${e.n}`, icon: "/icons/icon-192.png", data: { channel: e.channel } });
+    const one = (e) => reg.showNotification(`${e.from} · ${e.channel}`, { body: e.text.slice(0, 140), tag: `${e.channel}/${e.n}`, icon: "/icons/icon-192.png", data: { channel: e.channel } });
     if (fresh.length <= 3) return Promise.all(fresh.map(one));
     return reg.showNotification("BeeHerd", { body: T.push_many.replace("{n}", fresh.length), tag: "beeherd-new", icon: "/icons/icon-192.png", data: { channel: fresh[0].channel } });
   }

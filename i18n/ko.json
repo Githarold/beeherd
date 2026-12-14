@@ -71,7 +71,7 @@
  "urgent_s_answered": "답 받음",
  "urgent_s_all": "전체",
  "typing_in": "{agent} 쓰는 중…",
- "typing_now": "#{channel}에 쓰는 중…",
+ "typing_now": "{channel}에 쓰는 중…",
  "stale": "24시간 동안 답 없음: 더는 넘기지 않습니다",
  "read_at": "읽음",
  "hook_failing": "깨우기 실패 중:",
