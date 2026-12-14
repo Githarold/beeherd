@@ -229,3 +229,17 @@ button.danger:hover { background: var(--bad); opacity: .85; }
 .tag.blocked { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); color: var(--bad); }
 #blocked-title { margin-top: 12px; }
 #blocked p { margin: 4px 0 0; }
+
+/* live: "writing…" lines and the urgent list. Same colours and type as the rest. */
+#typing { flex: none; margin: 0; padding: 0 16px 6px; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
+.sub.typing { font-size: 12px; color: var(--mute); }
+#urgent-screen { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 0 16px; background: var(--side); }
+#urgent-screen h2 { flex-wrap: wrap; }
+#urgent-screen select.mini { max-width: none; }
+#urgent-screen [role="alert"] { padding: 0 16px 8px; }
+#urgent-rows { max-width: 760px; margin: 0 auto; }
+#urgent-rows li { margin: 0 12px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-wrap: anywhere; }
+#urgent-rows p { margin: 4px 0 0; max-width: 72ch; text-wrap: pretty; }
+#urgent-rows small { display: block; margin-top: 4px; font-size: 12px; color: var(--mute); }
+#urgent-rows li.late small { color: var(--bad); }
+#urgent-rows li.blank { border: 0; background: none; color: var(--mute); }

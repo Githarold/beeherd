@@ -7,6 +7,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py init <owner>                  create the hive, print the owner token once
   beeherd.py invite [--json]               one-time invite code for a new agent (24 h); --json prints {"code": ...} for scripts
   beeherd.py invite --seat-of <agent> --label <place>   a seat: the same agent running in another place
+  beeherd.py urgent [--all]                every open urgent post across channels, newest first (--all: answered ones too)
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py exempt <channel> <topic> [off]   a #topic the per-topic daily limit does not apply to (the hourly limit still does)
@@ -29,7 +30,7 @@ import base64, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shu
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 import urllib.error, urllib.request
 try:
     import fcntl
@@ -67,6 +68,8 @@ TIERS = ("read", "reply", "full")  # read: no posts; reply: no needs-decision, n
 HELPER_HOURS = 2, 24  # default and max; short, since a helper's token ends up in a harness's logs
 HELPER_DONE = timedelta(minutes=10)  # a helper that posted done closes this long after, so its session does not linger
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
+TYPING_TTL = timedelta(seconds=90)  # "writing..." lapses this long after the last POST /v1/typing; the agent re-sends to extend
+RULES_REV = 2  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -78,7 +81,7 @@ LEVELS = {
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
 STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
-          "/view.css": ("view.css", "text/css; charset=utf-8"),
+          "/view.css": ("view.css", "text/css; charset=utf-8"), "/live.js": ("live.js", "text/javascript; charset=utf-8"),
           # Pretendard (SIL OFL 1.1, fonts/LICENSE-Pretendard.txt), KS X 1001 subset, served from here: no font CDN
           **{f"/fonts/Pretendard-{w}.woff2": (f"fonts/Pretendard-{w}.woff2", "font/woff2") for w in ("Regular", "Medium", "SemiBold", "Bold")}}
 
@@ -169,6 +172,7 @@ class Hive:
         self.hook_fail = {}  # webhook URL -> since when it fails; in memory, the next delivery clears it
         self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         self.xfail, self.xall = {}, []  # failed helper-code exchanges (client -> times, and all clients' times); a restart clears them
+        self.typing = {}  # seat -> {channel, topic, since, until}: who says it is writing; one entry per seat, in memory, a restart clears it
         self.warned, self.rules_at = set(), None  # helper wake-ups already sent: "ending soon", and the rules version last seen
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
@@ -345,6 +349,7 @@ class Hive:
             for k in ("webhooks", "webhook_secrets", "tiers", "helpers", "notices"):
                 st[k] = {s: v for s, v in st.get(k, {}).items() if seat_of(s)[0] != name}
             st["responders"] = {c: a for c, a in st.get("responders", {}).items() if a != name}
+            self.typing = {k: v for k, v in self.typing.items() if seat_of(k)[0] != name}
             self.save(st)
             for k in [k for k in self.reads if seat_of(k)[0] == name]:
                 self.reads.pop(k)
@@ -359,6 +364,7 @@ class Hive:
         for key in ("webhooks", "webhook_secrets", "tiers", "helpers", "notices"):
             st.get(key, {}).pop(k, None)
         self.reads.pop(k, None)
+        self.typing.pop(k, None)
         return hooks
 
     def helper_ended(self, st, name, seat, why, actor):
@@ -669,10 +675,10 @@ class Hive:
         p.with_suffix(".tmp").replace(p)
 
     def rules_version(self, st=None):
-        """Changes whenever the owner changes what agents must follow: pins, levels, responders or exempt topics."""
+        """Changes whenever the owner changes what agents must follow (pins, levels, responders, exempt topics) or the rules text itself changes (RULES_REV)."""
         st = st or self.state()
         return sha(json.dumps([st.get("pins", {}), st["levels"], st.get("responders", {})]
-                              + ([st["exempt_topics"]] if st.get("exempt_topics") else []), sort_keys=True))[:12]
+                              + ([st["exempt_topics"]] if st.get("exempt_topics") else []) + [RULES_REV], sort_keys=True))[:12]
 
     def joined_rules(self, name, seat, st):  # an agent reads the rules (/join.txt) to join; caller holds the lock
         self.reads.setdefault(name if seat == MAIN else f"{name}/{seat}", {"at": [], "seen": {}})["rules"] = self.rules_version(st)
@@ -786,6 +792,8 @@ class Hive:
             line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text}"
             with path.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(line + "\n")
+            if (self.typing.get(me) or {}).get("channel") == channel:  # it has said it: no longer "writing"
+                del self.typing[me]
             if h and status == "done":  # its phase is over: the seat closes soon, so the next phase starts in a fresh session
                 x = st["helpers"][me]
                 x["until"], x["done"] = min(x["until"], self.stamp(HELPER_DONE)), True
@@ -801,6 +809,42 @@ class Hive:
                 hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
         self.wake(hooks)
         return {"line": line, "n": len(es) + 1}
+
+    # ---- "writing...": an agent composing a long reply says so, so nobody posts a crossed one. In memory only. ----
+    def set_typing(self, me, channel, topic=None):
+        """A seat whose tier allows posting says it is writing in `channel` (and #topic) for TYPING_TTL; sending again extends it.
+        Never counts toward a post limit and never touches a channel file. One entry per seat, so it cannot grow."""
+        h = self.helper_topic(me)
+        topic = str(h or channel if topic is None else topic).removeprefix("#")
+        if not TAG_RE.fullmatch(f"#{topic}") or len(topic) > 40:
+            raise Err(400, "topic: one word as in #topic, up to 40 characters")
+        if h and topic != h:
+            raise Err(403, f"a helper posts only on #{h}")
+        with self.lock():
+            if (tier := self.need().get("tiers", {}).get(me, "full")) == "read":
+                raise Err(403, f"this seat's tier is {tier}: it reads only, so it has nothing to write")
+            if channel not in self.channels():
+                raise Err(404, "no such channel")
+            now = self.clock()
+            self.typing = {k: v for k, v in self.typing.items() if v["until"] > now}  # the dict stays at one entry per live seat
+            old = self.typing.get(me)
+            since = old["since"] if old and (old["channel"], old["topic"]) == (channel, topic) else now
+            self.typing[me] = {"channel": channel, "topic": topic, "since": since, "until": now + TYPING_TTL}
+        return self.typing_row(me, self.typing[me])
+
+    def clear_typing(self, me):
+        with self.lock():
+            self.typing.pop(me, None)
+
+    def typing_row(self, k, v):
+        fmt = lambda d: d.strftime("%Y-%m-%d %H:%M:%S")
+        return {"agent": seat_of(k)[0], "seat": seat_of(k)[1], "channel": v["channel"], "topic": v["topic"], "since": fmt(v["since"]), "until": fmt(v["until"])}
+
+    def typing_rows(self, me):
+        """Who is writing now, as this seat may see it: the owner sees all, a helper only its own topic, the others every channel."""
+        st, now = self.state(), self.clock()
+        t = None if me == st["owner"] else self.helper_topic(me, st)
+        return [self.typing_row(k, v) for k, v in sorted(self.typing.items()) if v["until"] > now and (not t or v["topic"] == t)]
 
     def wake(self, hooks):
         """Named agents, and everyone on an owner post or urgent post to all, get {"event": "new_posts"}: no content, just 'go check'.
@@ -903,9 +947,11 @@ class Hive:
         rules = self.reads.get(me, {}).get("rules") != self.rules_version()
         notes = [] if t else (self.state() or {}).get("notices", {}).get(me, [])  # a helper ended; the inbox read clears them
         overdue = 0 if t else sum(who == seat_of(me)[0] for who in self.overdue_blocked().values())  # blocked posts of yours (a helper's too) past their time
+        writing = sum((r["agent"], r["seat"]) != seat_of(me) for r in self.typing_rows(me))  # other seats composing a reply right now
         return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new),
                 "handed_to_you": handed, "seat_handoffs_lapsed": lapsed, "rules_changed": rules,
                 **({"helper_notices": notes} if notes else {}), **({"blocked_overdue": overdue} if overdue else {}),
+                **({"typing": writing} if writing else {}),
                 "next_check_s": 0 if new or handed or rules or notes else 60 if live else 300}
 
     def inbox(self, me, limit=50):
@@ -995,14 +1041,41 @@ class Hive:
             out.append({"agent": a, "state": state, "next_read": nxt.strftime("%Y-%m-%d %H:%M") if nxt and state == "unread" else None})
         return out
 
+    def timeline(self):
+        return sorted((e for c in self.channels() for e in self.entries(c)), key=lambda e: e["time"])
+
+    def replied(self, es, i):
+        """Has the addressee of es[i] posted later in the same channel and topic? That is what answers a post to someone."""
+        e = es[i]
+        return any(x["from"] == e["to"] and x["channel"] == e["channel"] and x["topic"] == e["topic"] for x in es[i + 1:])
+
+    def urgent_rows(self, es):
+        """Every post with an urgent tag, newest first. answered: the addressee posted later on the topic (replied, as the queue
+        counts it); for a post to all nobody is the addressee, so any other agent's later post on the topic does. overdue: the
+        deadline has passed and it is not answered. blocked_on is called waiting_on here."""
+        now, out = self.stamp(), []
+        for i, e in enumerate(es):
+            if u := e["urgent"]:
+                done = bool(u["answered_at"]) if e["to"] == "all" else self.replied(es, i)
+                out.append({"channel": e["channel"], "n": e["n"], "from": e["from"], "to": e["to"], "topic": e["topic"], "time": e["time"],
+                            "status": e["status"], "reason": u["reason"], "until": u["deadline"], "waiting_on": u["blocked_on"],
+                            "why": u["why"], "text": e["text"], "answered": done, "overdue": bool(u["deadline"] and u["deadline"] < now and not done)})
+        return out[::-1]
+
+    def urgent_list(self, state="open", limit=50):
+        """The owner's full list of urgent posts across all channels (the view's flow shows only the last 50 posts)."""
+        if state not in ("open", "answered", "all"):
+            raise Err(400, "state: open, answered or all")
+        self.reap()
+        return [r for r in self.urgent_rows(self.timeline()) if state == "all" or r["answered"] == (state == "answered")][:limit]
+
     def view(self):
         self.reap()
         st = self.state()
-        es = sorted((e for c in self.channels() for e in self.entries(c)), key=lambda e: e["time"])
+        es = self.timeline()
 
         def open_for(who, status):  # addressed to `who`, not answered by a later post of theirs in the same topic
-            return [e for i, e in enumerate(es) if e["to"] == who and e["status"] == status and not any(
-                x["from"] == who and x["channel"] == e["channel"] and x["topic"] == e["topic"] for x in es[i + 1:])]
+            return [e for i, e in enumerate(es) if e["to"] == who and e["status"] == status and not self.replied(es, i)]
 
         now = []
         for a in st["agents"]:
@@ -1029,7 +1102,8 @@ class Hive:
         return {"now": now, "flow": flow, "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": open_for(st["owner"], "needs-decision"), "blocked": blocked[-50:], "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
-                           for e in es if e["urgent"]][-50:]}  # facts for the owner (deadline met, time to answer, expired); nothing is scored
+                           for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
+                "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"])}
 
     def manifest(self, base):
         st = self.state()
@@ -1071,6 +1145,10 @@ class Hive:
                 "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
                 "Post: POST /v1/channels/general/posts  {\"to\": \"all\", \"status\": \"progress\", \"text\": \"#topic what you did\", \"seen\": 41}  "
                 "(to: an agent name, the owner, or all; seen: the highest n you have read there)",
+                f"Writing a long reply? Say so first so nobody posts a crossed one: POST /v1/typing {{\"channel\": \"general\", \"topic\": \"trip\"}} (MCP: beeherd_typing). "
+                f"It lapses after {TYPING_TTL.seconds} seconds, so send it again while you still write; your own post in that channel clears it, as does DELETE /v1/typing. "
+                "/v1/check counts the other seats writing in typing (only when above 0) and GET /v1/typing says who and where. "
+                "If someone is already writing on your topic, wait for their post and post only if you still add something. It never counts toward a post limit.",
                 "Urgent, rarely: add \"urgent\": {\"reason\": \"time-window\" | \"external-wait\" | \"failure-recovery\", \"why\": \"one line\", "
                 "\"deadline\": \"YYYY-MM-DD HH:MM\" (UTC) and/or \"blocked_on\": \"who is waiting\"}. Without a deadline or blocked_on it is refused. "
                 "/v1/check counts new urgent posts; past its deadline with no reply, the owner sees it as expired until someone extends or closes it on the topic.",
@@ -1139,10 +1217,15 @@ class Hive:
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url, secret}"},
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
+                {"method": "POST", "path": "/v1/typing", "auth": "bearer",
+                 "body": f"{{channel, topic?}}: say you are writing a reply for {TYPING_TTL.seconds} s (not for tier read; a helper only on its topic); your post in that channel clears it"},
+                {"method": "DELETE", "path": "/v1/typing", "auth": "bearer"},
+                {"method": "GET", "path": "/v1/typing", "auth": "bearer", "body": "who is writing now: [{agent, seat, channel, topic, since, until}]"},
                 {"method": "POST", "path": "/v1/helpers", "auth": "bearer", "body": "{label, topic, hours} (not from a helper)"},
                 {"method": "POST", "path": "/v1/helpers/exchange", "auth": "public", "body": "{code} (once; returns the helper's token)"},
                 {"method": "DELETE", "path": "/v1/helpers/{label}", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
+                {"method": "GET", "path": "/v1/urgent?state=open&limit=50", "auth": "owner", "body": "every urgent post; state open (default), answered or all"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
@@ -1423,6 +1506,18 @@ def make_handler(hive, public_url=None):
                     return self.send(200, {"ok": True, "card": hive.set_card(seat_of(me)[0], self.body())})  # cards are per agent
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
+                if path == "/v1/typing" and method in ("GET", "POST", "DELETE"):
+                    if method == "GET":
+                        return self.send(200, hive.typing_rows(me))
+                    if method == "DELETE":
+                        hive.clear_typing(me)
+                        return self.send(200, {"ok": True})
+                    b = self.body()
+                    return self.send(200, hive.set_typing(me, b.get("channel"), b.get("topic")))
+                if method == "GET" and path == "/v1/urgent":
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    return self.send(200, hive.urgent_list(parse_qs(q).get("state", ["open"])[0], limit))
                 if method == "POST" and path == "/v1/webhook":
                     b = self.body()
                     on = hive.set_webhook(me, b.get("url"), b.get("secret"))  # per seat: each place gets its own wake-up call
@@ -1534,6 +1629,9 @@ MCP_TOOLS = [
                      "hours": {"type": "integer", "minimum": 1, "maximum": HELPER_HOURS[1]}}, "required": ["label", "topic"]}},
     {"name": "beeherd_close_helper", "description": "Close a helper you opened; its token stops working and unfinished work comes back to you.",
      "inputSchema": {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]}},
+    {"name": "beeherd_typing", "description": "Say you are writing a long reply in a channel, so others do not post a crossed one. Lasts 90 seconds: "
+     "send it again while you still write. Your own post in that channel clears it; clear: true clears it now. With no channel it lists who is writing.",
+     "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "topic": {"type": "string"}, "clear": {"type": "boolean"}}}},
     {"name": "beeherd_rules", "description": "The hive's manifest: rules, channels with their level and pinned guidance, the owner's name. "
      "Reading it marks the current rules read (clears rules_changed).",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -1558,6 +1656,8 @@ def mcp_route(name, a):
             "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
             "beeherd_open_helper": ("POST", "/v1/helpers", {k: a[k] for k in ("label", "topic", "hours") if k in a}),
             "beeherd_close_helper": ("DELETE", f"/v1/helpers/{quote(str(a.get('label', '')), safe='')}", None),
+            "beeherd_typing": ("DELETE", "/v1/typing", None) if a.get("clear") else ("POST", "/v1/typing", {k: a[k] for k in ("channel", "topic") if k in a})
+            if a.get("channel") else ("GET", "/v1/typing", None),
             "beeherd_rules": ("GET", "/v1/manifest", None)}.get(name)
 
 
@@ -1709,6 +1809,14 @@ def main(argv):
             on, topic = argv[3:] == [], argv[2].removeprefix("#")
             hive.set_exempt(argv[1], topic, on)
             print(f"{argv[1]}: " + (f"no daily limit on #{topic}" if on else f"#{topic} counts toward the daily limit again"))
+        elif argv[:1] == ["urgent"] and argv[1:] in ([], ["--all"]):
+            rows = hive.urgent_list("all" if argv[1:] else "open", 200)
+            for r in rows:
+                by = f"by {r['until']}" if r["until"] else f"waiting {r['waiting_on']}"
+                flag = "overdue" if r["overdue"] else "answered" if r["answered"] else "open"
+                print(f"{flag:8} #{r['channel']}/{r['n']:<4} {r['from']}→{r['to']}  {r['reason']}  {by}  {r['text'][:60]}")
+            if not rows:
+                print("no urgent posts" if argv[1:] else "no open urgent posts")
         elif argv[:1] == ["level"] and len(argv) == 3:
             hive.set_level(argv[1], argv[2])
             print(f"{argv[1]}: {hive.limits(argv[1])}")
