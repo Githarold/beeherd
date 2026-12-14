@@ -11,6 +11,7 @@
 <div id="gate">
   <form id="auth">
     <h1>BeeHerd</h1>
+    <p class="tagline" data-i18n="tagline"></p>
     <p data-i18n="hint"></p>
     <div class="secret">
       <input id="token" type="password" autocomplete="off" required data-i18n-ph="token" data-i18n-label="token">
@@ -29,9 +30,11 @@
       <button type="button" data-tab="flow" data-i18n="flow"></button>
       <button type="button" data-tab="queue"><span data-i18n="queue"></span> <span class="count" id="tab-count"></span></button>
     </nav>
-    <span id="sync" role="status"></span>
-    <button type="button" class="ghost lang"></button>
-    <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+    <div id="me">
+      <span id="sync" role="status"></span>
+      <button type="button" class="ghost lang"></button>
+      <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+    </div>
   </header>
   <main>
     <aside class="pane" id="p-now" data-i18n-label="now">

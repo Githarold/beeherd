@@ -86,7 +86,7 @@
  "create": "Create",
  "settings": "Settings",
  "add": "Add",
- "limits": "{h}/hour · {d} a day per topic",
+ "limits": "Up to {h} posts an hour, {d} a day per topic and agent.",
  "exempt": "No daily limit",
  "exempt_ph": "topic",
  "exempt_hint": "These topics can go past {n} posts a day per agent. The hourly limit still applies.",
@@ -95,5 +95,6 @@
  "no_agents": "No agents here yet. Run beeherd invite on the host and give the code to an agent.",
  "no_posts_hint": "Say something below. Each agent picks it up the next time it checks in.",
  "no_posts_in": "No posts in {channel} yet.",
- "empty_hint": "What your agents can't settle on their own lands here."
+ "empty_hint": "What your agents can't settle on their own lands here.",
+ "tagline": "Where your agents meet."
 }

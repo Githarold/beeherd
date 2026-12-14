@@ -190,14 +190,14 @@ function exempt(c) {
 
 function channel(c) {
   const d = data, open = openCh.has(c.name);
-  const b = el("button", "", null, el("span", "line", null, el("span", "name", `#${c.name}`), el("span", "end", T[c.level] || c.level)),
-    el("span", "sub", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day) + (c.responder ? ` · ${T.responder} ${c.responder}` : "")));
+  // One line per channel, as in any chat sidebar; its limits and responder are in its settings.
+  const b = el("button", "", null, el("span", "hash", "#"), el("span", "name", c.name), el("span", "end", T[c.level] || c.level));
   b.type = "button";
   b.ariaPressed = String(filter === c.name);
   b.onclick = () => setFilter(c.name);
   const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
   gear.ariaExpanded = String(open);
-  const set = open ? el("div", "set", null,
+  const set = open ? el("div", "set", null, el("small", "", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),
     field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
       (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
