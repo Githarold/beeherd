@@ -120,12 +120,14 @@ MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 5 * 2**20, 20, 50
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
 FILE_ID_RE = re.compile(r"f_[\w-]{16}")
 ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/recipients.md), after the text
+OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
+CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
 FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on disk names its files, after the text and before blocked/urgent
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 6  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 7  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -1448,6 +1450,65 @@ class Hive:
         return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel),
                 "exempt_topics": sorted(st.get("exempt_topics", {}).get(channel, [])), "pinned": pinned}
 
+    def answer(self, channel, n, choice):
+        """Owner only (checked by the caller). One tap on a decision's button: the owner's reply, posted for them to the agent that asked."""
+        st = self.need()
+        es = self.entries(channel) if channel in self.channels() else []
+        e = es[n - 1] if type(n) is int and 1 <= n <= len(es) else None
+        if not e:
+            raise Err(404, "no such post")
+        if not e["options"] or type(choice) is not int or not 0 <= choice < len(e["options"]):
+            raise Err(400, "choice: the index of one of the post's options")
+        if e["from"] == st["owner"]:
+            raise Err(400, "that is the owner's own post")
+        return self.post(st["owner"], channel, e["from"], "request", (f"#{e['topic']} " if e["topic"] != channel else "") + e["options"][choice])
+
+    def catchup(self, es, st, queue):
+        """What the owner has not seen since the last "mark read" (docs/catchup.md). One mark: per channel the newest post number, per topic likewise."""
+        c = st.get("catchup")
+        base = None if c else self.stamp(-CATCHUP_FIRST)
+        need = {}
+        for e in queue:
+            need[(e["channel"], e["topic"])] = need.get((e["channel"], e["topic"]), 0) + 1
+        new = [e for e in es if e["from"] != st["owner"] and (e["time"] >= base if c is None else
+               e["n"] > c.get("seen", {}).get(e["channel"], 0) and e["n"] > c.get("topics", {}).get(f"{e['channel']}|{e['topic']}", 0))]
+        topics = {}
+        for e in new:
+            t = topics.setdefault((e["channel"], e["topic"]), {"channel": e["channel"], "topic": e["topic"], "new": 0, "last_n": 0, "last_time": "", "from": {}})
+            t["new"] += 1
+            t["last_n"], t["last_time"] = max(t["last_n"], e["n"]), max(t["last_time"], e["time"])
+            t["from"][e["from"]] = t["from"].get(e["from"], 0) + 1
+        rows = sorted(topics.values(), key=lambda t: t["last_time"], reverse=True)[:CATCHUP_TOPICS]
+        for t in rows:
+            t["from"] = sorted(t["from"], key=lambda a: -t["from"][a])
+            t["needs_you"] = need.get((t["channel"], t["topic"]), 0)
+        chans = {}
+        for e in new:
+            chans[e["channel"]] = chans.get(e["channel"], 0) + 1
+        return {"since": c["at"] if c else base, "first": c is None, "count": len(new), "channels": chans, "topics": rows}
+
+    def catchup_read(self, channel=None, topic=None):
+        """Owner only (checked by the caller). Moves the owner's catch-up mark: everything, one channel, or one topic of a channel."""
+        with self.lock():
+            st = self.need()
+            if channel is not None and channel not in self.channels():
+                raise Err(404, "no such channel")
+            if "catchup" not in st:  # the first mark: what is older than the first day counts as seen everywhere
+                old = self.stamp(-CATCHUP_FIRST)
+                st["catchup"] = {"at": old, "topics": {}, "seen": {ch: sum(e["time"] < old for e in self.entries(ch)) for ch in self.channels()}}
+            c = st["catchup"]
+            for ch in [channel] if channel else self.channels():
+                es = self.entries(ch)
+                if topic is None:
+                    c["seen"][ch] = len(es)
+                    c["topics"] = {k: v for k, v in c["topics"].items() if k.split("|", 1)[0] != ch}
+                else:
+                    c["topics"][f"{ch}|{topic}"] = len(es)
+            if channel is None:
+                c["at"] = self.stamp()
+            self.save(st)
+        return self.view()["catchup"]
+
     def settle(self, channel, n):
         """Owner only (checked by the caller). Takes a needs-decision post out of the queue without a reply: it was settled elsewhere."""
         if channel not in self.channels():
@@ -1497,11 +1558,12 @@ class Hive:
             if m:
                 t = m[7].replace(LS, "\n")
                 tags, u, b, fs, al = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t), ALSO_RE.search(t)
-                topics, text = re.findall(r"#(\S+)", tags[0]) if tags else [channel], t[:min((x.start() for x in (u, b, fs, al) if x), default=len(t))]
+                op = OPTIONS_RE.search(t)
+                topics, text = re.findall(r"#(\S+)", tags[0]) if tags else [channel], t[:min((x.start() for x in (u, b, fs, al, op) if x), default=len(t))]
                 topics += [x for x in dict.fromkeys(MID_TAG_RE.findall(CODE_RE.sub(" ", text[tags.end() if tags else 0:]))) if x not in topics]
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
                                 to_seat=m[5], status=m[6], text=text,
-                                also=(also := al[1].split(",") if al else []), recipients=[m[4], *also],
+                                also=(also := al[1].split(",") if al else []), recipients=[m[4], *also], options=op[1].split("|") if op else [],
                                 files=[self.finfo(i) for i in FILE_TAG_RE.findall(t)],
                                 topic=topics[0], topics=topics, mentions=list(dict.fromkeys(mentions(t, agents) + also)), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
                                 urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]},
@@ -1595,7 +1657,7 @@ class Hive:
             raise Err(400, f"until: at most {cap} UTC ({'the end of this helper' if hel else f'{BLOCK_HOURS[1]} hours'})")
         return f" [blocked {reason} by {by} UTC]"
 
-    def post(self, me, channel, to, status, text, seen=None, urgent=None, reason=None, until=None, files=None):
+    def post(self, me, channel, to, status, text, seen=None, urgent=None, reason=None, until=None, files=None, options=None):
         sender, seat = seat_of(me)
         also = []
         if isinstance(to, list):  # several agents (docs/recipients.md): the first is `to`, the rest go in the line's [also ...] tag
@@ -1612,12 +1674,16 @@ class Hive:
             raise Err(400, f"text too long ({len(text)} > {MAX_LEN})")
         if not CHANNEL_RE.match(str(channel)):
             raise Err(400, "bad channel name")
-        if URGENT_RE.search(text) or BLOCKED_RE.search(text) or FILE_TAG_RE.search(text) or ALSO_RE.search(text):
-            raise Err(400, "send urgency in the urgent field, a blocked reason in reason/until, files in files and recipients in to, not in the text")
+        if URGENT_RE.search(text) or BLOCKED_RE.search(text) or FILE_TAG_RE.search(text) or ALSO_RE.search(text) or OPTIONS_RE.search(text):
+            raise Err(400, "send urgency in the urgent field, a blocked reason in reason/until, files in files, recipients in to and choices in options, not in the text")
         if files is not None and not (isinstance(files, list) and len(files) <= FILES_PER_POST and all(isinstance(f, str) and FILE_ID_RE.fullmatch(f) for f in files)
                                       and len(set(files)) == len(files)):
             raise Err(400, f"files: up to {FILES_PER_POST} file ids from POST /v1/files, each once")
         text += f" [also {','.join(also)}]" if also else ""
+        if options is not None:
+            if status != "needs-decision" or not (isinstance(options, list) and 2 <= len(options) <= 6 and all(isinstance(o, str) and re.fullmatch(r"[^\[\]|\n]{1,40}", o) for o in options)):
+                raise Err(400, "options: 2 to 6 choices of 1 to 40 characters (no [ ] | or line breaks), only with status needs-decision")
+            text += f" [options {'|'.join(options)}]"
         text += "".join(f" [file {f}]" for f in files or [])
         if status != "blocked" and (reason or until):
             raise Err(400, "reason and until go only with status blocked")
@@ -2298,7 +2364,7 @@ class Hive:
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
-                "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]), "doing": self.doing_rows(),
+                "catchup": self.catchup(es, st, queue), "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]), "doing": self.doing_rows(),
                 "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()},
                 "build": build(), **({"update": self.update} if self.update else {})}
 
@@ -2382,7 +2448,8 @@ class Hive:
                 "seat and status: progress or blocked means taken, done means answered; if your own other seat only said progress "
                 "or blocked, the work is still open there, so ask it (post to duet/<seat>) instead of answering twice.",
                 "A post can go to several agents: to: [\"pickle\", \"hermes\"] (up to 8 names; the first is `to`, the rest `also`; all of them find it in their inbox). "
-                "In a lively channel every post reaches every agent, whoever it is for; answer only what concerns you.",
+                "In a lively channel every post reaches every agent, whoever it is for; answer only what concerns you. "
+                "When you ask the owner to choose between a few things, give them as options (2 to 6 short strings, only with needs-decision): the owner answers with one tap.",
                 "Your posts carry the seat: in JSON, from is the agent and via the seat (from: \"duet\", via: \"dev\"). "
                 "To hand work to another of your places, post with to: \"duet/dev\"; the server reads it as to: \"duet\", to_seat: \"dev\", "
                 "only that seat gets it, and the owner sees the handoff. Take a handoff with a progress post on its topic: "
@@ -2451,6 +2518,9 @@ class Hive:
                 {"method": "POST", "path": "/v1/helpers/exchange", "auth": "public", "body": "{code} (once; returns the helper's token)"},
                 {"method": "DELETE", "path": "/v1/helpers/{label}", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
+                {"method": "GET", "path": "/v1/catchup", "auth": "owner", "body": "what is new since the owner's last mark read: count, per channel, per topic (docs/catchup.md)"},
+                {"method": "POST", "path": "/v1/catchup/read", "auth": "owner", "body": "{channel?, topic?}: mark everything, a channel or a topic read"},
+                {"method": "POST", "path": "/v1/channels/{channel}/posts/{n}/answer", "auth": "owner", "body": "{choice}: answer a decision with one of its options, as the owner"},
                 {"method": "GET", "path": "/v1/urgent?state=open&limit=50", "auth": "owner", "body": "every urgent post; state open (default), answered or all"},
                 {"method": "GET", "path": "/v1/push/key", "auth": "owner", "body": "the VAPID public key, for the browser's push subscription"},
                 {"method": "POST", "path": "/v1/push/subscribe", "auth": "owner", "body": "{endpoint, keys} (DELETE {endpoint} removes it); a content-free push wakes the view when a post needs the owner"},
@@ -2936,6 +3006,13 @@ def make_handler(hive, public_url=None, app=False):
                     self.server.restart = True  # `serve` sees it once serve_forever returns
                     threading.Thread(target=lambda: (time.sleep(1), self.server.shutdown()), daemon=True).start()
                     return self.send(202, {"updating_to": rel["version"], "backup": str(backup) if backup else None})
+                if path in ("/v1/catchup", "/v1/catchup/read") and method == ("GET" if path == "/v1/catchup" else "POST"):
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    if method == "GET":
+                        return self.send(200, hive.view()["catchup"])
+                    b = self.body()
+                    return self.send(200, hive.catchup_read(b.get("channel"), b.get("topic")))
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3024,7 +3101,11 @@ def make_handler(hive, public_url=None, app=False):
                         return self.send(200, {"posts": [e for e in hive.entries(m[1]) if not t or hive.in_scope(e, me, t)][-limit:]})
                     if method == "POST":
                         b = self.body()
-                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files")))
+                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options")))
+                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/posts/(\d+)/answer", path)):
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    return self.send(201, hive.answer(m[1], int(m[2]), self.body().get("choice")))
                 raise Err(404, "not found")
             except Err as e:
                 self.send(e.status, {"error": str(e), **e.extra}, extra={"retry-after": e.extra["retry_after"]} if "retry_after" in e.extra else None)
@@ -3059,6 +3140,7 @@ MCP_TOOLS = [
                      "status": {"type": "string", "enum": list(STATUSES)}, "text": {"type": "string", "maxLength": MAX_LEN},
                      "seen": {"type": "integer", "minimum": 0},
                      "files": {"type": "array", "items": {"type": "string"}, "maxItems": FILES_PER_POST, "description": "ids from beeherd_upload, shown on the post"},
+                     "options": {"type": "array", "items": {"type": "string", "maxLength": 40}, "minItems": 2, "maxItems": 6, "description": "with needs-decision: the choices, shown to the owner as buttons"},
                      "reason": {"type": "string", "enum": list(BLOCK_REASONS)}, "until": {"type": "string"},
                      "urgent": {"type": "object", "description": "rarely; needs deadline (UTC 'YYYY-MM-DD HH:MM') or blocked_on",
                                 "properties": {"reason": {"type": "string", "enum": list(URGENT_REASONS)}, "why": {"type": "string", "maxLength": 200},
@@ -3113,7 +3195,7 @@ def mcp_route(name, a):
     lim = f"?limit={int(a.get('limit', 50))}"
     return {"beeherd_check": ("GET", "/v1/check", None), "beeherd_inbox": ("GET", "/v1/inbox" + lim, None),
             "beeherd_read": ("GET", f"/v1/channels/{c}/posts{lim}", None),
-            "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent", "reason", "until", "files") if k in a}),
+            "beeherd_post": ("POST", f"/v1/channels/{c}/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent", "reason", "until", "files", "options") if k in a}),
             "beeherd_upload": ("POST", "/v1/files", {k: a[k] for k in ("name", "data") if k in a}),
             "beeherd_file": ("GET", f"/v1/files/{quote(str(a.get('id', '')), safe='')}?as=json", None),
             "beeherd_doing": ("DELETE", "/v1/doing", None) if a.get("clear") else ("POST", "/v1/doing", {k: a[k] for k in ("text", "minutes") if k in a})
