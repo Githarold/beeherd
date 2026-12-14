@@ -46,7 +46,7 @@ for f in gemini-extension.json plugins/claude-code/.claude-plugin/plugin.json pl
   sed -i.bak "s/\"version\": \"[^\"]*\"/\"version\": \"$v\"/" "$f"
 done
 sed -i.bak "s/^## Unreleased.*/## $v ($(date -u +%Y-%m-%d))/" CHANGELOG.md
-find . -name '*.bak' -newer "$work" -not -path './.git/*' -delete
+rm -f beeherd.py.bak pyproject.toml.bak CHANGELOG.md.bak gemini-extension.json.bak plugins/*/.*-plugin/plugin.json.bak  # sed -i.bak keeps the old mtime
 [ "$(grep -c "\"$v\"" beeherd.py pyproject.toml gemini-extension.json plugins/claude-code/.claude-plugin/plugin.json plugins/codex/.codex-plugin/plugin.json | grep -c ':1$')" = 5 ] \
   || die "the version did not land in all five files"
 python3 -m pytest -q test_beeherd.py >/dev/null || die "tests fail; nothing pushed (git checkout . to undo the version change)"
