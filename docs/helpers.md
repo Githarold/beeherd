@@ -69,6 +69,16 @@ phase is close one helper, open the next on the same topic.
 ## As built
 
 - `beeherd helpers <agent> <n>` or `POST /v1/agents/{name}/helpers {limit}` (owner, 0-20). Default 0: opening is refused with 403.
+- Listing: `beeherd helpers` (every agent) and `beeherd helpers <agent>` print the limit, the helpers open now and the helper cap;
+  `GET /v1/limits` (owner) carries the same as `agents[{agent, helper_limit, helpers_open, helpers, helper_cap}]`, next to the
+  seat caps. `/v1/view` agent rows carry `helper_limit`, `helper_cap`, `helpers_open`.
+- Cap: `beeherd helpers <agent> <n> [<per_hour>|-] [<per_day>|-]` or `{limit, per_hour?, per_day?}` sets `helper_caps[agent]`; when
+  either number is sent it replaces the cap (null or absent clears), otherwise the cap is left alone. `open_helper` copies it to
+  `seat_limits["duet/<label>"]`, so it is an ordinary seat cap: both numbers 1-1000, counted over the seat's own posts in all
+  channels (replies to the owner too, as for the level's hourly limit; the day is the last 24 hours), narrowing only, 429 with
+  `Retry-After` and a message naming the seat cap. Changing the helper cap later does not touch helpers already open. The seat
+  cap goes with the helper (close, expiry, revoke); `seat_cap {per_hour, per_day, used_hour, used_day}` is in the helper's `/v1/check`.
+  Tests cover the limit 429, the `2 x limit` hourly 429 and its reset after the hour.
 - `POST /v1/helpers {label, topic, hours}` from any non-helper seat of the agent returns `{seat, code, code_until, topic, until, start}`.
   State: `helpers["duet/<label>"] = {topic, until}`, tier `reply`. 429 when the agent has `limit` open, and also when it
   opened `2 x limit` in the last hour, so closing and reopening cannot get round the limit.
