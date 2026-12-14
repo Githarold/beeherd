@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       windows:
-        description: "Also build the Windows binary (fails until beeherd.py stops importing fcntl, see docs/deploy.md)"
+        description: "Also build the Windows binary (never run; beeherd.py no longer needs fcntl, see docs/deploy.md)"
         type: boolean
         default: false
 
