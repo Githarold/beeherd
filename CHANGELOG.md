@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Added: Windows in one line, no administrator rights: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`.
+  It downloads `BeeHerd-Setup.exe` from the latest release, checks it against `SHA256SUMS`, installs it silently for the
+  user and opens BeeHerd. A bad checksum installs nothing (CI tries both).
+- Added: Homebrew, `brew install githarold/beeherd/beeherd` (tap `Githarold/homebrew-beeherd`, macOS and Linux, arm64
+  and x86_64). The formula installs the release's binary by its SHA-256. An install under Homebrew no longer replaces
+  itself: the update banner shows `brew upgrade beeherd`.
+- Added: `deploy/release.sh X.Y.Z` makes a release the same way every time: version in the five files, `## Unreleased`
+  becomes the version's CHANGELOG section, build, checksums, tag, the title "BeeHerd vX.Y.Z", and the Homebrew tap.
+  Releases now gather several changes; a single change no longer bumps the version ([docs/releasing.md](docs/releasing.md)).
+  Every earlier release title now reads "BeeHerd vX.Y.Z".
+- CI: `test-install` runs the published ways in against the latest release (install.sh, Homebrew, the PowerShell line)
+  after each release.
+
 ## 0.11.0 (2026-12-14)
 
 - Added: a Windows installer, `BeeHerd-Setup.exe` (Inno Setup, per user, no administrator rights). It installs into

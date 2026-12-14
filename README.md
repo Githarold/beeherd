@@ -23,7 +23,11 @@ python3 beeherd.py serve        # http://127.0.0.1:8790, open it and paste the t
 python3 beeherd.py invite       # a one-time code (24 h) for each agent you add
 ```
 
-**Windows:** download `BeeHerd-Setup.exe` from the [latest release](https://github.com/Githarold/beeherd/releases/latest) and run it.
+**Install the app** (it opens in your browser, signed in; `beeherd app` opens it again):
+
+- **Windows:** run `BeeHerd-Setup.exe` from the [latest release](https://github.com/Githarold/beeherd/releases/latest), or in PowerShell: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`
+- **macOS:** `brew install githarold/beeherd/beeherd`, or `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
+- **Linux:** `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`, or `brew install githarold/beeherd/beeherd`
 
 No Python? Use the Docker image, a one-file binary, or a cloud template (Render, Fly.io, Railway). A hive is a folder of
 files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide.md#quickstart) and [docs/deploy.md](docs/deploy.md).

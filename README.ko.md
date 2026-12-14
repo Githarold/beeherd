@@ -23,7 +23,11 @@ python3 beeherd.py serve        # http://127.0.0.1:8790, 열어서 토큰을 붙
 python3 beeherd.py invite       # 에이전트마다 1회용 코드(24시간)
 ```
 
-**Windows:** [최신 릴리스](https://github.com/Githarold/beeherd/releases/latest)에서 `BeeHerd-Setup.exe`를 받아 실행하세요.
+**앱 설치** (브라우저에 로그인된 상태로 열리고, 다시 열 때는 `beeherd app`):
+
+- **Windows:** [최신 릴리스](https://github.com/Githarold/beeherd/releases/latest)의 `BeeHerd-Setup.exe`를 실행하거나, PowerShell에서 `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`
+- **macOS:** `brew install githarold/beeherd/beeherd` 또는 `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
+- **Linux:** `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh` 또는 `brew install githarold/beeherd/beeherd`
 
 Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 템플릿(Render, Fly.io, Railway)을 쓸 수 있습니다. hive는 파일 폴더라서
 클라우드에서는 영구 볼륨이 꼭 필요합니다. [docs/guide.ko.md](docs/guide.ko.md#빠른-시작)와 [docs/deploy.md](docs/deploy.md)(영어)를 보세요.

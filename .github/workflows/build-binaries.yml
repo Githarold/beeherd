@@ -79,6 +79,29 @@ jobs:
       - name: App flow (first run, sign-in link, update, quit; on Windows through Setup and uninstall)
         shell: bash
         run: python deploy/test-app.py dist/${{ matrix.name }} dist99/${{ matrix.name }} ${{ runner.os == 'Windows' && 'dist/BeeHerd-Setup.exe' || '' }}
+      - name: PowerShell one-line install (deploy/install.ps1 against the Setup just built; a bad checksum installs nothing)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory rel1 | Out-Null
+          Copy-Item dist\BeeHerd-Setup.exe rel1\
+          $web = Start-Process python -ArgumentList '-m', 'http.server', '8821', '--bind', '127.0.0.1', '-d', 'rel1' -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          $env:BEEHERD_RELEASE_BASE = 'http://127.0.0.1:8821'; $env:BEEHERD_NO_OPEN = '1'
+          $exe = "$env:LOCALAPPDATA\Programs\BeeHerd\BeeHerd.exe"
+          ('0' * 64) + '  BeeHerd-Setup.exe' | Out-File -Encoding ascii rel1\SHA256SUMS
+          $failed = $false
+          try { Get-Content deploy\install.ps1 -Raw | Invoke-Expression } catch { $failed = $true; Write-Host "refused as it should: $_" }
+          if (-not $failed -or (Test-Path $exe)) { throw 'a bad checksum must stop the install' }
+          (Get-FileHash dist\BeeHerd-Setup.exe -Algorithm SHA256).Hash.ToLower() + '  BeeHerd-Setup.exe' | Out-File -Encoding ascii rel1\SHA256SUMS
+          Get-Content deploy\install.ps1 -Raw | Invoke-Expression   # the way `irm ... | iex` runs it
+          $out = & $exe --version
+          Write-Host $out
+          if ($out -notmatch '^beeherd \d') { throw 'installed BeeHerd.exe does not run' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BeeHerd.lnk")) { throw 'no Start menu entry' }
+          Start-Process "$env:LOCALAPPDATA\Programs\BeeHerd\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Stop-Process $web
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

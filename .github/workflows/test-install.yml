@@ -1,0 +1,47 @@
+# The published ways in, against the latest release (run it after a release, or any time): install.sh on Linux and
+# macOS, Homebrew (githarold/beeherd tap) on macOS and Linux, the PowerShell one-liner on Windows. Each installs, runs
+# --version and `app --background`, and stops it.
+name: test-install
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh
+        run: |
+          BEEHERD_INSTALL_DIR="$RUNNER_TEMP/bin" sh deploy/install.sh
+          "$RUNNER_TEMP/bin/beeherd" --version
+      - name: Homebrew
+        run: |
+          brew install githarold/beeherd/beeherd
+          beeherd --version
+          brew test beeherd
+          BEEHERD_HOME="$RUNNER_TEMP/hive" beeherd app --background
+          BEEHERD_HOME="$RUNNER_TEMP/hive" beeherd app --quit
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: PowerShell one-liner (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:BEEHERD_NO_OPEN = '1'
+          Get-Content deploy\install.ps1 -Raw | Invoke-Expression
+          $exe = "$env:LOCALAPPDATA\Programs\BeeHerd\BeeHerd.exe"
+          & $exe --version
+          & $exe app --background
+          & $exe app --quit

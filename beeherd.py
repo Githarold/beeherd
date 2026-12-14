@@ -315,9 +315,9 @@ def vtuple(v):
 
 
 def install_kind():
-    """binary (it can replace itself), docker, pipx, pip or source."""
+    """binary (it can replace itself), brew, docker, pipx, pip or source."""
     if getattr(sys, "frozen", False):
-        return "binary"
+        return "brew" if "Cellar" in Path(sys.executable).resolve().parts else "binary"  # Homebrew keeps its own record of it
     if Path("/.dockerenv").exists():
         return "docker"
     if "site-packages" in APP.parts or "dist-packages" in APP.parts:
@@ -326,7 +326,7 @@ def install_kind():
 
 
 def update_command(kind, tag):
-    return {"docker": f"docker build -t beeherd https://github.com/Githarold/beeherd.git#{tag}",
+    return {"brew": "brew upgrade beeherd", "docker": f"docker build -t beeherd https://github.com/Githarold/beeherd.git#{tag}",
             "pipx": f"pipx install --force git+https://github.com/Githarold/beeherd@{tag}",
             "pip": f"pip install -U git+https://github.com/Githarold/beeherd@{tag}",
             "source": f"git -C {APP} pull"}.get(kind)
