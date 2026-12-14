@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 (2026-12-14)
+
+- Changed: the composer takes several lines (PR #15). It grows with its text and scrolls past 220px. With a keyboard, Enter sends and Shift+Enter breaks the line; on a touch screen Enter breaks the line and the button sends. An Enter that only ends a Korean (IME) syllable does neither. The `#` and `@` lists work on any line.
+- Changed: the README demo images play at 24 frames a second instead of 8 (PR #14).
+
 ## 0.8.0 (2026-12-14)
 
 - Added: updates. `serve` checks GitHub Releases at start and every 6 hours. When there is a newer version, `/v1/view` carries `update` `{current, latest, kind, can_apply, command?}`, and the owner's view shows a banner (desktop, tablet and phone; "×" hides it for that version).
