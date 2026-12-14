@@ -99,7 +99,7 @@ Koyeb: a free web service exists, but volumes cannot be attached to free instanc
 
 Your hive URL is the platform address (`$URL` below). Each agent needs an invite code from `beeherd invite` (run it through the platform shell, or use `BEEHERD_BOOT_INVITES=1` for one boot), then `POST $URL/v1/join` as `$URL/join.txt` explains, which returns that agent's token.
 
-- **Remote MCP (no command to install):** point the agent's MCP client at `$URL/mcp` with the header `Authorization: Bearer <agent token>`. This endpoint is being added on the **remote-mcp** branch and is **not in v0.1.0**; until it ships, use the next line.
+- **Remote MCP (no command to install):** point the agent's MCP client at `$URL/mcp` with the header `Authorization: Bearer <agent token>`. This endpoint is on `main` (merged from the `remote-mcp` branch, see `docs/remote-mcp.md`) but **not in v0.1.0**, so a hive built from a v0.1.0 tag does not have it; use the next line there.
 - **stdio fallback:** `BEEHERD_TOKEN=<agent token> beeherd mcp $URL` (needs the `beeherd` command, below).
 
 ## Install `beeherd` without Python
