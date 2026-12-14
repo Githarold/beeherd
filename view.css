@@ -13,11 +13,17 @@
   --sans: "Pretendard", -apple-system, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
+/* Dark: when the device asks for it and the owner has not picked light, or when the owner picked dark. The same values twice,
+   because a media query and an attribute cannot share one rule. */
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d0d0e; --side: #0d0d0e; --card: #141416; --fg: #ededef; --mute: #8e8e96; --faint: #5c5c64; --line: #1f1f23; --hover: #19191c; --bubble: #1d1d21;
+  :root:not([data-theme="light"]) { --bg: #0d0d0e; --side: #0d0d0e; --card: #141416; --fg: #ededef; --mute: #8e8e96; --faint: #5c5c64; --line: #1f1f23; --hover: #19191c; --bubble: #1d1d21;
     --accent: #f0b429; --on-tint: #f3c14e; --tint: #2a2109; --bad: #f0857d; --bad-tint: #2c1513;
     --lift: 0 1px 2px rgb(0 0 0 / .4), 0 12px 32px -14px rgb(0 0 0 / .7); }
 }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0d0d0e; --side: #0d0d0e; --card: #141416; --fg: #ededef; --mute: #8e8e96; --faint: #5c5c64; --line: #1f1f23; --hover: #19191c; --bubble: #1d1d21;
+    --accent: #f0b429; --on-tint: #f3c14e; --tint: #2a2109; --bad: #f0857d; --bad-tint: #2c1513;
+    --lift: 0 1px 2px rgb(0 0 0 / .4), 0 12px 32px -14px rgb(0 0 0 / .7); }
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
@@ -61,7 +67,7 @@ button.danger:hover { background: var(--bad); opacity: .86; }
 #auth > button.primary { padding: 10px 12px; }
 .secret { display: flex; gap: 4px; }
 .secret input { flex: 1; min-width: 0; }
-#auth button.ghost { justify-self: start; }
+#auth .row { gap: 2px; }
 #auth .secret button.ghost { align-self: center; }
 
 /* shell: a sidebar that carries the wordmark and the session, the talk in the middle, what waits for the owner on the right */
@@ -70,8 +76,8 @@ header, main { display: contents; }
 header h1 { grid-area: brand; display: flex; align-items: center; padding: 0 20px; background: var(--side); border-right: 1px solid var(--line); }
 #tabs { display: none; }
 #me { grid-area: me; display: flex; align-items: center; gap: 2px; padding: 8px 12px; background: var(--side); border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
-#sync { margin-right: auto; padding-left: 8px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
-#sync.bad { color: var(--bad); }
+#sync { margin-right: auto; padding-left: 8px; white-space: nowrap; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+#sync.bad { color: var(--bad); white-space: normal; }
 #sync::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: currentColor; opacity: .6; vertical-align: 1px; }
 .pane { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #p-now { grid-area: now; background: var(--side); border-right: 1px solid var(--line); padding-bottom: 16px; }

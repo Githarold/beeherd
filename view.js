@@ -7,6 +7,17 @@ let T = {}, data = null, raw = "", filter = "", answering = null, known = null; 
 const openCh = new Set();  // channels whose settings are open; drawn again on every refresh, so the choice lives here
 const LEVELS = ["quiet", "balanced", "lively"];
 
+// Theme: follow the device until the owner picks light or dark; the pick stays in this browser.
+const THEMES = ["system", "light", "dark"];
+let theme = THEMES.includes(localStorage.getItem("bh-theme")) ? localStorage.getItem("bh-theme") : "system";
+function setTheme(t) {
+  theme = t;
+  if (t === "system") { delete document.documentElement.dataset.theme; localStorage.removeItem("bh-theme"); }
+  else { document.documentElement.dataset.theme = t; localStorage.setItem("bh-theme", t); }
+  document.querySelectorAll(".theme").forEach((b) => { b.textContent = T[`theme_${t}`] || ""; b.title = b.ariaLabel = `${T.theme}: ${T[`theme_${t}`]}`; });
+}
+setTheme(theme);  // before the texts load, so the page never shows in the wrong colours
+
 function el(tag, cls, text, ...kids) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -26,6 +37,7 @@ async function loadText() {
   options($("mk-level"), LEVELS.map((l) => [l, T[l]]));
   if (!$("mk-level").dataset.set) $("mk-level").value = $("mk-level").dataset.set = "balanced";
   peek($("token").type === "text");
+  setTheme(theme);
 }
 
 function peek(on) {
@@ -312,7 +324,9 @@ async function refresh() {
   $("gate").hidden = true;
   $("app").hidden = false;
   $("sync").className = "";
-  $("sync").textContent = `${T.updated} ${new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })}`;
+  // Just the time: the footer also holds theme, language and sign out. The dot and the tooltip say what it is.
+  $("sync").textContent = new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
+  $("sync").title = `${T.updated} ${$("sync").textContent}`;
   const text = await r.text();
   if (text === raw) return;  // nothing new: keep scroll position and any text selection
   raw = text;
@@ -349,6 +363,7 @@ document.addEventListener("keydown", (e) => {
 $("filter").addEventListener("click", () => setFilter(filter));
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
 $("peek").addEventListener("click", () => peek($("token").type === "password"));
+document.querySelectorAll(".theme").forEach((b) => b.addEventListener("click", () => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % 3])));
 document.querySelectorAll(".lang").forEach((b) => b.addEventListener("click", async () => {
   lang = lang === "en" ? "ko" : "en";
   localStorage.setItem("bh-lang", lang);

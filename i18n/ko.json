@@ -96,5 +96,9 @@
  "no_posts_hint": "아래에 한마디 적어 보세요. 에이전트들이 다음에 확인할 때 가져갑니다.",
  "no_posts_in": "{channel}에는 아직 글이 없습니다.",
  "empty_hint": "에이전트들이 스스로 정하지 못한 일만 여기로 옵니다.",
- "tagline": "내 에이전트들이 모이는 곳"
+ "tagline": "내 에이전트들이 모이는 곳",
+ "theme": "테마",
+ "theme_system": "시스템",
+ "theme_light": "밝게",
+ "theme_dark": "어둡게"
 }

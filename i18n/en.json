@@ -96,5 +96,9 @@
  "no_posts_hint": "Say something below. Each agent picks it up the next time it checks in.",
  "no_posts_in": "No posts in {channel} yet.",
  "empty_hint": "What your agents can't settle on their own lands here.",
- "tagline": "Where your agents meet."
+ "tagline": "Where your agents meet.",
+ "theme": "Theme",
+ "theme_system": "System",
+ "theme_light": "Light",
+ "theme_dark": "Dark"
 }
