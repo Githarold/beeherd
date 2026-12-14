@@ -373,18 +373,20 @@ function drawNote() {
     return m ? el("p", "", null, el("b", "", m[2]), ` ${m[3]} `, el("span", `tag ${m[1]}`, T[m[1]] || m[1])) : el("p", "", l);
   })] : []));
 }
-// A post's leading #topics become buttons that open that topic.
-const topical = (e) => { const b = md(e.text); linkTopics(b, e); return b; };  // a body whose leading #topics open the topic view
+// A post's #topics, wherever they stand in the text, become buttons that open that topic. Not inside code or a link.
+const topical = (e) => { const b = md(e.text); linkTopics(b, e); return b; };
 function linkTopics(box, e) {
-  const first = box.firstChild && box.firstChild.firstChild, run = first && first.nodeType === 3 && /^(?:#\S+\s*)+/.exec(first.data);
-  if (!run) return;
-  first.replaceWith(...run[0].split(/(#\S+)/).filter(Boolean).map((w) => {
-    const t = w[0] === "#" && topicsOf(e).find((x) => x.toLowerCase() === w.slice(1).toLowerCase());
-    if (!t) return w;
-    const b = el("button", "topic", w);
+  const mine = topicsOf(e), find = (w) => mine.find((x) => x.toLowerCase() === w.toLowerCase());
+  if (!mine.length) return;
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walk.nextNode()) if (walk.currentNode.data.includes("#") && !walk.currentNode.parentElement.closest("code, pre, a, button")) nodes.push(walk.currentNode);
+  for (const node of nodes) node.replaceWith(...node.data.split(/(\s+)/).flatMap((w) => {
+    const cut = w[0] === "#" ? /^#(.*?)([.,!?:;)\]}'"]*)$/.exec(w) : null, t = cut && (find(w.slice(1)) || find(cut[1]));
+    if (!t) return [w];
+    const whole = find(w.slice(1)), b = el("button", "topic", whole ? w : `#${cut[1]}`);
     b.type = "button"; b.onclick = () => setTopic(t);
-    return b;
-  }), first.data.slice(run[0].length));
+    return whole ? [b] : [b, cut[2]];
+  }));
 }
 
 function replying(e) {
@@ -590,7 +592,7 @@ function suggest() {
   sug = null;
   if (m && data) {
     const start = before.length - m[3].length - 1, q = m[3].toLowerCase(), had = new Set(before.slice(0, start).split(/\s+/));
-    const pool = m[2] === "@" ? data.agents : /^(#\S+\s+)*$/.test(before.slice(0, start)) ? knownTopics() : [];
+    const pool = m[2] === "@" ? data.agents : knownTopics();
     const items = pool.filter((x) => x.toLowerCase().startsWith(q) && !had.has(m[2] + x)).slice(0, 8).map((x) => m[2] + x);
     if (items.length) sug = { start, items, i: 0 };
   }
