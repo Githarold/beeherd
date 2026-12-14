@@ -1863,7 +1863,7 @@ def test_live_view_files():
     assert "{v}" in langs[0]["cap_hour"] and "{o}" in langs[0]["helpers_open"] and "{cap}" in langs[0]["helper_cap"]
     # folded phone controls (revoke, pin) must stay reachable by keyboard: clipped, never display:none
     css = (app / "view.css").read_text(encoding="utf-8")
-    assert ":focus-within" in css and not _re.search(r"button\.mini[^{]*\{\s*display:\s*none", css.split("max-width: 900px")[1])
+    assert ":focus-within" in css and not _re.search(r"button\.mini[^{]*\{\s*display:\s*none", css.split("max-width: 1023px")[1])
 
 
 # ---- pwa ----
