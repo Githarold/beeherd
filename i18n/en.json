@@ -169,6 +169,10 @@
  "join_url": "Board address",
  "join_go": "Connect",
  "next_read": "expected to check around {t}",
+ "mic": "Speak",
+ "mic_note": "Speech goes to your browser maker's servers (Google and the like) to become text.",
+ "mic_denied": "The microphone is blocked in the browser's settings.",
+ "mic_failed": "Speech input did not work. Try again.",
  "attach": "Image",
  "attach_big": "An image can be 5 MB at most.",
  "attach_many": "Four images at most."
