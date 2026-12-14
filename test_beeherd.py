@@ -1525,6 +1525,26 @@ def http_api(h):
     return call
 
 
+def test_queue_closes_what_is_settled():
+    """A decision leaves the queue when the owner answers, when the asker reports done or asks again on the topic, or when the owner settles it."""
+    h, owner = fresh(); duet = agent(h, "duet"); agent(h, "muse")
+    call = http_api(h)
+    q = lambda: [e["text"] for e in h.view()["queue"]]
+    h.post("duet", "general", "owner", "needs-decision", "#a first")
+    h.post("duet", "general", "owner", "needs-decision", "#b second")
+    h.post("muse", "general", "owner", "needs-decision", "#c third")
+    h.post("muse", "general", "all", "done", "#a someone else's done")  # not the asker
+    assert q() == ["#a first", "#b second", "#c third"]
+    h.post("duet", "general", "all", "done", "#a finished")            # the asker reports done
+    assert q() == ["#b second", "#c third"]
+    h.post("duet", "general", "owner", "needs-decision", "#b second, asked again")  # only the newest ask stays
+    assert q() == ["#c third", "#b second, asked again"]
+    assert call("POST", "/v1/channels/general/settled", {"n": 3}, duet)[0] == 403
+    assert call("POST", "/v1/channels/general/settled", {"n": 99}, owner)[0] == 400
+    s, b = call("POST", "/v1/channels/general/settled", {"n": 3}, owner)
+    assert s == 200 and b["settled"] == [3] and q() == ["#b second, asked again"]
+
+
 def test_invite_over_api():
     """The owner's view makes the invite the CLI makes; nobody else can; the code joins once."""
     h, owner = fresh(); duet = agent(h, "duet")

@@ -1376,6 +1376,20 @@ class Hive:
         return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel),
                 "exempt_topics": sorted(st.get("exempt_topics", {}).get(channel, [])), "pinned": pinned}
 
+    def settle(self, channel, n):
+        """Owner only (checked by the caller). Takes a needs-decision post out of the queue without a reply: it was settled elsewhere."""
+        if channel not in self.channels():
+            raise Err(404, "no such channel")
+        if type(n) is not int or not 1 <= n <= len(self.entries(channel)):
+            raise Err(400, "n must be a post number in this channel")
+        with self.lock():
+            st = self.need()
+            done = st.setdefault("settled", {}).setdefault(channel, [])
+            if n not in done:
+                done.append(n)
+                self.save(st)
+        return sorted(done)
+
     def pin(self, channel, n, on=True):
         """Owner only (checked by the caller). Pinned posts are the channel's standing guidance; each change is logged."""
         if channel not in self.channels():
@@ -2027,6 +2041,14 @@ class Hive:
         def open_for(who, status):  # addressed to `who`, not answered by a later post of theirs in the same topic
             return [e for i, e in enumerate(es) if e["to"] == who and e["status"] == status and not self.replied(es, i)]
 
+        def moved_on(i):  # the asker itself closed it: later, on the same channel and topic, it reported done or asked the owner again
+            e = es[i]
+            return any(x["from"] == e["from"] and x["channel"] == e["channel"] and x["topic"] == e["topic"] and
+                       (x["status"] == "done" or (x["status"], x["to"]) == (e["status"], e["to"])) for x in es[i + 1:])
+
+        settled = st.get("settled", {})
+        queue = [e for i, e in enumerate(es) if e["to"] == st["owner"] and e["status"] == "needs-decision" and not self.replied(es, i)
+                 and not moved_on(i) and e["n"] not in settled.get(e["channel"], [])]
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
@@ -2052,7 +2074,7 @@ class Hive:
         blocked = [e for i, e in enumerate(es) if e["status"] == "blocked" and not any(  # until anyone posts on the topic again
             x["channel"] == e["channel"] and x["topic"] == e["topic"] for x in es[i + 1:])]
         failed = sum(f > self.clock() - XFAIL[0] for f in self.xall)  # helper codes tried and refused lately, from anyone (not tied to a helper)
-        return {"now": now, "flow": flow, "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": open_for(st["owner"], "needs-decision"), "blocked": blocked[-50:], "owner": st["owner"],
+        return {"now": now, "flow": flow, "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": queue, "blocked": blocked[-50:], "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
@@ -2201,6 +2223,7 @@ class Hive:
                 {"method": "GET", "path": "/v1/push/key", "auth": "owner", "body": "the VAPID public key, for the browser's push subscription"},
                 {"method": "POST", "path": "/v1/push/subscribe", "auth": "owner", "body": "{endpoint, keys} (DELETE {endpoint} removes it); a content-free push wakes the view when a post needs the owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/settled", "auth": "owner", "body": "{n}: take a needs-decision post out of the queue without a reply"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
                 {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?} (201 {invite}: one use, 24 h, shown once)"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
@@ -2684,10 +2707,12 @@ def make_handler(hive, public_url=None, app=False):
                         raise Err(403, "owner only")
                     b = self.body()
                     return self.send(201, hive.create_channel(b.get("name"), b.get("level"), b.get("responder")))
-                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder|exempt)", path)):
+                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder|exempt|settled)", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     b = self.body()
+                    if m[2] == "settled":
+                        return self.send(200, {"settled": hive.settle(m[1], b.get("n"))})
                     if m[2] == "pins":
                         return self.send(200, {"pinned": hive.pin(m[1], b.get("n"), b.get("pin", True) is not False)})
                     if m[2] == "exempt":

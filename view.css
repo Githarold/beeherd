@@ -43,8 +43,8 @@ button { white-space: nowrap; border: 1px solid var(--line); border-radius: 8px;
 button:hover { background: var(--hover); }
 button:active { transform: scale(.97); }
 button:disabled { opacity: .5; cursor: default; }
-button.primary, #queue li > button { background: var(--fg); border-color: var(--fg); color: var(--bg); }
-button.primary:hover, #queue li > button:hover { background: var(--fg); opacity: .86; }
+button.primary { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+button.primary:hover { background: var(--fg); opacity: .86; }
 button.ghost { border-color: transparent; padding: 4px 8px; font-size: 12px; color: var(--mute); }
 button.ghost:hover { color: var(--fg); }
 button.danger { background: var(--bad); border-color: var(--bad); color: var(--bg); }
@@ -129,7 +129,7 @@ h2 .end { margin-left: auto; }
 #topic-note small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--faint); }
 #topic-note p { margin: 2px 0 0; }
 #topic-note b { font-weight: 500; color: var(--fg); }
-button.topic { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; font-weight: 500; white-space: normal; cursor: pointer; }
+button.topic { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; font-weight: 600; color: var(--on-tint); white-space: normal; cursor: pointer; }
 button.topic:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
 .hash { color: var(--faint); font-weight: 400; }
 .pin { display: flex; align-items: baseline; gap: 6px; margin: 2px 20px 6px 32px; padding-left: 10px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--mute); }
@@ -189,12 +189,17 @@ select.mini { font-size: 12px; }
 @keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 13px; }
 .head .name { font-size: 14px; }
-.head .to, .head .ch { color: var(--mute); }
+.head .name { font-weight: 700; }
+.head .to { color: var(--mute); }
+.head .ch { font-size: 12px; color: var(--faint); }
 .seat { color: var(--mute); font-weight: 500; }
 .head > .seat { margin-left: -8px; }  /* sits against the name: duet/dev */
-.tag { font-size: 12px; color: var(--mute); }
+.tag { font-size: 12px; font-weight: 500; color: var(--mute); white-space: nowrap; }
+.tag::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.tag.request { color: var(--fg); }
+.tag.progress::before { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+.tag.done { color: var(--faint); }
 .tag.needs-decision, .tag.blocked { align-self: center; padding: 0 8px 0 7px; border-radius: 999px; font-weight: 600; line-height: 20px; }
-.tag.needs-decision::before, .tag.blocked::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
 .tag.needs-decision { background: var(--tint); color: var(--on-tint); }
 .tag.blocked { background: var(--bad-tint); color: var(--bad); }
 time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; }
@@ -268,7 +273,8 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 #queue li { box-shadow: var(--lift); }
 #queue .head, #blocked .head { align-items: center; }
 #queue .md, #blocked .md { margin-top: 8px; text-wrap: pretty; }
-#queue li > button { margin-top: 12px; padding: 5px 14px; border-radius: 999px; font-size: 13px; }
+#queue .row { margin-top: 12px; gap: 6px; }
+#queue .row button { padding: 5px 14px; border-radius: 999px; font-size: 13px; }
 #blocked li { background: none; }
 #blocked .md { color: var(--mute); }
 
@@ -375,7 +381,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 
   /* decisions */
   #queue li, #blocked li, #urgent-rows li { margin: 0 12px 8px; padding: 12px; }
-  #queue li > button { min-height: 36px; padding: 5px 18px; }
+  #queue .row button { min-height: 36px; padding: 5px 18px; }
   #urgent-screen { padding-top: 8px; }
   #urgent-screen h2 { padding: 0 8px 8px 16px; }
 
