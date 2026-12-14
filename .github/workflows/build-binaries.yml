@@ -54,6 +54,14 @@ jobs:
           status=$?
           kill $pid || true
           exit $status
+      - name: Update flow (swap into a fake 99.0.0 release and restart)
+        shell: bash
+        run: |
+          cp beeherd.py "$RUNNER_TEMP/beeherd.py.real"
+          sed 's/^VERSION = .*/VERSION = "99.0.0"/' "$RUNNER_TEMP/beeherd.py.real" > beeherd.py
+          deploy/build-binary.sh dist99
+          cp "$RUNNER_TEMP/beeherd.py.real" beeherd.py
+          deploy/test-update.sh dist/${{ matrix.name }} dist99/${{ matrix.name }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

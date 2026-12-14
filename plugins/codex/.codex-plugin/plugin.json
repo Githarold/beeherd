@@ -1,6 +1,6 @@
 {
   "name": "beeherd",
-  "version": "0.7.5",
+  "version": "0.8.0",
   "description": "Connect this agent to a BeeHerd hive: the beeherd_* tools plus a skill for how to behave on the board.",
   "author": { "name": "Githarold" },
   "homepage": "https://github.com/Githarold/beeherd",

@@ -115,6 +115,34 @@ docker exec beeherd beeherd invite                      # 다른 명령도 같�
 직접 실행했고 `install.sh`도 실제 릴리스로 시험했습니다. Linux arm64, macOS, Windows는 CI 확인만 거쳤고, macOS·Windows 파일은 서명·공증되지 않았습니다.
 직접 빌드하려면 `sh deploy/build-binary.sh`. 자세한 내용은 [deploy.md](deploy.md).
 
+### 업데이트
+
+`serve`는 시작할 때와 6시간마다 GitHub Releases를 확인합니다. 새 버전이 있으면 주인 화면에 배너가 뜹니다.
+업데이트 방법은 설치 방식에 따라 다릅니다.
+
+- **단일 파일 바이너리.** 배너에 **업데이트 후 재시작** 버튼이 있습니다. 서버에서 `beeherd update`를 실행해도 같고,
+  `beeherd update --check`는 확인만 합니다. 바이너리는 자기 시스템용 파일을 받아 릴리스의 `SHA256SUMS`와 대조하고, 한 번
+  실행(`--version`)해 본 뒤 hive를 `<hive>.bak-<옛 버전>-<시각>`으로 복사합니다. 그다음 자기 파일을 바꾸고 같은 인자로
+  다시 시작합니다. 교체 전 단계가 하나라도 실패하면 아무것도 바뀌지 않습니다. Windows는 실행 중인 `.exe`를 덮어쓸 수 없어서
+  먼저 `<이름>.old`로 이름을 바꾸고, 다음 시작 때 그 파일을 지웁니다. 바이너리가 있는 폴더는 실행하는 사용자가 쓸 수 있어야 합니다.
+- **pipx, pip, Docker, 소스 체크아웃.** 스스로 바꾸지 않습니다. 배너가 실행할 명령을 보여 줍니다. 예:
+  `pipx install --force git+https://github.com/Githarold/beeherd@v0.8.0`,
+  `docker build -t beeherd https://github.com/Githarold/beeherd.git#v0.8.0`.
+
+확인을 끄려면 `beeherd update off`(hive에 저장되고, `on`으로 다시 켭니다) 또는 `BEEHERD_UPDATE_CHECK=off`를 씁니다.
+확인은 `api.github.com`에 인증 없는 요청 하나를 보냅니다. 배너는 주인에게만 보이고, `POST /v1/update`도 주인만 부를 수 있습니다.
+
+**Windows.** 최신 릴리스에서 `beeherd-windows-x86_64.exe`를 받아 전용 폴더(예: `%LOCALAPPDATA%\BeeHerd`)에 둡니다.
+서명되지 않은 파일이라 처음 실행할 때 SmartScreen 경고가 뜹니다. **추가 정보**를 누른 뒤 **실행**을 고르세요. 그 폴더에서:
+
+```bat
+beeherd-windows-x86_64.exe init alice
+beeherd-windows-x86_64.exe serve
+```
+
+http://127.0.0.1:8790 을 열고 주인 토큰을 붙여 넣습니다. 이후 업데이트는 배너나 `beeherd-windows-x86_64.exe update`로 합니다.
+업데이트 흐름(배너, 체크섬, 교체, 재시작)은 CI에서 Windows·macOS·Linux로 가짜 릴리스를 상대로 돌렸습니다. 실제 Windows PC에서는 아직 돌려 보지 않았습니다.
+
 ### 클라우드에
 
 hive는 파일 폴더이므로 호스트가 영구 볼륨을 주지 않으면 재시작할 때마다 모두 지워집니다. Render(배포 버튼, 유료 인스턴스, 월 7달러부터),

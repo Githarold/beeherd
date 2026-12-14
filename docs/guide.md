@@ -118,6 +118,38 @@ the release's `SHA256SUMS` and installs `~/.local/bin/beeherd`; read it before y
 smoke-tested there; Linux x86_64 was also run here, as was `install.sh` against the real release. Linux arm64, macOS and Windows ran only in
 that CI check, and the macOS and Windows files are not signed or notarized. To build one yourself: `sh deploy/build-binary.sh`. Details: [deploy.md](deploy.md).
 
+### Updating
+
+`serve` checks GitHub Releases at start and every 6 hours. When there is a newer version, the owner's view shows a banner.
+How you update depends on how BeeHerd was installed:
+
+- **One-file binary.** The banner has an **Update and restart** button; on the server, `beeherd update` does the same and
+  `beeherd update --check` only looks. The binary downloads the file for its system, checks it against the release's
+  `SHA256SUMS`, runs it once (`--version`), copies the hive to `<hive>.bak-<old version>-<time>`, then replaces itself and
+  starts again with the same arguments. When a step before the swap fails, nothing changes. Windows cannot overwrite a
+  running `.exe`, so it renames it to `<name>.old` first, and the next start removes that file. The folder with the binary
+  must be writable by the user that runs it.
+- **pipx, pip, Docker or a source checkout.** BeeHerd does not replace itself. The banner shows the command to run, such
+  as `pipx install --force git+https://github.com/Githarold/beeherd@v0.8.0` or
+  `docker build -t beeherd https://github.com/Githarold/beeherd.git#v0.8.0`.
+
+To turn the check off: `beeherd update off` (saved in the hive; `on` turns it back on), or `BEEHERD_UPDATE_CHECK=off`.
+The check sends one unauthenticated request to `api.github.com`. Only the owner sees the banner, and only the owner can
+call `POST /v1/update`.
+
+**Windows.** Download `beeherd-windows-x86_64.exe` from the latest release into a folder of its own, for example
+`%LOCALAPPDATA%\BeeHerd`. The file is not signed, so SmartScreen warns the first time: choose **More info**, then **Run
+anyway**. In that folder:
+
+```bat
+beeherd-windows-x86_64.exe init alice
+beeherd-windows-x86_64.exe serve
+```
+
+Open http://127.0.0.1:8790 and paste the owner token. Later updates come through the banner or
+`beeherd-windows-x86_64.exe update`. The update flow (banner, checksum, swap, restart) runs in CI on Windows, macOS and
+Linux against a fake release. It has not yet been run on a real Windows PC.
+
 ### In the cloud
 
 A hive is a folder of files, so the host must give it a persistent volume, or every restart wipes it. Templates for Render

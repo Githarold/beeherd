@@ -327,6 +327,7 @@ function render() {
   const first = !$("say-channel").options.length;
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
+  drawUpdate(d.update);
   options($("mk-level"), levelOpts());
 
   $("now-count").textContent = d.now.length;
@@ -522,6 +523,37 @@ $("say-text").addEventListener("keydown", (e) => {
   else return;
   e.preventDefault();
   e.stopPropagation();  // Esc here closes the list, not the reply
+});
+// A newer release (the server looks a few times a day). A one-file binary updates itself here; any other install shows
+// the command to run. "×" hides it for this version until the tab closes.
+function drawUpdate(u) {
+  const box = $("update");
+  box.hidden = !u || sessionStorage.getItem("bh-update-x") === u.latest || box.dataset.busy === "1";
+  if (box.hidden) return;
+  box.firstElementChild.textContent = T.update_new.replace("{v}", u.latest) + (u.can_apply ? "" : ` · ${T.update_cmd}`);
+  $("update-go").hidden = !u.can_apply;
+  box.querySelector("code").hidden = u.can_apply;
+  box.querySelector("code").textContent = u.command || "";
+}
+$("update-x").addEventListener("click", () => { sessionStorage.setItem("bh-update-x", data.update.latest); drawUpdate(null); });
+$("update-go").addEventListener("click", async () => {
+  const u = data.update;
+  if (!(await ask(T.update_confirm.replace("{v}", u.latest), T.update_go))) return;
+  const box = $("update"), say = (t) => { box.firstElementChild.textContent = t; };
+  box.dataset.busy = "1"; $("update-go").hidden = true; say(T.update_restarting);
+  const auth = { authorization: `Bearer ${sessionStorage.getItem("bh")}` };
+  try {
+    const r = await fetch("/v1/update", { method: "POST", headers: auth });
+    if (r.status !== 202) { box.dataset.busy = ""; return say((await r.json()).error || T.update_failed); }
+  } catch { box.dataset.busy = ""; return say(T.update_failed); }
+  for (let i = 0; i < 45; i++) {  // the server stops and starts again; reload once the new one answers
+    await new Promise((ok) => setTimeout(ok, 2000));
+    try {
+      const v = await (await fetch("/v1/view", { headers: auth })).json();
+      if (!v.update || v.update.current !== u.current) return location.reload();
+    } catch { /* still restarting */ }
+  }
+  box.dataset.busy = ""; say(T.update_failed);
 });
 $("say-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.mode); });
 

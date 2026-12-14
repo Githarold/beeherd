@@ -129,5 +129,12 @@
  "mode_mentions": "Mentions only",
  "mode_all": "Everyone",
  "mention_none": "Mentions only: name an agent with @ first.",
- "mention_one": "Mentions only goes to one agent. For several, send to Everyone; the agents you @mention are still woken."
+ "mention_one": "Mentions only goes to one agent. For several, send to Everyone; the agents you @mention are still woken.",
+ "update_new": "New version {v}",
+ "update_go": "Update and restart",
+ "update_later": "Not now",
+ "update_cmd": "to update, run:",
+ "update_confirm": "Update BeeHerd to {v} and restart it? The hive is backed up first; the page reloads when it is back.",
+ "update_restarting": "Updating and restarting…",
+ "update_failed": "The update did not finish. Reload the page, or run `beeherd update` on the server."
 }

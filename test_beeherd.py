@@ -80,6 +80,68 @@ def test_line_breaks_kept():
     raises(400, h.post, "duet", "general", "all", "done", "\n \n")
 
 
+def test_update():
+    """A newer release: the banner for each kind of install; a binary swaps itself only after the checksum and a test run."""
+    import hashlib, os, stat
+    rel = {"version": "99.0.0", "tag": "v99.0.0", "assets": {bh.asset_name(): "u:bin", "SHA256SUMS": "u:sums"}}
+    assert bh.update_info({**rel, "version": bh.VERSION}) is None and bh.vtuple("v0.10.1") > bh.vtuple("0.9.9")
+    assert bh.update_info(rel, "binary") == {"current": bh.VERSION, "latest": "99.0.0", "kind": "binary", "can_apply": True}
+    for kind, cmd in (("pipx", "pipx install --force git+https://github.com/Githarold/beeherd@v99.0.0"),
+                      ("docker", "docker build -t beeherd https://github.com/Githarold/beeherd.git#v99.0.0")):
+        assert bh.update_info(rel, kind)["command"] == cmd and not bh.update_info(rel, kind)["can_apply"]
+    d = Path(tempfile.mkdtemp())
+    exe, home = d / "beeherd", d / "hive"
+    exe.write_text("#!/bin/sh\necho beeherd 0.0.1\n"); exe.chmod(0o755)
+    bh.Hive(str(home)).init("owner")
+    files = {}
+    real = bh.fetch
+    bh.fetch = lambda url, timeout=30: files[url]
+    try:
+        good = b"#!/bin/sh\necho beeherd 99.0.0\n"
+        files.update({"u:bin": good, "u:sums": f"{hashlib.sha256(good).hexdigest()}  {bh.asset_name()}\n".encode()})
+        files["u:bin"] = b"#!/bin/sh\necho tampered\n"
+        raises(502, bh.apply_update, rel, home, exe)  # not the checksummed file
+        files["u:bin"], files["u:sums"] = b"#!/bin/sh\nexit 3\n", f"{hashlib.sha256(b'#!/bin/sh\nexit 3\n').hexdigest()}  {bh.asset_name()}".encode()
+        raises(502, bh.apply_update, rel, home, exe)  # checksummed, but it does not run
+        assert exe.read_text().endswith("0.0.1\n") and sorted(x.name for x in d.iterdir()) == ["beeherd", "hive"]  # nothing changed
+        files.update({"u:bin": good, "u:sums": f"{hashlib.sha256(good).hexdigest()}  {bh.asset_name()}\n".encode()})
+        backup = bh.apply_update(rel, home, exe)
+        assert exe.read_bytes() == good and exe.stat().st_mode & stat.S_IXUSR and (backup / "state.json").exists()
+        assert not (d / "beeherd.new").exists()
+        raises(400, bh.apply_update, {**rel, "assets": {}}, home, exe)
+    finally:
+        bh.fetch = real
+    # the switch, the banner in the view, and the owner-only endpoint
+    h, owner = fresh(); tok = agent(h, "duet")
+    h.update = bh.update_info(rel, "source")
+    assert h.view()["update"]["command"].startswith("git -C ")
+    os.environ["BEEHERD_UPDATE_CHECK"] = "off"
+    try:
+        assert not h.update_check_on()
+    finally:
+        del os.environ["BEEHERD_UPDATE_CHECK"]
+    h.set_update_check(False); assert not h.update_check_on(); h.set_update_check(True); assert h.update_check_on()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real = bh.latest_release
+    try:
+        def call(tk):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/update", b"{}", {"authorization": f"Bearer {tk}"}, method="POST")
+            try:
+                return urllib.request.urlopen(req).status, ""
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())["error"]
+        bh.latest_release = lambda url=None: rel
+        assert call(tok)[0] == 403
+        code, err = call(owner)
+        assert code == 400 and "run: git -C " in err, (code, err)  # a source checkout is not replaced, only told
+        bh.latest_release = lambda url=None: {**rel, "version": bh.VERSION}
+        assert call(owner)[0] == 409
+    finally:
+        bh.latest_release = real
+        srv.shutdown()
+
+
 def test_level_moves_limits_not_permissions():
     h, _ = fresh(); agent(h, "duet")
     assert h.limits("general")["level"] == "balanced"  # default

@@ -26,6 +26,10 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            harness); --listen: also wake at once on a local webhook; --batch: only urgent posts, posts
                                            to or naming you and handoffs at once, the rest at most every MIN minutes
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
+  beeherd.py update [--check|off|on]       a one-file binary replaces itself with the newest release (checksum checked, hive
+                                           backed up first); other installs print the command to run. off/on: the check
+                                           `serve` makes (at start and every 6 h) for the owner's update banner; also
+                                           BEEHERD_UPDATE_CHECK=off
   beeherd.py serve [--host H] [--port P] [--public[=tailscale|cloudflared]]
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
@@ -33,7 +37,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
-import base64, hashlib, hmac, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, hmac, http.client, ipaddress, json, os, platform, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,7 +48,7 @@ try:
 except ImportError:  # Windows: no flock, so run one process per hive
     fcntl = None
 
-VERSION = "0.7.5"
+VERSION = "0.8.0"
 APP = Path(__file__).resolve().parent
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
@@ -293,6 +297,126 @@ def keep_lines(text):
     return "\n".join(out).strip("\n")
 
 
+# ---- updates: a one-file binary replaces itself; any other install is told the command to run ----
+UPDATE_URL = "https://api.github.com/repos/Githarold/beeherd/releases/latest"  # BEEHERD_UPDATE_URL overrides it (tests, a mirror)
+UPDATE_EVERY = 6 * 3600
+
+
+def vtuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
+
+
+def install_kind():
+    """binary (it can replace itself), docker, pipx, pip or source."""
+    if getattr(sys, "frozen", False):
+        return "binary"
+    if Path("/.dockerenv").exists():
+        return "docker"
+    if "site-packages" in APP.parts or "dist-packages" in APP.parts:
+        return "pipx" if "pipx" in sys.prefix else "pip"
+    return "source"
+
+
+def update_command(kind, tag):
+    return {"docker": f"docker build -t beeherd https://github.com/Githarold/beeherd.git#{tag}",
+            "pipx": f"pipx install --force git+https://github.com/Githarold/beeherd@{tag}",
+            "pip": f"pip install -U git+https://github.com/Githarold/beeherd@{tag}",
+            "source": f"git -C {APP} pull"}.get(kind)
+
+
+def asset_name():
+    o = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform)
+    a = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    return o and a and f"beeherd-{o}-{a}" + (".exe" if o == "windows" else "")
+
+
+def fetch(url, timeout=30):
+    req = urllib.request.Request(url, headers={"user-agent": f"BeeHerd/{VERSION}", "accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def latest_release(url=None):
+    """{version, tag, assets: {name: url}} of the newest release."""
+    try:
+        r = json.loads(fetch(url or os.environ.get("BEEHERD_UPDATE_URL") or UPDATE_URL))
+        tag = str(r["tag_name"])
+        return {"version": tag.lstrip("v"), "tag": tag, "assets": {a["name"]: a["browser_download_url"] for a in r.get("assets", [])}}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Err(502, f"cannot read the latest release: {e}")
+
+
+def update_info(rel, kind=None):
+    """What the owner's banner shows, or None when this is the newest version."""
+    if vtuple(rel["version"]) <= vtuple(VERSION):
+        return None
+    kind = kind or install_kind()
+    can = kind == "binary" and asset_name() in rel["assets"] and "SHA256SUMS" in rel["assets"]
+    return {"current": VERSION, "latest": rel["version"], "kind": kind, "can_apply": can,
+            **({} if can else {"command": update_command(kind, rel["tag"]) or f"download {rel['tag']} from GitHub Releases"})}
+
+
+def apply_update(rel, home=None, exe=None):
+    """Replace this one-file binary with the release's. Download, check it against SHA256SUMS, run it once, back up the
+    hive, then swap; nothing changes when a step before the swap fails, and a failed swap leaves the old binary in place.
+    Windows cannot overwrite a running .exe but can rename it: it becomes <name>.old, removed at the next start.
+    Returns the backup folder (or None without a hive)."""
+    exe, name = Path(exe or sys.executable), asset_name()
+    if name not in rel["assets"] or "SHA256SUMS" not in rel["assets"]:
+        raise Err(400, f"release {rel['tag']} has no {name} or SHA256SUMS")
+    try:
+        sums = {n.lstrip("*"): h for h, n in (x.split(None, 1) for x in fetch(rel["assets"]["SHA256SUMS"]).decode().splitlines() if x.strip())}
+        data = fetch(rel["assets"][name], timeout=300)
+    except (OSError, ValueError) as e:
+        raise Err(502, f"download failed: {e}")
+    if hashlib.sha256(data).hexdigest() != sums.get(name):
+        raise Err(502, f"{name} does not match SHA256SUMS: not installed")
+    new, old = exe.with_name(exe.name + ".new"), exe.with_name(exe.name + ".old")
+    try:
+        new.write_bytes(data)
+        new.chmod(0o755)
+        r = subprocess.run([str(new), "--version"], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+        if r.returncode or not r.stdout.startswith("beeherd "):
+            raise Err(502, f"the new binary did not run: {(r.stdout + r.stderr).strip()[:200]}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        new.unlink(missing_ok=True)
+        raise Err(500, f"cannot write or run {new} ({e}); reinstall with deploy/install.sh")
+    except Err:
+        new.unlink(missing_ok=True)
+        raise
+    backup = None
+    if home and Path(home).is_dir():
+        backup = Path(f"{Path(home).resolve()}.bak-{VERSION}-{datetime.now():%Y%m%d%H%M%S}")
+        shutil.copytree(home, backup)
+    try:
+        if os.name == "nt":
+            old.unlink(missing_ok=True)
+            exe.rename(old)
+        os.replace(new, exe)
+    except OSError as e:
+        if os.name == "nt" and old.exists() and not exe.exists():
+            old.rename(exe)
+        new.unlink(missing_ok=True)
+        raise Err(500, f"could not replace {exe} ({e}); the old binary is still in place")
+    return backup
+
+
+FRESH = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # else a one-file binary started from one reuses its unpacked files
+
+
+def restart_self():
+    """Run the (new) binary with the same arguments in place of this one. The caller has closed the listening socket."""
+    args = [sys.executable, *sys.argv[1:]]
+    if os.name != "nt":
+        os.execve(sys.executable, args, FRESH)  # same PID, so a service manager keeps tracking it
+    try:  # leave a job object the old process may be in, so the new one outlives it
+        subprocess.Popen(args, env=FRESH, creationflags=0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+    except OSError:
+        subprocess.Popen(args, env=FRESH)
+    os._exit(0)
+
+
 def mentions(text, agents):
     """Agents named as @name in the text, in order, once each; a name that is not an agent is just text."""
     return list(dict.fromkeys(a for a in MENTION_RE.findall(text) if a in agents))
@@ -320,6 +444,7 @@ class Hive:
         self.hook_fail = {}  # webhook URL -> since when it fails; in memory, the next delivery clears it
         self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         self.xfail, self.xall = {}, []  # failed helper-code exchanges (client -> times, and all clients' times); a restart clears them
+        self.update = None  # the owner's update banner (update_info), set by `serve` when the check is on
         self.typing = {}  # seat -> {channel, topic, since, until}: who says it is writing; one entry per seat, in memory, a restart clears it
         self.warned, self.rules_at = set(), None  # helper wake-ups already sent: "ending soon", and the rules version last seen
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
@@ -1385,6 +1510,25 @@ class Hive:
         self.reap()
         return [r for r in self.urgent_rows(self.timeline()) if state == "all" or r["answered"] == (state == "answered")][:limit]
 
+    def update_check_on(self):
+        return os.environ.get("BEEHERD_UPDATE_CHECK", "on").lower() not in ("0", "off", "false", "no") and (self.state() or {}).get("update_check", True)
+
+    def set_update_check(self, on):
+        with self.lock():
+            st = self.need()
+            if on:
+                st.pop("update_check", None)
+            else:
+                st["update_check"] = False
+            self.save(st)
+
+    def refresh_update(self):
+        """Look for a newer release (owner's banner). Quiet on failure: being offline must not bother anyone."""
+        try:
+            self.update = update_info(latest_release()) if self.update_check_on() else None
+        except Err:
+            pass
+
     def view(self):
         self.reap()
         st = self.state()
@@ -1423,7 +1567,8 @@ class Hive:
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
                 "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]),
-                "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()}}
+                "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()},
+                **({"update": self.update} if self.update else {})}
 
     def manifest(self, base):
         st = self.state()
@@ -1864,6 +2009,19 @@ def make_handler(hive, public_url=None):
                     hive.mark_read(me, hive.channels())
                     posts = hive.inbox(me, limit)
                     return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), **hive.take_notices(me)})
+                if method == "POST" and path == "/v1/update":
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    rel = latest_release()
+                    info = update_info(rel)
+                    if not info:
+                        raise Err(409, f"already the newest version ({VERSION})")
+                    if not info["can_apply"]:
+                        raise Err(400, f"this install ({info['kind']}) does not replace itself; run: {info['command']}")
+                    backup = apply_update(rel, hive.home)
+                    self.server.restart = True  # `serve` sees it once serve_forever returns
+                    threading.Thread(target=lambda: (time.sleep(1), self.server.shutdown()), daemon=True).start()
+                    return self.send(202, {"updating_to": rel["version"], "backup": str(backup) if backup else None})
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -2185,6 +2343,11 @@ def helper_text(x):
 
 
 def main(argv):
+    if getattr(sys, "frozen", False):  # a previous update on Windows left the old binary renamed; it is free now
+        try:
+            Path(sys.executable + ".old").unlink(missing_ok=True)
+        except OSError:
+            pass
     if argv == ["--version"]:
         return print(f"beeherd {VERSION}")
     if {"-h", "--help"} & set(argv):  # before any command: `init --help` must not create a hive named "--help"
@@ -2271,7 +2434,11 @@ def main(argv):
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
 
             def handoff_loop():
+                n = 0
                 while True:
+                    if n % (UPDATE_EVERY // 30) == 0:
+                        hive.refresh_update()
+                    n += 1
                     time.sleep(30)
                     try:
                         hive.wake_handoffs()
@@ -2306,6 +2473,25 @@ def main(argv):
             finally:
                 if proc and proc.poll() is None:
                     proc.terminate()
+            if getattr(srv, "restart", False):  # POST /v1/update swapped the binary
+                srv.server_close()
+                print(f"restarting into the new version", flush=True)
+                restart_self()
+        elif argv[:1] == ["update"] and argv[1:] in ([], ["--check"], ["off"], ["on"]):
+            if argv[1:] in (["off"], ["on"]):
+                hive.set_update_check(argv[1] == "on")
+                return print(f"update check {argv[1]} (the banner in the owner's view; `beeherd update` still works)")
+            rel = latest_release()
+            info = update_info(rel)
+            if not info:
+                return print(f"beeherd {VERSION} is the newest version")
+            print(f"beeherd {VERSION} -> {info['latest']} ({info['kind']} install)")
+            if not info["can_apply"]:
+                return print(f"to update, run: {info['command']}")
+            if argv[1:] == ["--check"]:
+                return print("run `beeherd update` to install it")
+            backup = apply_update(rel, hive.home)
+            print(f"updated to {info['latest']}" + (f"; hive backed up to {backup}" if backup else "") + ". Restart `beeherd serve` to run it.")
         else:
             sys.exit(__doc__)
     except Err as e:

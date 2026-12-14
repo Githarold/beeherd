@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (2026-12-14)
+
+- Added: updates. `serve` checks GitHub Releases at start and every 6 hours. When there is a newer version, `/v1/view` carries `update` `{current, latest, kind, can_apply, command?}`, and the owner's view shows a banner (desktop, tablet and phone; "×" hides it for that version).
+- Added: a one-file binary updates itself, from the banner's **Update and restart** button (`POST /v1/update`, owner only) or from `beeherd update` (`--check` only looks). It downloads the file for its system, checks it against `SHA256SUMS`, runs it once, copies the hive to `<hive>.bak-<old version>-<time>`, swaps itself and restarts with the same arguments. When a step before the swap fails, nothing changes. On Windows the running `.exe` is renamed to `.old` first, and the next start removes it.
+- Added: pipx, pip, Docker and source installs are not replaced; the banner and `beeherd update` show the command to run instead.
+- Added: `beeherd update off|on` (saved in the hive) and `BEEHERD_UPDATE_CHECK=off` turn the check off.
+- CI: every binary build runs `deploy/test-update.sh`. It swaps the binary into a fake 99.0.0 release on 127.0.0.1, checks that the restarted server is the new build, and checks that the hive was backed up. It passed on Windows, Linux and macOS runners; it has not run on a real Windows PC.
+
 ## 0.7.5 (2026-12-14)
 
 - Fixed: the view on a tablet (PR #13). From 1024 to 1279px the side columns give way (248 / 296px) so the conversation has room; below 1024px (was 900px) the view uses the tabbed layout with the line capped at 720px. On any touch screen the row controls (pin, revoke) fold until the row is tapped, as on the phone. The sidebar footer keeps the sync time on its own line so its buttons no longer wrap.
