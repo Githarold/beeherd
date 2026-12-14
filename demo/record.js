@@ -24,12 +24,13 @@ const SHOTS = { all: null, now: [0, 1, 0], pins: [0, 1, 1, true], talk: [1, 2, 1
 // The page is laid out at about 1164x655 and drawn at 1.65x, so the video is a sharp 1080p with text that reads. The view sits in a
 // window on a plain canvas. Nothing is written over or under it: what a scene means is said on a card before it.
 const STAGE_CSS = `
-html { zoom: 1.65; background: #eceae3; } body { background: transparent !important; }
-#app { position: fixed; left: 48px; top: 58px; width: 1068px; height: 538px !important; border: 1px solid var(--line);
-  border-radius: 12px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
-  box-shadow: 0 1px 2px rgba(29,29,27,.05), 0 30px 70px -28px rgba(29,29,27,.38); }
-header { position: relative; z-index: 2; background: var(--bg); }  /* the camera moves under it */
-main { grid-template-columns: 218px minmax(0, 1fr) 262px !important; transform-origin: 0 0;
+html { zoom: 1.65; background: #e9e9ec; } body { background: transparent !important; }
+#stage-win { position: fixed; left: 48px; top: 58px; width: 1068px; height: 538px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--bg); overflow: clip;  /* clip: focusing the input must not scroll the window */
+  box-shadow: 0 1px 2px rgba(17,17,19,.05), 0 30px 70px -28px rgba(17,17,19,.38); }
+#sync { display: none; } #me { overflow: hidden; justify-content: flex-end; }  /* the narrower sidebar has no room for the clock */
+/* the whole view is the camera's subject: the wordmark and the session line travel with the sidebar */
+#app { position: relative; height: 100% !important; grid-template-columns: 226px minmax(0, 1fr) 270px !important; transform-origin: 0 0;
   transition: transform 1.1s cubic-bezier(.4, 0, .1, 1); will-change: transform; }
 #stage-beat { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; align-content: center; gap: 34px;
   background: #151513; color: #f4f1e8; font-family: Pretendard, sans-serif; text-align: center; word-break: keep-all;
@@ -70,8 +71,10 @@ const stage = {
     await page.evaluate(() => {
       const beat = document.createElement("div"); beat.id = "stage-beat"; beat.className = "on";  // the film opens on a card
       document.documentElement.append(beat);
+      const win = document.createElement("div"); win.id = "stage-win";
+      document.body.append(win); win.append(document.getElementById("app"));
       window.__cam = (shot) => {
-        const m = document.querySelector("main"), P = [...m.children];
+        const m = document.getElementById("app"), P = [...document.querySelectorAll(".pane")];
         P[0].scrollTo({ top: shot?.[3] ? P[0].scrollHeight : 0, behavior: "smooth" });
         if (!shot) { m.style.transform = "translate(0px, 0px) scale(1)"; return; }
         const [a, b, y] = shot, L = P[a].offsetLeft, z = m.offsetWidth / (P[b].offsetLeft + P[b].offsetWidth - L);
