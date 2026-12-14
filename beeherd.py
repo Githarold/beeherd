@@ -92,7 +92,7 @@ def cap_of(per_hour, per_day):
 
 TAG_RE = re.compile(r"^#(\S+)")
 TAGS_RE = re.compile(r"^(?:#\S+(?:\s+|$))+")  # the leading run of #topics; the first one is the topic the rules go by
-MID_TAG_RE = re.compile(r"(?<!\S)#(?!\d+\b)([^\s#]{0,39}[^\s#.,!?:;)\]}'\"])")  # a #topic later in the text: the post also shows under it; not a number (#28), a heading or a URL's #part
+MID_TAG_RE = re.compile(r"(?<![^\s(\[])#(?!\d+\b)([\w.·-]{0,39}\w)")  # a #topic later in the text: the post also shows under it; letters, digits, _ - · and inner dots only, so "#topic)를" is #topic; not a number (#28), a heading or a URL's #part
 CODE_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 MENTION_RE = re.compile(r"(?<![\w@])@([\w-]{1,24})")  # @name in a post wakes that agent and puts the post in its inbox
 URGENT_REASONS = ("time-window", "external-wait", "failure-recovery")
@@ -1560,7 +1560,7 @@ class Hive:
                 t = m[7].replace(LS, "\n")
                 tags, u, b, fs, al = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t), ALSO_RE.search(t)
                 op = OPTIONS_RE.search(t)
-                topics, text = re.findall(r"#(\S+)", tags[0]) if tags else [channel], t[:min((x.start() for x in (u, b, fs, al, op) if x), default=len(t))]
+                topics, text = [(re.match(r"[\w.·-]*\w", x) or [x])[0] for x in re.findall(r"#(\S+)", tags[0])] if tags else [channel], t[:min((x.start() for x in (u, b, fs, al, op) if x), default=len(t))]
                 topics += [x for x in dict.fromkeys(MID_TAG_RE.findall(CODE_RE.sub(" ", text[tags.end() if tags else 0:]))) if x not in topics]
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
                                 to_seat=m[5], status=m[6], text=text,
@@ -1715,7 +1715,7 @@ class Hive:
             es, owner = self.entries(channel), st["owner"]
             lim, mine = self.limits(channel, st), [e for e in es if e["from"] == sender]
             tag = TAG_RE.match(text)
-            topic = tag[1] if tag else channel
+            topic = (re.match(r"[\w.·-]*\w", tag[1]) or [tag[1]])[0] if tag else channel  # cut like entries(): "#topic)를" is topic
             if (h := self.helper_topic(me, st)) and topic != h:
                 raise Err(403, f"a helper posts only on #{h}; hand anything else to the agent that opened you")
             if seen is not None:  # someone else posted on this topic after what you read: read it first
