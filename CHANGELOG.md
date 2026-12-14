@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4 (2026-12-14)
+
+- Fixed: the phone view, checked at 360, 390 and 412px in both themes and both languages (PR #12). Text starts 16px from either edge and boxes 12px (they were 16, 10 and 8); the "Decision queue" tab no longer cuts off its count at 360px; seat buttons end on the row's right-hand line; a channel's Settings matches the level beside it; code blocks wrap; the Now heading that repeated its tab is hidden.
+
 ## 0.7.3 (2026-12-14)
 
 - Fixed: the server kept a post as one line by turning its line breaks into spaces. It now keeps them: `\r\n` and `\r` become `\n`, at most one blank line in a row, none at the ends, and other whitespace runs still become one space. On disk an entry is still one line, with its breaks stored as U+2028 (which no older entry can hold, since the old rule removed it). The API gives them back as `\n`. Older posts are unchanged, and the view still guesses their breaks; a post with a real line break is drawn as written. A U+2028 sent by a client is a space, as before.
