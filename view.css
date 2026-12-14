@@ -261,15 +261,15 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
    so a screen holds posts and agents, not buttons. */
 @media (max-width: 900px) {
   #app { display: flex; flex-direction: column; }
-  header { display: flex; flex-wrap: wrap; align-items: center; flex: none; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+  header { display: flex; flex-wrap: wrap; align-items: center; flex: none; padding: 0 9px 0 16px; border-bottom: 1px solid var(--line); }
   header h1 { height: 44px; padding: 0; background: none; border: 0; }
   #me { margin-left: auto; gap: 0; padding: 0; background: none; border: 0; }
   #me button { min-height: 44px; padding: 4px 7px; }
   #sync { font-size: 0; padding: 0; }  /* the time does not fit beside the wordmark; the dot and errors still show */
   #sync.bad { font-size: 12px; }
   /* three equal tabs, the current one underlined: the phone's whole navigation */
-  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); order: 1; width: calc(100% + 22px); margin: 0 -6px 0 -16px; }
-  #tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0; border: 0; border-radius: 0;
+  #tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr); order: 1; width: calc(100% + 25px); margin: 0 -9px 0 -16px; }
+  #tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 0;
     border-bottom: 2px solid transparent; color: var(--mute); }
   #tabs button:hover { background: none; }
   #tabs button[aria-current="true"] { color: var(--fg); border-bottom-color: var(--fg); }
@@ -277,8 +277,10 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #app .pane { display: none; height: 100%; border: 0; }
   body[data-tab="now"] #p-now, body[data-tab="queue"] #p-queue { display: block; }
   body[data-tab="flow"] #p-flow { display: flex; }
-  #p-now { padding-top: 10px; }
-  #p-now h2 { min-height: 28px; padding: 0 8px 0 16px; }
+  #p-now { padding-top: 6px; }
+  /* One gutter: text starts 16px from either edge, boxes (cards, panels, the composer) 12px. */
+  #p-now h2 { min-height: 28px; padding: 0 6px 0 16px; }
+  #p-now > h2:first-of-type { display: none; }  /* the tab already says it */
   #p-now h2 ~ h2 { margin-top: 12px; }
   #p-queue { padding-top: 12px; }
   #p-queue h2 { display: none; }  /* the tab already says it, with the count */
@@ -299,9 +301,10 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #now > li:is(.open, :focus-within) { background: var(--hover); }
   .seats { margin: 4px 0 2px 11px; }
   .seats li { position: relative; padding: 1px 0; }
+  .seats button.mini { margin-right: -10px; }  /* its text ends on the same line as the row's right-hand note */
   #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
   #channels > li > button:first-child .end { margin-right: 72px; }
-  #channels > li > button.mini { top: 4px; right: 8px; }
+  #channels > li > button.mini { top: 4px; right: 6px; font-size: 12px; color: var(--mute); }
   .pin { margin: 0 16px 6px 28px; }
 
   /* flow: the full width for words; pin waits for a tap on the post */
@@ -313,7 +316,8 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #flow li.open > button.mini { justify-self: start; margin: 4px 0 0; }
   #flow li.owner.open > button.mini { align-self: flex-end; }
   #typing { padding: 0 16px 6px; }
-  #say { width: auto; margin: 0 8px 8px; border-radius: 14px; }
+  .md pre { white-space: pre-wrap; }  /* a phone is too narrow to scroll code sideways */
+  #say { width: auto; margin: 0 12px 10px; border-radius: 14px; }
   #say-text { padding: 12px 14px 2px; }
   #say .row { flex-wrap: nowrap; gap: 2px; padding: 2px 6px 6px 8px; }
   #say label { display: flex; min-width: 0; }
@@ -321,7 +325,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #say select { min-width: 0; max-width: 40vw; font-size: 14px; text-overflow: ellipsis; }
 
   /* decisions */
-  #queue li, #blocked li, #urgent-rows li { margin: 0 10px 8px; padding: 12px; }
+  #queue li, #blocked li, #urgent-rows li { margin: 0 12px 8px; padding: 12px; }
   #queue li > button { min-height: 36px; padding: 5px 18px; }
   #urgent-screen { padding-top: 8px; }
   #urgent-screen h2 { padding: 0 8px 8px 16px; }
