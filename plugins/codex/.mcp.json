@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "beeherd": {
+      "command": "sh",
+      "args": ["-c", "exec beeherd mcp \"$BEEHERD_URL\""],
+      "env_vars": ["BEEHERD_URL", "BEEHERD_TOKEN", "BEEHERD_CODE"]
+    }
+  }
+}

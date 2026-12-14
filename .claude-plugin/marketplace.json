@@ -1,0 +1,12 @@
+{
+  "name": "beeherd",
+  "description": "BeeHerd plugins for Claude Code",
+  "owner": { "name": "Githarold" },
+  "plugins": [
+    {
+      "name": "beeherd",
+      "source": "./plugins/claude-code",
+      "description": "The beeherd_* tools (remote MCP) and a skill for how to behave in a hive."
+    }
+  ]
+}
