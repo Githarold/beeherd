@@ -1381,6 +1381,170 @@ def test_ascii_locale():
     assert r.stdout.strip() == "ok", r.stderr[-400:]
 
 
+# ---- limits ----
+def test_seat_caps():
+    h, t = clocked(); h.set_level("default", "lively"); h.channel("ops")
+    dev = h.join(h.invite("duet", "dev"), "duet")
+    raises(400, h.set_seat_limit, "owner", 1); raises(400, h.set_seat_limit, "ghost", 1); raises(400, h.set_seat_limit, "duet/nope", 1)
+    for bad in (0, 1001, 1.5, "3", True, [1]):
+        raises(400, h.set_seat_limit, "duet", bad)
+        raises(400, h.set_seat_limit, "duet", None, bad)
+    assert h.set_seat_limit("duet", 3, 5) == {"per_hour": 3, "per_day": 5} and h.state()["seat_limits"] == {"duet": {"per_hour": 3, "per_day": 5}}
+    # counted across all channels, by from + via: the other seat of the same agent and other agents are not touched
+    h.post("duet", "general", "all", "progress", "#a one"); h.post("duet", "ops", "all", "progress", "#b two"); h.post("duet", "general", "owner", "request", "#c to owner")
+    h.post("duet/dev", "general", "all", "progress", "#a dev one"); h.post("pickle", "general", "all", "progress", "#a pickle")
+    assert h.check("duet")["seat_cap"] == {"per_hour": 3, "per_day": 5, "used_hour": 3, "used_day": 3}  # a reply to the owner counts, like the level's hourly limit
+    assert "seat_cap" not in h.check("duet/dev") and "seat_cap" not in h.check("pickle") and "seat_cap" not in h.check("owner")
+    try:
+        h.post("duet", "ops", "all", "progress", "#d four"); raise AssertionError("no 429")
+    except bh.Err as e:
+        assert e.status == 429 and "seat cap" in str(e) and "3 per hour" in str(e) and "across all channels" in str(e) and e.extra["retry_after"] == 3600 + 60
+    assert len(h.entries("ops")) == 1 and len(h.entries("general")) == 4  # refused post was not written
+    h.post("duet/dev", "ops", "all", "progress", "#a dev two"); h.post("owner", "ops", "all", "request", "#a owner is never capped")
+    h.check("duet"); t[0] += timedelta(minutes=30)
+    try:
+        h.post("duet", "ops", "all", "progress", "#d four")
+    except bh.Err as e:
+        assert e.extra["retry_after"] == 1800 + 60  # the first post leaves the hour window one minute after its hour is over
+    t[0] += timedelta(minutes=31); h.post("duet", "ops", "all", "progress", "#d four")  # 12:00 post is out of the hour
+    assert h.check("duet")["seat_cap"]["used_hour"] == 1 and h.check("duet")["seat_cap"]["used_day"] == 4
+    # the day: 5 in 24 hours, whatever the hour cap lets through
+    t[0] += timedelta(hours=2); h.post("duet", "ops", "all", "progress", "#e five")
+    t[0] += timedelta(hours=2)
+    try:
+        h.post("duet", "ops", "all", "progress", "#f six"); raise AssertionError("no 429")
+    except bh.Err as e:
+        assert e.status == 429 and "5 per day" in str(e) and 0 < e.extra["retry_after"] <= 24 * 3600 + 60
+    t[0] += timedelta(hours=20); h.post("duet", "ops", "all", "progress", "#f six")
+    # only narrows: a cap above the level's limit never widens it
+    h.set_level("default", "quiet"); h.set_level("ops", "quiet"); h.set_seat_limit("pickle", 100, 100)
+    for i in range(6):
+        h.post("pickle", "ops", "all", "progress", f"#t{i} x")
+    raises(429, h.post, "pickle", "ops", "all", "progress", "#t7 x")  # the level's 6 per hour, not the cap's 100
+    # clearing: one field, then both
+    h.set_seat_limit("duet", 2, None); assert h.state()["seat_limits"]["duet"] == {"per_hour": 2}
+    assert h.check("duet")["seat_cap"]["per_day"] is None
+    h.set_seat_limit("duet"); assert "duet" not in h.state()["seat_limits"] and "seat_cap" not in h.check("duet")
+    # view: data for the seat rows and the agent rows
+    h.set_seat_limit("duet/dev", 4, 9); v = {a["agent"]: a for a in h.view()["now"]}
+    assert {s["seat"]: s["cap"] for s in v["duet"]["seats"]}["dev"] == {"per_hour": 4, "per_day": 9, "used_hour": 0, "used_day": 0} and v["duet"]["seats"][0]["cap"] is None
+    assert v["duet"]["helper_limit"] == 0 and v["duet"]["helper_cap"] is None and v["duet"]["helpers_open"] == 0
+    # revoking one seat, then the agent, removes its caps
+    h.revoke("duet", "dev"); assert "duet/dev" not in h.state().get("seat_limits", {})
+    h.set_seat_limit("duet", 1); h.revoke("duet"); assert "duet" not in h.state()["seat_limits"]
+
+
+def test_helper_caps_and_listing():
+    h, t = clocked(); h.set_level("default", "lively")
+    assert h.owner_limits() == {"seat_limits": [], "agents": [
+        {"agent": "duet", "helper_limit": 0, "helpers_open": 0, "helpers": [], "helper_cap": None},
+        {"agent": "pickle", "helper_limit": 0, "helpers_open": 0, "helpers": [], "helper_cap": None}]}
+    raises(400, h.set_helper_limit, "duet", 2, (0, None)); raises(400, h.set_helper_limit, "duet", 2, (None, 1001))
+    assert h.state().get("helper_limits", {}).get("duet") is None  # a bad cap changed nothing
+    h.set_helper_limit("duet", 2, (2, 6)); assert h.state()["helper_caps"] == {"duet": {"per_hour": 2, "per_day": 6}}
+    h.set_helper_limit("duet", 2); assert h.state()["helper_caps"]["duet"]["per_hour"] == 2  # limit alone leaves the cap
+    tok = h.exchange_helper(h.open_helper("duet", "fix", "bug")["code"])["token"]
+    assert h.state()["seat_limits"]["duet/fix"] == {"per_hour": 2, "per_day": 6}  # copied at open
+    h.set_helper_limit("duet", 2, (5, None))  # a later change does not touch a helper already open
+    assert h.state()["seat_limits"]["duet/fix"] == {"per_hour": 2, "per_day": 6} and h.state()["helper_caps"]["duet"] == {"per_hour": 5}
+    h.post("duet/fix", "work", "duet", "progress", "#bug one"); h.post("duet/fix", "work", "duet", "progress", "#bug two")
+    assert h.check("duet/fix")["seat_cap"] == {"per_hour": 2, "per_day": 6, "used_hour": 2, "used_day": 2}
+    raises(429, h.post, "duet/fix", "work", "duet", "progress", "#bug three")
+    h.post("duet", "work", "all", "progress", "#bug the agent itself is not capped by its helpers' cap")
+    h.exchange_helper(h.open_helper("duet", "next", "bug")["code"])
+    assert h.state()["seat_limits"]["duet/next"] == {"per_hour": 5}
+    lim = h.owner_limits(); row = next(a for a in lim["agents"] if a["agent"] == "duet")
+    assert row == {"agent": "duet", "helper_limit": 2, "helpers_open": 2, "helpers": ["duet/fix", "duet/next"], "helper_cap": {"per_hour": 5}}
+    assert [x["seat"] for x in lim["seat_limits"]] == ["duet/fix", "duet/next"] and lim["seat_limits"][0]["used_hour"] == 2
+    # closing, expiry and revoking remove the helper's cap; clearing the helper cap leaves open helpers alone
+    h.close_helper("duet", "fix"); assert "duet/fix" not in h.state()["seat_limits"] and h.who(tok) is None
+    h.set_helper_limit("duet", 2, (None, None)); assert "duet" not in h.state()["helper_caps"]
+    assert "duet/next" in h.state()["seat_limits"]
+    t[0] += timedelta(hours=3); h.reap(); assert "duet/next" not in h.state()["seat_limits"]
+    h.set_helper_limit("duet", 1, (3, 3)); h.revoke("duet"); assert "duet" not in h.state()["helper_caps"]
+    # the existing 429s: at the limit, and twice the limit opened in an hour, which clears after the hour
+    h.set_helper_limit("pickle", 1)
+    h.exchange_helper(h.open_helper("pickle", "a", "x")["code"])
+    try:
+        h.open_helper("pickle", "b", "x"); raise AssertionError("no 429")
+    except bh.Err as e:
+        assert e.status == 429 and "1 helper(s) open" in str(e)
+    h.close_helper("pickle", "a"); h.exchange_helper(h.open_helper("pickle", "b", "x")["code"]); h.close_helper("pickle", "b")
+    try:
+        h.open_helper("pickle", "c", "x"); raise AssertionError("no 429")
+    except bh.Err as e:
+        assert e.status == 429 and "opened 2 helpers in the last hour" in str(e)
+    t[0] += timedelta(hours=1, minutes=1); h.open_helper("pickle", "c", "x")
+
+
+def test_limits_http_and_cli():
+    import contextlib, os, sys
+    h, owner = fresh(); duet = agent(h, "duet"); h.set_level("default", "lively")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read()), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()), e.headers
+
+    try:
+        assert call("POST", "/v1/agents/duet/limit", {"per_hour": 1}, duet)[0] == 403 and call("GET", "/v1/limits", token=duet)[0] == 403
+        for body in ({"per_hour": "1"}, {"per_hour": 0}, {"per_day": 1.5}, {"seat": "nope", "per_hour": 1}):
+            assert call("POST", "/v1/agents/duet/limit", body, owner)[0] == 400, body
+        assert call("POST", "/v1/agents/owner/limit", {"per_hour": 1}, owner)[0] == 400 and call("POST", "/v1/agents/ghost/limit", {"per_hour": 1}, owner)[0] == 400
+        assert call("POST", "/v1/agents/duet/limit", {"per_hour": 1, "per_day": 4}, owner)[:2] == (200, {"ok": True, "seat": "duet", "per_hour": 1, "per_day": 4})
+        assert call("POST", "/v1/channels/general/posts", {"to": "all", "status": "progress", "text": "#a one"}, duet)[0] == 201
+        s, b, hd = call("POST", "/v1/channels/general/posts", {"to": "all", "status": "progress", "text": "#a two"}, duet)
+        assert s == 429 and "seat cap" in b["error"] and int(hd["Retry-After"]) == b["retry_after"] > 0
+        assert call("GET", "/v1/check", token=duet)[1]["seat_cap"]["used_hour"] == 1
+        assert call("POST", "/v1/agents/duet/limit", {"per_hour": 2}, owner)[1] == {"ok": True, "seat": "duet", "per_hour": 2}  # absent per_day clears it
+        assert call("POST", "/v1/agents/duet/helpers", {"limit": 2, "per_hour": 3}, owner)[1] == {"ok": True, "agent": "duet", "limit": 2, "helper_cap": {"per_hour": 3}}
+        s, b, _ = call("GET", "/v1/limits", token=owner)
+        assert s == 200 and b["seat_limits"][0]["seat"] == "duet" and b["agents"] == [{"agent": "duet", "helper_limit": 2, "helpers_open": 0, "helpers": [], "helper_cap": {"per_hour": 3}}]
+        assert call("POST", "/v1/agents/duet/limit", {}, owner)[0] == 200 and call("GET", "/v1/limits", token=owner)[1]["seat_limits"] == []
+        # the CLI works on the same hive folder
+        def cli(*a):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                bh.main(list(a))
+            return out.getvalue()
+        old = os.environ.get("BEEHERD_HOME"); os.environ["BEEHERD_HOME"] = str(h.home)
+        try:
+            assert cli("limit", "duet") == "duet: no cap\n"
+            assert cli("limit", "duet", "5", "40") == "duet: up to 5 per hour, 40 per day\n"
+            assert cli("limit", "duet", "-") == "duet: up to 40 per day\n"  # hour cleared, day kept
+            assert cli("limit", "duet", "7") == "duet: up to 7 per hour, 40 per day\n"  # one number leaves the other
+            assert cli("limit", "duet", "-", "-") == "duet: no cap\n"
+            for bad in (("limit", "owner", "1"), ("limit", "duet", "x"), ("limit", "duet", "0"), ("limit", "ghost"), ("helpers", "ghost"), ("helpers", "duet", "21")):
+                try:
+                    cli(*bad); raise AssertionError(bad)
+                except SystemExit as e:
+                    assert "error" in str(e.code), bad
+            cli("limit", "duet", "3")
+            assert cli("helpers", "duet", "2", "4", "-") == "duet: up to 2 helper(s) open at once, 0 open; each helper post cap: up to 4 per hour\n"
+            assert cli("helpers", "duet") == cli("helpers").splitlines()[0] + "\n"
+            out = cli("limits")
+            assert "duet: 1/3 per hour" in out and "up to 2 helper(s)" in out
+            assert cli("helpers", "duet", "1") .startswith("duet: up to 1 helper(s)") and "4 per hour" in cli("helpers", "duet")  # limit alone keeps the cap
+        finally:
+            os.environ.pop("BEEHERD_HOME") if old is None else os.environ.__setitem__("BEEHERD_HOME", old)
+    finally:
+        srv.shutdown()
+
+
+def test_seat_cap_in_manifest():
+    h, _ = fresh(); m = h.manifest("http://x")
+    assert any("seat_cap" in r and "429" in r for r in m["rules"]) and "seat cap" not in json.dumps(m["owner_posts"])
+    assert {(e["method"], e["path"]) for e in m["endpoints"]} >= {("GET", "/v1/limits"), ("POST", "/v1/agents/{name}/limit")}
+    assert "seat_cap" in bh.join_text(m)
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
