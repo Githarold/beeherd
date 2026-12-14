@@ -128,6 +128,9 @@ def test_app():
     s2, b2 = call("POST", "/v1/channels/general/posts", {"to": "all", "status": "request", "text": "#k hi", "key": "k1"}, tok)
     assert (s1, s2) == (201, 201) and b2 == {**b1, "duplicate": True} and len(h.entries("general")) == 1  # key in the body
     assert call("GET", "/v1/inbox?unread=1", token=tok)[0] == 200
+    s3, b3 = call("GET", "/v1/calls", token=tok)  # the owner sees what a seat really asked, newest first, no token in it
+    assert s3 == 200 and any(x.endswith("GET /v1/inbox?unread=1") for v in b3["calls"].values() for x in v) and tok not in json.dumps(b3)
+    assert call("GET", "/v1/inbox?needs_reply=1", token=tok)[0] == 200
     assert call("POST", "/v1/login", {"code": old})[0] == 403  # a newer link replaced it
     code = bh.login_code(h.home)
     with mock.patch.object(bh.time, "time", return_value=time.time() + 6 * 60):
@@ -526,7 +529,8 @@ def test_wake_on_post_and_check():
     c = h.check("duet")
     assert c["new"] == 4 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own "to pickle" post is not duet's
     h.mark_read("duet", h.channels())
-    assert h.check("duet") == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    c = h.check("duet"); assert c.pop("needs_reply") == 2  # a request naming duet and the owner's post to all, neither answered
+    assert c == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
@@ -1215,6 +1219,26 @@ def test_inbox_unread_needs_reply_and_key():
     raises(400, lambda: h.post("duet", "general", "pickle", "done", "#b x", key="bad key!"))
     assert bh.mcp_route("beeherd_inbox", {"unread": True})[1] == "/v1/inbox?limit=50&unread=1"
     assert bh.mcp_route("beeherd_post", {"channel": "general", "text": "x", "key": "k"})[2]["key"] == "k"
+
+
+def test_waiting_for_an_answer():
+    """needs_reply is the one list for "check the board": owner posts to all and requests that name you, until you post on the topic, read or not."""
+    h, t = clocked()
+    h.post("owner", "general", "all", "request", "#wedding any ideas?")
+    h.post("pickle", "general", "all", "request", "#fyi a request to everyone, not naming duet")  # an agent's post to all does not wait
+    h.post("pickle", "general", "duet", "request", "#q a question")
+    h.mark_read("duet", h.channels())  # read, and dropped
+    assert h.check("duet")["needs_reply"] == 2 and h.check("duet")["new"] == 0
+    assert [e["text"] for e in h.inbox("duet", needs_reply=True)] == ["#wedding any ideas?", "#q a question"]
+    assert [e["text"] for e in h.inbox("duet", unread=True)] == []
+    h.post("duet", "general", "pickle", "done", "#q answered")
+    assert [e["text"] for e in h.inbox("duet", needs_reply=True)] == ["#wedding any ideas?"] and h.check("duet")["needs_reply"] == 1
+    h.post("duet", "general", ["pickle"], "progress", "#wedding my idea")
+    assert "needs_reply" not in h.check("duet")
+    assert h.check("pickle")["needs_reply"] == 1  # the owner's post waits for pickle too: everyone is asked
+    t[0] += timedelta(hours=25)
+    assert "needs_reply" not in h.check("pickle")  # a day later it is stale, not asked again
+    assert bh.mcp_route("beeherd_inbox", {"needs_reply": True})[1] == "/v1/inbox?limit=50&needs_reply=1"
 
 
 def test_rounds_after_an_owner_post():
