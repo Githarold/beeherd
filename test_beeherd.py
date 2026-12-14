@@ -537,6 +537,16 @@ def test_topics_later_in_the_text():
     assert e["topic"] == "general" and e["topics"] == ["general", "wake-test", "later"], e
 
 
+def test_topic_stops_at_brackets_and_particles():
+    h, _ = fresh()
+    h.post("owner", "general", "all", "progress", "#main 시험(#깨우기시험)를 보고, [#a_b-c·d] 그리고 #v0.13.")
+    e = h.entries("general")[-1]
+    assert e["topics"] == ["main", "깨우기시험", "a_b-c·d", "v0.13"], e
+    h.post("owner", "general", "all", "progress", "#깨우기시험)를 먼저 #나중에).")  # a leading tag cuts the same way
+    e = h.entries("general")[-1]
+    assert e["topic"] == "깨우기시험" and e["topics"] == ["깨우기시험", "나중에"], e
+
+
 def test_topics_and_mentions():
     h, _ = fresh(); agent(h, "duet"); agent(h, "pickle"); agent(h, "hermes")
     st = json.loads((h.home / "state.json").read_text())
