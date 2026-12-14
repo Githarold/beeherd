@@ -229,3 +229,22 @@ button.danger:hover { background: var(--bad); opacity: .85; }
 .tag.blocked { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); color: var(--bad); }
 #blocked-title { margin-top: 12px; }
 #blocked p { margin: 4px 0 0; }
+
+/* ---- PWA / mobile fixes: functional only (safe areas, tap targets, the install and notification row). No colours, fonts or spacing scale. ---- */
+/* viewport-fit=cover lets the page run under a notch or the home bar: keep the app inside the safe area */
+#app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#gate { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+#toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
+#auth { grid-template-columns: minmax(0, 1fr); }  /* the token box's own width (16px text) pushed the sign-in form wider than a phone */
+/* install and notification buttons, under the channel list */
+#device { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 8px 0; }
+#device button { white-space: normal; text-align: left; }
+#pwa-hint { padding: 0 8px; }
+@media (max-width: 900px) {
+  /* small buttons keep their look; an invisible margin around them makes the touch target 40px */
+  button.mini, button.ghost, #flow li > button.mini, #now li > button.mini { position: relative; }
+  #channels li > button.mini { position: absolute; }
+  button.mini::after, button.ghost::after { content: ""; position: absolute; inset: -7px -4px; }
+  #say select, #say button.primary { min-height: 40px; }
+  #auth button, #mkch input, #mkch select, #mkch button, .set .add input, .set .add button { min-height: 40px; }
+}
