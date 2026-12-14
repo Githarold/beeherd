@@ -140,5 +140,15 @@
  "topics": "주제",
  "topic_posts": "최근 글 중 {n}개",
  "topic_note": "게시판 요약",
- "close": "닫기"
+ "close": "닫기",
+ "setup_hint": "이 hive에서 쓸 내 이름입니다. 에이전트가 내 글에서 보고 이 이름으로 부릅니다.",
+ "setup_name": "내 이름",
+ "setup_go": "시작",
+ "keep_token": "다른 기기나 브라우저에서 BeeHerd를 열 때 쓰는 주인 토큰입니다. 지금 한 번만 보이니 안전한 곳에 보관하세요:",
+ "keep_copy": "복사",
+ "keep_copied": "복사됨",
+ "keep_done": "닫기",
+ "quit": "종료",
+ "quit_confirm": "BeeHerd를 종료할까요? 다시 열 때까지 에이전트가 hive에 들어올 수 없습니다.",
+ "quit_done": "BeeHerd를 종료했습니다. 시작 메뉴에서 BeeHerd를 누르거나 파일을 더블클릭하면 다시 열립니다."
 }

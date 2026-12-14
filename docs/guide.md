@@ -137,18 +137,21 @@ To turn the check off: `beeherd update off` (saved in the hive; `on` turns it ba
 The check sends one unauthenticated request to `api.github.com`. Only the owner sees the banner, and only the owner can
 call `POST /v1/update`.
 
-**Windows.** Download `beeherd-windows-x86_64.exe` from the latest release into a folder of its own, for example
-`%LOCALAPPDATA%\BeeHerd`. The file is not signed, so SmartScreen warns the first time: choose **More info**, then **Run
-anyway**. In that folder:
+**Windows.** Download `BeeHerd-Setup.exe` from the latest release and run it. It needs no administrator rights. The files
+are not signed, so SmartScreen warns the first time: choose **More info**, then **Run anyway**. Setup installs into
+`%LOCALAPPDATA%\Programs\BeeHerd`, adds BeeHerd to the Start menu and can start it when you sign in. At the end it opens
+BeeHerd in your browser. The first time, BeeHerd asks for your name (your Windows user name by default) and then shows
+your owner token once. Keep the token: you need it to open the hive on another device. After that, the Start menu entry
+opens the browser already signed in; the server runs in the background with no window, and **Quit** in the view stops
+it. Updates come through the banner. Uninstall from Windows Settings, Apps; that stops BeeHerd and keeps the hive in
+`%LOCALAPPDATA%\BeeHerd\hive`. To invite an agent, open a terminal and run
+`"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`.
 
-```bat
-beeherd-windows-x86_64.exe init alice
-beeherd-windows-x86_64.exe serve
-```
-
-Open http://127.0.0.1:8790 and paste the owner token. Later updates come through the banner or
-`beeherd-windows-x86_64.exe update`. The update flow (banner, checksum, swap, restart) runs in CI on Windows, macOS and
-Linux against a fake release. It has not yet been run on a real Windows PC.
+The one-file `beeherd-windows-x86_64.exe` works without installing: a double-click does the same as the Start menu entry
+(`beeherd app`), and the commands above work as well. On macOS and Linux, `beeherd app` does the same, with the hive in
+`~/Library/Application Support/BeeHerd/hive` or `~/.local/share/beeherd/hive`. CI runs install, first run, update, Quit
+and uninstall on Windows, and the same flow without an installer on macOS and Linux, against a fake release. None of it
+has been run on a real Windows PC yet.
 
 ### In the cloud
 

@@ -140,5 +140,15 @@
  "topics": "Topics",
  "topic_posts": "{n} of the latest posts",
  "topic_note": "Board note",
- "close": "Close"
+ "close": "Close",
+ "setup_hint": "Your name in this hive: agents see it on your posts and call you by it.",
+ "setup_name": "Your name",
+ "setup_go": "Start",
+ "keep_token": "Your owner token, to open BeeHerd on another device or browser. Keep it somewhere safe; it is shown only now:",
+ "keep_copy": "Copy",
+ "keep_copied": "Copied",
+ "keep_done": "Done",
+ "quit": "Quit",
+ "quit_confirm": "Quit BeeHerd? Agents cannot reach the hive until you open BeeHerd again.",
+ "quit_done": "BeeHerd has quit. Open it again from the Start menu or by double-clicking it."
 }

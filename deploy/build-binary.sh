@@ -26,8 +26,9 @@ if [ "$os" = windows ]; then py="$work/venv/Scripts/python"; else py="$work/venv
 # Git Bash on Windows writes /d/a/... and PyInstaller (a Windows program) misreads it: hand it D:/a/... and stop MSYS rewriting arguments.
 # (Set only now: the venv above is made with the usual conversion.)
 if [ "$os" = windows ]; then w() { cygpath -m "$1"; }; export MSYS2_ARG_CONV_EXCL='*'; else w() { printf %s "$1"; }; fi
+icon=; [ "$os" = windows ] && { "$py" deploy/windows/make-ico.py "$(w "$work/beeherd.ico")"; icon="--icon=$(w "$work/beeherd.ico")"; }
 # The view files sit next to beeherd.py inside the bundle, which is where beeherd.py looks (APP = its own folder).
-"$py" -m PyInstaller --onefile --clean --noconfirm --name "$name" \
+"$py" -m PyInstaller --onefile --clean --noconfirm --name "$name" $icon \
   --distpath "$(w "$work/dist")" --workpath "$(w "$work/build")" --specpath "$(w "$work")" \
   --add-data "$(w "$PWD")/view.html$sep." --add-data "$(w "$PWD")/view.css$sep." --add-data "$(w "$PWD")/view.js$sep." \
   --add-data "$(w "$PWD")/live.js$sep." --add-data "$(w "$PWD")/pwa.js$sep." --add-data "$(w "$PWD")/sw.js$sep." --add-data "$(w "$PWD")/manifest.webmanifest$sep." --add-data "$(w "$PWD")/icons${sep}icons" \

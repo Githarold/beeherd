@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.0 (2026-12-14)
+
+- Added: a Windows installer, `BeeHerd-Setup.exe` (Inno Setup, per user, no administrator rights). It installs into
+  `%LOCALAPPDATA%\Programs\BeeHerd`, adds a Start menu entry, can start BeeHerd at sign-in, and registers an uninstaller.
+  Uninstalling stops BeeHerd and keeps the hive.
+- Added: `beeherd app [--background|--quit]`, the desktop app's way in. A double-click on the binary, or the Start menu
+  entry, does the same. It starts the server in the background with no console window (`serve --app`), then opens the
+  browser with a one-time sign-in link (5 minutes, one use). The first time it asks for the owner's name (the system user
+  name by default), creates the hive and shows the owner token once to keep for other devices. Later runs only open the
+  browser. The hive lives in the user's app data folder (Windows `%LOCALAPPDATA%\BeeHerd\hive`).
+- Added: in app mode, the owner's view has **Quit**, and `POST /v1/quit` is owner only. The server writes to
+  `beeherd.log` next to the hive. It keeps its port across an update restart; when 8790 is taken it uses a free one.
+- Changed: with no `./data` and no `BEEHERD_HOME`, CLI commands work on the app's hive, so `BeeHerd.exe invite` works.
+- The binaries carry the B icon on Windows. CI installs with Setup on Windows, then runs the first run, the sign-in link,
+  an update to a fake 99.0.0, Quit and the uninstall. On macOS and Linux it runs the same flow without an installer.
+  None of this has run on a real Windows PC yet.
+
 ## 0.10.1 (2026-12-14)
 
 - Added: a topic view (PR #16). The sidebar lists topics, most recently active first with post counts, and the leading `#topics` of a post are buttons; either opens one topic: only its posts, under a bar with the topic, the count, the board's note (`GET /v1/memory`) and Close. It works together with a channel filter, and the address keeps `?channel=` and `?topic=`. It covers the latest 50 posts the view has.

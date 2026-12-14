@@ -380,6 +380,7 @@ function render() {
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
   drawUpdate(d.update);
+  $("quit").hidden = !d.app;
   options($("mk-level"), levelOpts());
 
   $("now-count").textContent = d.now.length;
@@ -656,7 +657,38 @@ $("say").addEventListener("submit", async (e) => {
   if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
     $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", `#${was.channel}`);
 });
+// The desktop app opens the page with a one-time link (#login=...): it signs the owner in, or on the first run asks for
+// the owner's name and makes the hive. The link leaves the address bar at once.
+async function linkLogin() {
+  const code = (location.hash.match(/^#login=([\w-]+)$/) || [])[1];
+  if (!code) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  sessionStorage.removeItem("bh");
+  const go = async (name) => {
+    let r, b;
+    try { r = await fetch("/v1/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name }) }); b = await r.json(); }
+    catch { r = null; }
+    if (!r || !r.ok) return name === undefined ? signOut(b ? b.error : T.offline) : ($("setup-msg").textContent = b ? b.error : T.offline);
+    if (b.setup) {
+      $("app").hidden = $("auth").hidden = true; $("gate").hidden = $("setup").hidden = false;
+      $("setup-name").value = b.name; $("setup-name").focus(); $("setup-name").select();
+      $("setup").onsubmit = (e) => { e.preventDefault(); go($("setup-name").value.trim()).then(refresh); };
+      return;
+    }
+    $("setup").hidden = true; $("auth").hidden = false;
+    sessionStorage.setItem("bh", b.token);
+    if (b.new) { $("keep").querySelector("code").textContent = b.token; $("keep").hidden = false; }
+  };
+  await go();
+}
+$("keep-copy").addEventListener("click", () => navigator.clipboard.writeText($("keep").querySelector("code").textContent).then(() => ($("keep-copy").textContent = T.keep_copied)));
+$("keep-x").addEventListener("click", () => { $("keep").hidden = true; $("keep").querySelector("code").textContent = ""; });
+$("quit").addEventListener("click", async () => {
+  if (!(await ask(T.quit_confirm, T.quit))) return;
+  try { await fetch("/v1/quit", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}` } }); } catch { /* it is going away */ }
+  signOut(T.quit_done);
+});
 tab("flow");
 if (sessionStorage.getItem("bh")) { $("gate").hidden = true; $("app").hidden = false; }  // a reload opens straight into the hive, not the token form
-loadText().then(refresh);
+loadText().then(linkLogin).then(refresh);
 setInterval(refresh, 15000);

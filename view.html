@@ -25,6 +25,14 @@
     <p id="gate-msg" role="alert"></p>
     <div class="row"><button type="button" class="ghost lang"></button><button type="button" class="ghost theme"></button></div>
   </form>
+  <form id="setup" hidden>
+    <h1>BeeHerd</h1>
+    <p class="tagline" data-i18n="tagline"></p>
+    <p data-i18n="setup_hint"></p>
+    <input id="setup-name" required maxlength="24" pattern="[\p{L}\p{N}_\-]{1,24}" autocomplete="nickname" data-i18n-label="setup_name">
+    <button class="primary" data-i18n="setup_go"></button>
+    <p id="setup-msg" role="alert"></p>
+  </form>
 </div>
 <div id="app" hidden>
   <header>
@@ -40,6 +48,7 @@
       <button type="button" class="ghost theme"></button>
       <button type="button" class="ghost lang"></button>
       <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
+      <button type="button" id="quit" class="ghost" hidden data-i18n="quit"></button>
     </div>
   </header>
   <main>
@@ -104,7 +113,8 @@
     <ul id="urgent-rows"></ul>
   </section>
   <p id="toast" role="alert"></p>
-  <div id="update" hidden role="status"><span></span> <code hidden></code>
+  <div id="keep" hidden role="status"><span data-i18n="keep_token"></span> <code></code><button type="button" class="ghost" id="keep-copy" data-i18n="keep_copy"></button><button type="button" class="ghost" id="keep-x" data-i18n-label="keep_done">×</button></div>
+<div id="update" hidden role="status"><span></span> <code hidden></code>
     <button type="button" class="primary" id="update-go" hidden data-i18n="update_go"></button>
     <button type="button" class="ghost" id="update-x" data-i18n-label="update_later">×</button></div>
 </div>

@@ -26,6 +26,9 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            harness); --listen: also wake at once on a local webhook; --batch: only urgent posts, posts
                                            to or naming you and handoffs at once, the rest at most every MIN minutes
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
+  beeherd.py app [--background|--quit]     this machine's BeeHerd in the browser: starts it in the background if needed and opens a
+                                           one-time sign-in link (a double-click on the binary does the same). Hive: $BEEHERD_HOME,
+                                           else the user's app data folder (Windows: %LOCALAPPDATA%\\BeeHerd\\hive)
   beeherd.py update [--check|off|on]       a one-file binary replaces itself with the newest release (checksum checked, hive
                                            backed up first); other installs print the command to run. off/on: the check
                                            `serve` makes (at start and every 6 h) for the owner's update banner; also
@@ -34,7 +37,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
 
-Data lives in $BEEHERD_HOME (default ./data). Entry line:
+Data lives in $BEEHERD_HOME (default ./data; with no ./data, the hive `beeherd app` made, if there is one). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
 import base64, hashlib, hmac, html, http.client, ipaddress, json, os, platform, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
@@ -48,7 +51,7 @@ try:
 except ImportError:  # Windows: no flock, so run one process per hive
     fcntl = None
 
-VERSION = "0.10.1"
+VERSION = "0.11.0"
 APP = Path(__file__).resolve().parent
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
@@ -415,10 +418,11 @@ def restart_self():
     args = [sys.executable, *sys.argv[1:]]
     if os.name != "nt":
         os.execve(sys.executable, args, FRESH)  # same PID, so a service manager keeps tracking it
+    hide = 0x08000000 if "--app" in args else 0  # CREATE_NO_WINDOW: the app's server has no console
     try:  # leave a job object the old process may be in, so the new one outlives it
-        subprocess.Popen(args, env=FRESH, creationflags=0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+        subprocess.Popen(args, env=FRESH, creationflags=0x01000000 | hide)  # CREATE_BREAKAWAY_FROM_JOB
     except OSError:
-        subprocess.Popen(args, env=FRESH)
+        subprocess.Popen(args, env=FRESH, creationflags=hide)
     os._exit(0)
 
 
@@ -430,6 +434,94 @@ def redirect_ok(u):
             and not x.fragment and x.username is None and re.fullmatch(r"[\x21-\x7e]{1,500}", u) is not None  # printable ASCII: it goes into a Location header
     except ValueError:
         return False
+
+
+# The desktop app: `beeherd app` (or a double-click on the binary) runs `serve --app` in the background on this machine and
+# opens the browser signed in as the owner through a one-time link. The app keeps the owner token in its hive folder: whoever
+# can read that folder can already rewrite state.json, so the file gives nobody more than they have.
+APP_PORT, LOGIN_MINUTES = 8790, 5
+
+
+def app_home():
+    if os.environ.get("BEEHERD_HOME"):
+        return Path(os.environ["BEEHERD_HOME"])
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "BeeHerd"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "BeeHerd"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "beeherd"
+    return base / "hive"
+
+
+def default_owner():
+    try:
+        import getpass
+        name = re.sub(r"[^\w-]", "", getpass.getuser())[:24]
+    except Exception:  # no user name to be had (some containers): fall back
+        name = ""
+    return name if NAME_RE.match(name) and name != "all" else "owner"
+
+
+def app_running(home):
+    """The port of this hive's app server, if one answers."""
+    try:
+        port = int(json.loads((Path(home) / "app.json").read_text(encoding="utf-8"))["port"])
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=3) as r:
+            return port if r.status == 200 else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def login_code(home):
+    """A one-time sign-in code for the app's link; one at a time: a newer one replaces an unused older one."""
+    code, p = secrets.token_urlsafe(18), Path(home) / "login-code"
+    p.write_text(json.dumps({"hash": sha(code), "until": time.time() + LOGIN_MINUTES * 60}), encoding="utf-8")
+    os.chmod(p, 0o600)
+    return code
+
+
+def app(argv):
+    """beeherd app [--background|--quit]: start this machine's BeeHerd if it is not running, then open it in the browser."""
+    home = app_home()
+    home.mkdir(parents=True, exist_ok=True)
+    port = app_running(home)
+    if argv == ["--quit"]:
+        if not port:
+            return print("BeeHerd is not running")
+        tok = (home / "app-token").read_text(encoding="utf-8").strip() if (home / "app-token").exists() else ""
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/v1/quit", method="POST",
+                                                          headers={"authorization": f"Bearer {tok}"}), timeout=10).close()
+        except OSError:  # no owner yet (setup never finished): stop it the hard way
+            os.kill(json.loads((home / "app.json").read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
+        for _ in range(50):
+            if not app_running(home):
+                return print("BeeHerd stopped")
+            time.sleep(0.2)
+        raise Err(500, "BeeHerd did not stop")
+    if not port:
+        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]) + ["serve", "--app"]
+        env = {**FRESH, "BEEHERD_HOME": str(home)}
+        if os.name == "nt":  # no console window, and not tied to the console this was started from
+            subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=0x08000000 | 0x00000200)  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        else:
+            subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        for _ in range(150):
+            if port := app_running(home):
+                break
+            time.sleep(0.2)
+        else:
+            raise Err(500, f"BeeHerd did not start; see {home / 'beeherd.log'}")
+    if argv == ["--background"]:
+        return print(f"BeeHerd is running on http://127.0.0.1:{port}")
+    url = f"http://127.0.0.1:{port}/#login={login_code(home)}"
+    print(f"BeeHerd is running. Open (works once, for {LOGIN_MINUTES} minutes): {url}\n(beeherd --help lists the other commands)")
+    if os.environ.get("BEEHERD_NO_BROWSER") not in ("1", "true", "yes"):
+        import webbrowser
+        webbrowser.open(url)
 
 
 def mentions(text, agents):
@@ -512,6 +604,30 @@ class Hive:
             for c in ("general", "work"):
                 self.channel(c)
         return tok
+
+    def app_login(self, code, name=None):
+        """The app's one-time link (see app()) -> the owner token. A hive with no owner yet first asks for a name:
+        {setup, name} without spending the code, then the call with a name creates the hive."""
+        p = self.home / "login-code"
+        with self.lock():
+            try:
+                c = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                c = {}
+            if not (c.get("until", 0) > time.time() and secrets.compare_digest(c.get("hash", ""), sha(str(code)))):
+                raise Err(403, "this link has expired or was used; open BeeHerd again")
+            new = not self.state()
+        if new and name is None:
+            return {"setup": True, "name": default_owner()}
+        tok = self.init(str(name)) if new else None  # init takes the lock itself and refuses a bad name before anything is spent
+        t = self.home / "app-token"
+        if tok:
+            t.write_text(tok, encoding="utf-8")
+            os.chmod(t, 0o600)
+        elif not t.exists():
+            raise Err(409, "this hive was made outside the app: sign in with the owner token")
+        p.unlink(missing_ok=True)
+        return {"token": tok or t.read_text(encoding="utf-8").strip(), "new": bool(tok)}
 
     def channel(self, name):
         if not CHANNEL_RE.match(name):
@@ -1977,7 +2093,7 @@ def wait_for_url(proc, known=None, timeout=30):
 
 
 def serve_args(argv):
-    o = {"host": "127.0.0.1", "port": 8790, "public": None}
+    o = {"host": "127.0.0.1", "port": 8790, "public": None, "app": False}
     it = iter(argv)
     for a in it:
         if a == "--public" or a.startswith("--public="):
@@ -1986,6 +2102,8 @@ def serve_args(argv):
                 raise Err(400, "--public takes tailscale or cloudflared")
         elif a in ("--host", "--port"):
             o[a[2:]] = next(it, None)
+        elif a == "--app":
+            o["app"] = True
         else:
             raise Err(400, f"unknown option {a}")
     if not str(o["port"]).isdigit():
@@ -2023,10 +2141,11 @@ def consent_page(lang, base, cl, p, error=None):
             f'<button type="submit">{t["ok"]}</button><button type="submit" name="deny" value="1" formnovalidate>{t["no"]}</button></form></body></html>')
 
 
-def make_handler(hive, public_url=None):
+def make_handler(hive, public_url=None, app=False):
     class H(BaseHTTPRequestHandler):
         server_version = "BeeHerd"
         public = public_url  # set by `serve --public`; wins over Host-derived URLs in the manifest
+        app_mode = app  # `serve --app`: the one-time login link and the owner's "Quit" are on
 
         def log_message(self, *a):
             pass
@@ -2162,9 +2281,12 @@ def make_handler(hive, public_url=None):
 
         def route(self, method):
             try:
-                if not hive.state():
-                    raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 path, q = urlparse(self.path).path.rstrip("/") or "/", urlparse(self.path).query
+                if self.app_mode and method == "POST" and path == "/v1/login":  # public: the one-time link is the credential
+                    b = self.body()
+                    return self.send(200, hive.app_login(b.get("code"), b.get("name")))
+                if not hive.state() and not (self.app_mode and method == "GET" and (path in STATIC or path.startswith("/i18n/"))):
+                    raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
                 base = self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
                 if path == "/mcp":
@@ -2255,7 +2377,12 @@ def make_handler(hive, public_url=None):
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
-                    return self.send(200, hive.view())
+                    return self.send(200, {**hive.view(), **({"app": True} if self.app_mode else {})})
+                if method == "POST" and path == "/v1/quit" and self.app_mode:
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    threading.Thread(target=lambda: (time.sleep(0.5), self.server.shutdown()), daemon=True).start()
+                    return self.send(202, {"ok": True})
                 if path.startswith("/v1/push/"):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -2587,6 +2714,8 @@ def main(argv):
             Path(sys.executable + ".old").unlink(missing_ok=True)
         except OSError:
             pass
+    if not argv and getattr(sys, "frozen", False):  # a double-click on the binary
+        argv = ["app"]
     if argv == ["--version"]:
         return print(f"beeherd {VERSION}")
     if {"-h", "--help"} & set(argv):  # before any command: `init --help` must not create a hive named "--help"
@@ -2600,7 +2729,16 @@ def main(argv):
         o = dict(zip(opts[::2], map(int, opts[1::2])))
         return watch(argv[1], agent_token(argv[1]), argv[i + 1:], listen=o.get("--listen"),
                      batch=o["--batch"] * 60 if o.get("--batch") else None)
-    hive = Hive(os.environ.get("BEEHERD_HOME", "data"))
+    if argv[:1] == ["app"] and argv[1:] in ([], ["--background"], ["--quit"]):
+        try:
+            return app(argv[1:])
+        except Err as e:
+            if os.name == "nt" and not argv[1:]:  # started by a double-click: keep the window so the message can be read
+                input(f"error: {e}\nPress Enter to close. ")
+            sys.exit(f"error: {e}")
+    # ./data as always; with none here but an app hive on this machine (`beeherd app`), the commands work on that one
+    home = os.environ.get("BEEHERD_HOME") or ("data" if Path("data").exists() or not (app_home() / "state.json").exists() else app_home())
+    hive = Hive(home)
     try:
         if argv[:1] == ["init"] and len(argv) == 2:
             print(f"owner token (shown once, keep it secret): {hive.init(argv[1])}")
@@ -2667,8 +2805,25 @@ def main(argv):
         elif argv[:1] == ["serve"]:
             o = serve_args(argv[1:])
             kind, known = choose_tunnel(o["public"]) if o["public"] else (None, None)
-            srv = ThreadingHTTPServer((o["host"], o["port"]), make_handler(hive))
+            if o["app"]:  # nobody sees this process's console: write to a log next to the hive
+                sys.stdout = sys.stderr = open(hive.home / "beeherd.log", "a", encoding="utf-8", buffering=1)
+            ports = [o["port"]]
+            if o["app"]:  # the port it had (an update restarts it: the open page must find it again), 8790, else any free one
+                try:
+                    ports.insert(0, int(json.loads((hive.home / "app.json").read_text(encoding="utf-8"))["port"]))
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+                ports.append(0)
+            for i, p in enumerate(ports):
+                try:
+                    srv = ThreadingHTTPServer((o["host"], p), make_handler(hive, app=o["app"]))
+                    break
+                except OSError:
+                    if i == len(ports) - 1:
+                        raise
             port, proc = srv.server_address[1], None
+            if o["app"]:
+                (hive.home / "app.json").write_text(json.dumps({"port": port, "pid": os.getpid(), "version": VERSION}), encoding="utf-8")
             print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)", flush=True)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
 
@@ -2680,7 +2835,8 @@ def main(argv):
                     n += 1
                     time.sleep(30)
                     try:
-                        hive.wake_handoffs()
+                        if hive.state():  # the app's server may wait for its owner's name
+                            hive.wake_handoffs()
                     except Exception as e:  # never let a bad state file kill the loop; polling still works
                         print(f"handoff wake failed: {e}", file=sys.stderr)
             threading.Thread(target=handoff_loop, daemon=True).start()
@@ -2712,6 +2868,8 @@ def main(argv):
             finally:
                 if proc and proc.poll() is None:
                     proc.terminate()
+                if o["app"] and not getattr(srv, "restart", False):
+                    (hive.home / "app.json").unlink(missing_ok=True)
             if getattr(srv, "restart", False):  # POST /v1/update swapped the binary
                 srv.server_close()
                 print(f"restarting into the new version", flush=True)

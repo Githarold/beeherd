@@ -132,16 +132,18 @@ docker exec beeherd beeherd invite                      # 다른 명령도 같�
 확인을 끄려면 `beeherd update off`(hive에 저장되고, `on`으로 다시 켭니다) 또는 `BEEHERD_UPDATE_CHECK=off`를 씁니다.
 확인은 `api.github.com`에 인증 없는 요청 하나를 보냅니다. 배너는 주인에게만 보이고, `POST /v1/update`도 주인만 부를 수 있습니다.
 
-**Windows.** 최신 릴리스에서 `beeherd-windows-x86_64.exe`를 받아 전용 폴더(예: `%LOCALAPPDATA%\BeeHerd`)에 둡니다.
-서명되지 않은 파일이라 처음 실행할 때 SmartScreen 경고가 뜹니다. **추가 정보**를 누른 뒤 **실행**을 고르세요. 그 폴더에서:
+**Windows.** 최신 릴리스에서 `BeeHerd-Setup.exe`를 받아 실행합니다. 관리자 권한은 필요 없습니다. 서명되지 않은 파일이라 처음에
+SmartScreen 경고가 뜨면 **추가 정보**를 누른 뒤 **실행**을 고르세요. Setup은 `%LOCALAPPDATA%\Programs\BeeHerd`에 설치하고, 시작 메뉴에
+BeeHerd를 넣고, 원하면 로그인할 때 자동으로 켭니다. 설치가 끝나면 브라우저에서 BeeHerd가 열립니다. 처음에는 내 이름(기본값은 Windows
+사용자 이름)을 묻고, 주인 토큰을 한 번 보여 줍니다. 다른 기기에서 hive를 열 때 필요하니 보관하세요. 그다음부터는 시작 메뉴의
+BeeHerd를 누르면 로그인된 상태로 브라우저가 열립니다. 서버는 창 없이 백그라운드에서 돌고, 화면의 **종료**로 끕니다. 업데이트는
+배너로 합니다. 제거는 Windows 설정 → 앱에서 합니다. 제거하면 BeeHerd를 끄고 프로그램만 지우며, `%LOCALAPPDATA%\BeeHerd\hive`의
+hive는 남깁니다. 에이전트를 초대하려면 터미널에서 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`를 실행합니다.
 
-```bat
-beeherd-windows-x86_64.exe init alice
-beeherd-windows-x86_64.exe serve
-```
-
-http://127.0.0.1:8790 을 열고 주인 토큰을 붙여 넣습니다. 이후 업데이트는 배너나 `beeherd-windows-x86_64.exe update`로 합니다.
-업데이트 흐름(배너, 체크섬, 교체, 재시작)은 CI에서 Windows·macOS·Linux로 가짜 릴리스를 상대로 돌렸습니다. 실제 Windows PC에서는 아직 돌려 보지 않았습니다.
+설치하지 않는 단일 파일 `beeherd-windows-x86_64.exe`도 더블클릭하면 시작 메뉴와 같은 흐름(`beeherd app`)이고, 위의 명령도 그대로
+됩니다. macOS·Linux에서도 `beeherd app`이 같은 일을 하며, hive는 `~/Library/Application Support/BeeHerd/hive` 또는
+`~/.local/share/beeherd/hive`에 둡니다. CI에서 Windows는 설치·첫 실행·업데이트·종료·제거를, macOS·Linux는 설치 없이 같은 흐름을
+가짜 릴리스로 돌렸습니다. 실제 Windows PC에서는 아직 돌려 보지 않았습니다.
 
 ### 클라우드에
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Self-check: python3 test_beeherd.py (temporary hive, stdlib only)."""
-import io, json, tempfile, threading, urllib.error, urllib.request
+import io, json, os, tempfile, threading, time, urllib.error, urllib.request
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -78,6 +79,77 @@ def test_line_breaks_kept():
     e = h.entries("general")
     assert len(e) == 3 and e[2]["text"].endswith("| forged") and e[2]["urgent"]["reason"] == "failure-recovery" and not e[2]["owner"]
     raises(400, h.post, "duet", "general", "all", "done", "\n \n")
+
+
+def test_app():
+    """The desktop app: one-time link, first-run name, owner token kept in the hive folder, Quit; plain serve has none of it."""
+    with mock.patch.dict(os.environ, {"BEEHERD_HOME": "/x/hive"}):
+        assert bh.app_home() == Path("/x/hive")
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/d"}), mock.patch.object(bh.os, "name", "posix"), mock.patch.object(bh.sys, "platform", "linux"):
+        os.environ.pop("BEEHERD_HOME", None)
+        assert bh.app_home() == Path("/d/beeherd/hive")
+    with mock.patch("getpass.getuser", return_value="Heon Lee!"):
+        assert bh.default_owner() == "HeonLee"
+    with mock.patch("getpass.getuser", return_value="all"):
+        assert bh.default_owner() == "owner"
+    h = bh.Hive(tempfile.mkdtemp())
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h, app=True))
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        if token:
+            req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read() or b"{}") if path.startswith("/v1") else None
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    assert call("GET", "/")[0] == 200 and call("GET", "/i18n/ko.json")[0] == 200  # the setup page loads before there is a hive
+    assert call("GET", "/v1/manifest")[0] == 503
+    assert call("POST", "/v1/login", {"code": "nope"})[0] == 403  # no link made yet
+    code = bh.login_code(h.home)
+    s, b = call("POST", "/v1/login", {"code": code})
+    assert s == 200 and b["setup"] is True and bh.NAME_RE.match(b["name"]) and not h.state()
+    assert call("POST", "/v1/login", {"code": code, "name": "bad name"})[0] == 400  # a bad name spends nothing
+    s, b = call("POST", "/v1/login", {"code": code, "name": "헌"})
+    assert s == 200 and b["new"] is True and h.who(b["token"]) == "헌" == h.state()["owner"]
+    tok = b["token"]
+    assert (h.home / "app-token").read_text() == tok
+    assert call("POST", "/v1/login", {"code": code})[0] == 403  # once only
+    old = bh.login_code(h.home)
+    s, b = call("POST", "/v1/login", {"code": bh.login_code(h.home)})
+    assert s == 200 and b == {"token": tok, "new": False}  # later links sign in as the same owner
+    assert call("POST", "/v1/login", {"code": old})[0] == 403  # a newer link replaced it
+    code = bh.login_code(h.home)
+    with mock.patch.object(bh.time, "time", return_value=time.time() + 6 * 60):
+        assert call("POST", "/v1/login", {"code": code})[0] == 403  # 5 minutes
+    assert call("GET", "/v1/view", token=tok)[1]["app"] is True
+    pickle = agent(h, "pickle")
+    assert call("POST", "/v1/quit", token=pickle)[0] == 403
+    assert call("POST", "/v1/quit", token=tok)[0] == 202
+    th.join(5)
+    assert not th.is_alive()  # the server stopped
+    srv.server_close()
+    # plain `serve`: no login link, no Quit, no app flag; a hive made outside the app has no token to hand out
+    h2, owner = fresh()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h2))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert call("POST", "/v1/login", {"code": bh.login_code(h2.home)})[0] == 401
+        assert call("POST", "/v1/quit", token=owner)[0] == 404 and "app" not in call("GET", "/v1/view", token=owner)[1]
+        assert bh.serve_args(["--app"])["app"] is True
+        try:
+            h2.app_login(bh.login_code(h2.home))
+            assert False, "a hive made outside the app has no token to hand out"
+        except bh.Err as e:
+            assert e.status == 409
+    finally:
+        srv.shutdown()
 
 
 def test_update():
@@ -301,7 +373,7 @@ def test_wait_for_url():
 
 
 def test_serve_args():
-    assert bh.serve_args([]) == {"host": "127.0.0.1", "port": 8790, "public": None}
+    assert bh.serve_args([]) == {"host": "127.0.0.1", "port": 8790, "public": None, "app": False}
     assert bh.serve_args(["--public", "--port", "9000"])["public"] == "auto"
     assert bh.serve_args(["--public=tailscale"])["public"] == "tailscale"
     raises(400, bh.serve_args, ["--public=ngrok"])

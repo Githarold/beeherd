@@ -54,18 +54,41 @@ jobs:
           status=$?
           kill $pid || true
           exit $status
-      - name: Update flow (swap into a fake 99.0.0 release and restart)
+      - name: Build the same program as 99.0.0 (the "newer release" for the update tests)
         shell: bash
         run: |
           cp beeherd.py "$RUNNER_TEMP/beeherd.py.real"
           sed 's/^VERSION = .*/VERSION = "99.0.0"/' "$RUNNER_TEMP/beeherd.py.real" > beeherd.py
           deploy/build-binary.sh dist99
           cp "$RUNNER_TEMP/beeherd.py.real" beeherd.py
-          deploy/test-update.sh dist/${{ matrix.name }} dist99/${{ matrix.name }}
+      - name: Update flow (swap into a fake 99.0.0 release and restart)
+        shell: bash
+        run: deploy/test-update.sh dist/${{ matrix.name }} dist99/${{ matrix.name }}
+      - name: Windows installer (BeeHerd-Setup.exe, Inno Setup)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$iscc" ] || { choco install innosetup -y --no-progress >/dev/null; }
+          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd.py', encoding='utf-8').read(), re.M)[1])")
+          python deploy/windows/make-ico.py "$RUNNER_TEMP/beeherd.ico"
+          MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$ver" "/DExe=$(cygpath -w "$PWD/dist/${{ matrix.name }}")" \
+            "/DIcon=$(cygpath -w "$RUNNER_TEMP/beeherd.ico")" "/O$(cygpath -w "$PWD/dist")" "$(cygpath -w deploy/windows/beeherd.iss)"
+          ls -l dist
+          ls "$(dirname "$iscc")/Languages" | grep -qi '^korean.isl$' && echo "installer languages: English, Korean" || echo "installer languages: English only (no Korean.isl in this Inno Setup)"
+      - name: App flow (first run, sign-in link, update, quit; on Windows through Setup and uninstall)
+        shell: bash
+        run: python deploy/test-app.py dist/${{ matrix.name }} dist99/${{ matrix.name }} ${{ runner.os == 'Windows' && 'dist/BeeHerd-Setup.exe' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.name }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: BeeHerd-Setup.exe
+          path: dist/BeeHerd-Setup.exe
           if-no-files-found: error
 
   checksums:
@@ -78,7 +101,7 @@ jobs:
           path: assets
           merge-multiple: true
       - name: SHA256SUMS
-        run: cd assets && sha256sum beeherd-* | tee SHA256SUMS
+        run: cd assets && sha256sum beeherd-* BeeHerd-Setup.exe 2>/dev/null | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: SHA256SUMS

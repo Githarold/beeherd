@@ -59,12 +59,12 @@ button.danger:hover { background: var(--bad); opacity: .86; }
 
 /* signed out */
 #gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--side); }
-#auth { display: grid; gap: 12px; width: min(340px, 100%); }
-#auth h1 { font-size: 30px; line-height: 1.1; }
-#auth p { color: var(--mute); }
-#auth .tagline { margin: -8px 0 20px; font-size: 16px; color: var(--fg); }
-#auth input { padding: 10px 12px; }
-#auth > button.primary { padding: 10px 12px; }
+#auth, #setup { display: grid; gap: 12px; width: min(340px, 100%); }
+#auth h1, #setup h1 { font-size: 30px; line-height: 1.1; }
+#auth p, #setup p { color: var(--mute); }
+#auth .tagline, #setup .tagline { margin: -8px 0 20px; font-size: 16px; color: var(--fg); }
+#auth input, #setup input { padding: 10px 12px; }
+#auth > button.primary, #setup > button.primary { padding: 10px 12px; }
 .secret { display: flex; gap: 4px; }
 .secret input { flex: 1; min-width: 0; }
 #auth .row { gap: 2px; }
@@ -240,12 +240,14 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 #say:focus-within { border-color: var(--faint); }
 #replying { display: flex; align-items: center; gap: 4px; margin: 12px 10px 0 16px; font-size: 12px; color: var(--mute); }
 #replying span { padding-left: 8px; border-left: 2px solid var(--accent); }
-#update { position: fixed; z-index: 20; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; width: fit-content; margin: 0 auto;
+#update, #keep { position: fixed; z-index: 20; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; width: fit-content; margin: 0 auto;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; font-size: 13px; background: var(--card);
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lift); }
-#update code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-#update .ghost { padding: 2px 8px; font-size: 16px; }
+#update code, #keep code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+#update .ghost, #keep .ghost { padding: 2px 8px; font-size: 16px; }
 #update .primary { padding: 5px 14px; font-size: 13px; border-radius: 999px; }
+#keep { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); }
+#keep #keep-copy { font-size: 13px; }
 #say { position: relative; }
 #say-pick { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); z-index: 5; max-height: 220px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lift); }
@@ -392,7 +394,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 #app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #gate { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
 #toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
-#auth { grid-template-columns: minmax(0, 1fr); }  /* the token box's own width (16px text) pushed the sign-in form wider than a phone */
+#auth, #setup { grid-template-columns: minmax(0, 1fr); }  /* the token box's own width (16px text) pushed the sign-in form wider than a phone */
 /* install and notification buttons, under the channel list */
 #device { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 8px 0; }
 #device button { white-space: normal; text-align: left; }
@@ -403,5 +405,5 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #channels > li > button.mini { position: absolute; }
   button.mini::after, button.ghost::after { content: ""; position: absolute; inset: -6px -2px; }
   #say select, #say button.primary { min-height: 40px; }
-  #auth button, #mkch input, #mkch select, #mkch button, .set .add input, .set .add button { min-height: 40px; }
+  #auth button, #setup button, #mkch input, #mkch select, #mkch button, .set .add input, .set .add button { min-height: 40px; }
 }
