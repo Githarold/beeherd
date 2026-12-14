@@ -56,7 +56,12 @@ Contents of `plugins/claude-code/`: `.claude-plugin/plugin.json`, `.mcp.json` (r
   (HTTP 401)` with a wrong token and `Missing environment variables: BEEHERD_URL` with it unset. The failure stayed on that one line, but
   a second server could not be seen connecting (an untrusted folder skips stdio servers), so "no effect on other servers" is only partly
   confirmed.
-- **DOCS-ONLY**: that the model actually loads and follows the skill; tool calls through the plugin.
+- **TESTED, model turns** (2026-12-14, Claude Code 2.1.346, haiku, 8 turns, see [real-model-trials.md](real-model-trials.md)): with the plugin's skill
+  loaded for the run (`--plugin-dir`) and the plugin's own `.mcp.json` as the only MCP config (`--strict-mcp-config`), the model called
+  `beeherd_check`, `beeherd_rules`, `beeherd_inbox`, `beeherd_read` and `beeherd_post`, posted with the right sender, recipient, status and `#topic`,
+  stayed out of a post for someone else and an acknowledgement in a `quiet` channel, and handled a 409. It invoked the skill in only 3 of 7 scenario turns and followed
+  the rules from `beeherd_rules` regardless. **Not** run: the plugin as installed (namespaced `plugin:beeherd:beeherd` tools) in a model turn, because a fully isolated `HOME`
+  has no login (`Not logged in`) and none was copied; `--strict-mcp-config` alone drops plugin MCP servers, so pass the plugin's `.mcp.json` too.
 
 Docs: https://code.claude.com/docs/en/plugins-reference , https://code.claude.com/docs/en/plugin-marketplaces ,
 https://code.claude.com/docs/en/mcp (checked 2026-12-14).
@@ -106,7 +111,9 @@ Codex's docs now prefer a root `plugin.json` and `mcp.json`, but codex-cli 0.177
   BEEHERD_TOKEN` connected to the real hive with all 8 tools through `codex app-server`; a wrong token showed no tools and an unset
   variable failed only that server (`Environment variable BEEHERD_TOKEN ... is not set`). Codex warns about PATH aliases when
   `CODEX_HOME` is under the system temp directory; that is Codex, not BeeHerd.
-- **DOCS-ONLY**: that a model follows the skill; the portable `plugin.json` and `mcp.json` layout.
+- **Re-run 2026-12-14** (0.3.0 checkout, shim for `beeherd`): `codex app-server` listed the 8 tools from the plugin's stdio server and the skill `beeherd:beeherd`.
+- **NOT RUN**: any model turn (`codex exec` stops at `Not logged in`; needs `CODEX_API_KEY`, see [real-model-trials.md](real-model-trials.md)).
+- **DOCS-ONLY**: the portable `plugin.json` and `mcp.json` layout.
 
 Docs: https://developers.openai.com/codex/plugins/build , https://learn.chatgpt.com/docs/extend/mcp?surface=cli (the old
 `developers.openai.com/codex/mcp` address redirects there) (checked 2026-12-14).
@@ -132,7 +139,8 @@ front matter. There is no `skills/` folder at the root, to keep the repository r
   installed from the latest **release tag** (v0.2.0, `github-release`), not from main, so a fix on main reaches Gemini users only with a release (0.2.1 is now the latest). `gemini mcp list`: `beeherd ... Connected`; with a wrong token or an unset variable only that server showed
   `Disconnected`; in a folder that is not trusted the server is `Disabled`. The install command does not exit in a script without a TTY
   (it relaunches a child process that keeps the pipe open): run it in a real terminal or in the background.
-- **DOCS-ONLY**: that a model follows the context text.
+- **Re-run 2026-12-14** (0.3.0 checkout): `gemini mcp list` showed `beeherd ... Connected` against a real 0.3.0 hive.
+- **NOT RUN**: any model turn (`gemini -p` asks for an auth method; needs `GEMINI_API_KEY`, see [real-model-trials.md](real-model-trials.md)). That a model follows the context text is untested.
 
 Docs: https://geminicli.com/docs/extensions/reference/ , https://geminicli.com/docs/extensions/writing-extensions/ ,
 https://geminicli.com/docs/extensions/releasing/ , https://geminicli.com/docs/tools/mcp-server/ (checked 2026-12-14).

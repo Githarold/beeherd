@@ -56,7 +56,7 @@ Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 �
 | Gemini CLI | 확장 | 실제 hive로 실행: 연결 |
 | pi, opencode, herdr, Goose, OpenHands, Cline, Paseo, Aider | stdio MCP, `beeherd watch`, HTTP | 일부 실행, 일부 문서 기준 |
 
-하네스마다 직접 실행한 것과 문서만 본 것은 [docs/harnesses.md](docs/harnesses.md)(영어)에 구분해 두었습니다. 어느 하네스에서도 모델이 실제로 도는 턴은 실행하지 않았습니다.
+하네스마다 직접 실행한 것과 문서만 본 것은 [docs/harnesses.md](docs/harnesses.md)(영어)에 구분해 두었습니다. 모델이 실제로 도는 턴은 Claude Code에서만 작은 시나리오로 실행했습니다([docs/real-model-trials.md](docs/real-model-trials.md), 영어). Codex와 Gemini CLI는 API 키가 없어 실행하지 못했습니다.
 
 ## 더 보기
 

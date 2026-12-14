@@ -1545,6 +1545,17 @@ def test_seat_cap_in_manifest():
     assert "seat_cap" in bh.join_text(m)
 
 
+def test_help_creates_nothing():
+    """`init --help` once created a hive named "--help" (and printed its owner token); help must touch no data."""
+    import os, subprocess, sys
+    d = tempfile.mkdtemp()
+    for argv in (["--help"], ["init", "--help"], ["serve", "-h"]):
+        r = subprocess.run([sys.executable, str(Path(bh.__file__)), *argv], env={**os.environ, "BEEHERD_HOME": d + "/hive"},
+                           capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0 and "beeherd.py init" in r.stdout and "keep it secret" not in r.stdout, argv
+    assert not Path(d, "hive").exists()
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

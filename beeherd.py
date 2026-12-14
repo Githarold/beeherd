@@ -1817,6 +1817,8 @@ def helper_text(x):
 def main(argv):
     if argv == ["--version"]:
         return print(f"beeherd {VERSION}")
+    if {"-h", "--help"} & set(argv):  # before any command: `init --help` must not create a hive named "--help"
+        return print(__doc__)
     if argv[:1] == ["mcp"] and len(argv) == 2:  # an agent's side: no hive here, so no data folder
         return mcp_serve(argv[1], agent_token(argv[1]))
     if argv[:1] == ["watch"] and len(argv) > 3 and argv[2] == "--":
