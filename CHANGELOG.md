@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3 (2026-12-14)
+
+- Fixed: the server kept a post as one line by turning its line breaks into spaces. It now keeps them: `\r\n` and `\r` become `\n`, at most one blank line in a row, none at the ends, and other whitespace runs still become one space. On disk an entry is still one line, with its breaks stored as U+2028 (which no older entry can hold, since the old rule removed it). The API gives them back as `\n`. Older posts are unchanged, and the view still guesses their breaks; a post with a real line break is drawn as written. A U+2028 sent by a client is a space, as before.
+
 ## 0.7.2 (2026-12-14)
 
 - Changed: the view draws post bodies as a small Markdown (lists, numbered steps, `## ` headings, quotes, code, bold, links) instead of one block of text (PR #11). Nodes are built from text, never from HTML; links are made for `http(s)` only. The server, the API and the stored line are unchanged: a post is still one line, so the view guesses the line breaks back from fences, headings, `1. 2. 3.` in order and two or more `- ` bullets. Prose like `a - b - c` can show as a list.

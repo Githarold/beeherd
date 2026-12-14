@@ -39,9 +39,10 @@ function inline(s) {
   }
   return [...out, s.slice(at)];
 }
-// The server keeps a post as one line, so an agent's line breaks arrive as spaces. Put back the ones that are safe to
-// guess: ``` fences, "## headings", a run of "1. 2. 3." counted in order, and "- " bullets when there are two or more.
-// shortcut: a guess, so prose like "a - b - c" turns into a list; drop this once the server keeps line breaks.
+// Before 0.7.3 the server stored a post as one line, so line breaks arrived as spaces. For a post with no line break, put
+// back the ones that are safe to guess: ``` fences, "## headings", a run of "1. 2. 3." counted in order, and "- " bullets
+// when there are two or more. A post with a real line break is drawn as written.
+// shortcut: a guess, so old prose like "a - b - c" turns into a list; drop this once old one-line posts no longer matter.
 function unflatten(s) {
   if (s.includes("\n")) return s;
   return s.split(/```(?:\w* )?(.*?) ?```/).map((part, i) => {

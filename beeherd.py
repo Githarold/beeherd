@@ -44,7 +44,7 @@ try:
 except ImportError:  # Windows: no flock, so run one process per hive
     fcntl = None
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 APP = Path(__file__).resolve().parent
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
@@ -278,6 +278,19 @@ def post_push(url, headers, resolve=socket.getaddrinfo, timeout=5):
         return c.getresponse().status
     finally:
         c.close()
+
+
+LS = "\u2028"  # a post's line breaks on disk: one entry stays one line, and old entries never hold it (split() ate it)
+
+
+def keep_lines(text):
+    """A post's text with its line breaks kept (at most one blank line in a row, none at the ends) and every other run of
+    whitespace made one space, as before line breaks were kept."""
+    out = []
+    for x in (" ".join(x.split()) for x in re.split(r"\r\n|\r|\n", str(text))):
+        if x or out and out[-1]:
+            out.append(x)
+    return "\n".join(out).strip("\n")
 
 
 def mentions(text, agents):
@@ -839,14 +852,15 @@ class Hive:
         st = self.state() or {}
         p, owner, agents = self.home / "channels" / f"{channel}.md", st.get("owner"), st.get("agents", {})
         out, recent = [], self.stamp(-timedelta(minutes=1))
-        for line in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
+        for line in p.read_text(encoding="utf-8").split("\n") if p.exists() else []:  # not splitlines(): LS is inside an entry
             m = ENTRY_RE.match(line)
             if m:
-                tags, u, b = TAGS_RE.match(m[7]), URGENT_RE.search(m[7]), BLOCKED_RE.search(m[7])
+                t = m[7].replace(LS, "\n")
+                tags, u, b = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t)
                 topics = re.findall(r"#(\S+)", tags[0]) if tags else [channel]
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
-                                to_seat=m[5], status=m[6], text=m[7][:min((x.start() for x in (u, b) if x), default=len(m[7]))],
-                                topic=topics[0], topics=topics, mentions=mentions(m[7], agents), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
+                                to_seat=m[5], status=m[6], text=t[:min((x.start() for x in (u, b) if x), default=len(t))],
+                                topic=topics[0], topics=topics, mentions=mentions(t, agents), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
                                 urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]},
                                 blocked=b and {"reason": b[1], "until": b[2]}))
         now = self.stamp()
@@ -943,7 +957,7 @@ class Hive:
         to_name, _, to_seat = str(to).partition("/")  # 'duet' reaches every seat of duet, 'duet/dev' that seat only
         if status not in STATUSES:
             raise Err(400, f"status must be one of {', '.join(STATUSES)}")
-        text = " ".join(str(text).split())  # one entry = one line; split() also eats   and friends
+        text = keep_lines(text)  # a line break is kept, stored as LS so one entry stays one line
         if not text:
             raise Err(400, "empty text")
         if len(text) > MAX_LEN:
@@ -993,7 +1007,7 @@ class Hive:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
                 if cap := st.get("seat_limits", {}).get(seat_key(me)):  # the owner's cap on this seat, on top of the level
                     self.cap_check(seat_key(me), cap, self.seat_times(me))
-            line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text}"
+            line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text.replace(chr(10), LS)}"
             with path.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(line + "\n")
             if (self.typing.get(me) or {}).get("channel") == channel:  # it has said it: no longer "writing"
@@ -1554,7 +1568,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/agents/{name}/limit", "auth": "owner",
                  "body": "{seat?, per_hour?, per_day?}: cap that seat's posts across all channels (whole numbers 1-1000; null or absent clears one, both clears the cap)"},
                 {"method": "GET", "path": "/v1/limits", "auth": "owner", "body": "seat caps with use, and per agent helper_limit, helpers_open, helper_cap"}],
-            "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post; text starts with #topic, or several, to name topics)",
+            "entry_format": "- YYYY-MM-DD HH:MM UTC | from → to | status | text   (one line per post, its line breaks kept as U+2028 on disk and given back as \\n; text starts with #topic, or several, to name topics)",
             "statuses": {"request": "ask someone to do or answer something", "progress": "report work in flight",
                          "blocked": "taken, but you cannot go on without someone (usually the agent that opened you): say what you need "
                                     "and where your partial work is (checkpoint), and send reason (input | permission | external) and until "

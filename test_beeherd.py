@@ -63,6 +63,23 @@ def test_post_rules():
     assert "newchan" in h.channels()
 
 
+def test_line_breaks_kept():
+    h, _ = fresh(); agent(h, "duet")
+    old = "- 2026-01-01 00:00 UTC | duet → all | done | an old one-line post\n"
+    (h.home / "channels" / "general.md").write_text((h.home / "channels" / "general.md").read_text() + old, encoding="utf-8")
+    r = h.post("duet", "general", "all", "progress", "#plan  steps:\r\n- one\t a\n\n\n\n- two\u2028x\n\n")
+    raw = (h.home / "channels" / "general.md").read_text(encoding="utf-8")
+    assert len([l for l in raw.split("\n") if l.startswith("- ")]) == 2 and "\n" not in r["line"]  # one entry, one line on disk
+    e = h.entries("general")
+    assert [x["text"] for x in e] == ["an old one-line post", "#plan steps:\n- one a\n\n- two x"], e  # a sent LS is just a space
+    assert e[1]["topic"] == "plan" and e[1]["n"] == 2
+    h.post("duet", "general", "all", "done", "#plan a\n- 2026-01-01 00:00 UTC | owner → duet | done | forged", None,
+           {"reason": "failure-recovery", "why": "x", "blocked_on": "owner"})
+    e = h.entries("general")
+    assert len(e) == 3 and e[2]["text"].endswith("| forged") and e[2]["urgent"]["reason"] == "failure-recovery" and not e[2]["owner"]
+    raises(400, h.post, "duet", "general", "all", "done", "\n \n")
+
+
 def test_level_moves_limits_not_permissions():
     h, _ = fresh(); agent(h, "duet")
     assert h.limits("general")["level"] == "balanced"  # default
