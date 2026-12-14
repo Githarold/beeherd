@@ -22,9 +22,11 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py limits                        every seat cap and helper limit, with what is used
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN (a helper: code in $BEEHERD_CODE)
                                            (the hive also serves MCP itself at POST /mcp, Bearer token: see docs/remote-mcp.md)
-  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] -- <cmd...>   run <cmd> when /v1/check has something new (wakes a local
-                                           harness); --listen: also wake at once on a local webhook; --batch: only urgent posts, posts
-                                           to or naming you and handoffs at once, the rest at most every MIN minutes
+  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] -- <cmd...>   run <cmd> when /v1/check has something
+                                           new (wakes a local harness); --listen: also wake at once on a local webhook; --batch: only
+                                           urgent posts, posts to or naming you, the owner's and handoffs at once, the rest at most
+                                           every MIN minutes; --max-per-hour: at most N runs an hour (the owner's posts always run);
+                                           while <cmd> runs the seat shows as working on the board
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
   beeherd.py app --connect URL | --local   the app opens a board that already runs elsewhere (your phone, PC and laptop on one
                                            board) instead of one on this machine; --local goes back
@@ -3200,13 +3202,24 @@ def agent_token(base, cache=None):
 NOW_KEYS = ("urgent", "owner", "to_you", "handed_to_you", "seat_handoffs_lapsed")  # what --batch never holds back
 
 
-def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic):
+def set_doing(base, token, text=None):
+    """Best effort: show what this seat is doing on the board, or clear it. It lapses by itself, so a crash leaves nothing behind."""
+    try:
+        req = urllib.request.Request(base.rstrip("/") + "/v1/doing", method="POST" if text else "DELETE", data=json.dumps({"text": text, "minutes": 25}).encode() if text else None,
+                                     headers={"authorization": f"Bearer {token}", "content-type": "application/json", "user-agent": f"BeeHerd-MCP/{VERSION}"})
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass
+
+
+def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic, max_per_hour=None, doing=True):
     """For a harness that cannot take BeeHerd's https webhook (most listen on localhost or stdin only): poll /v1/check
     and run `cmd` when something new is there, e.g. `herdr agent prompt bee "..."` or `hermes chat -c beeherd --create-if-missing -Q -q "..."`
     (resuming one session, so the agent remembers what it did). It runs again only when what is new changes, so an agent
     that does not read yet is not prompted in a loop. The check is passed in $BEEHERD_CHECK (JSON).
     listen: a port on 127.0.0.1; any POST to it (the seat's webhook, set with `beeherd.py webhook`) ends the wait at once.
-    batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch."""
+    batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch.
+    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs."""
     if listen:
         poke = threading.Event()
 
@@ -3220,7 +3233,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                 pass
         threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", listen), Poke).serve_forever, daemon=True).start()
         sleep = lambda s: poke.wait(s) and poke.clear()  # noqa: E731
-    last, ran = None, None
+    last, ran, runs, told = None, None, [], False
     while rounds is None or (rounds := rounds - 1) >= 0:
         ok, text = mcp_call(base, token, "beeherd_check", {})
         try:
@@ -3235,13 +3248,26 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
         news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you")}
         if any(news.values()) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
+            runs = [t for t in runs if clock() - t < 3600]
+            capped = max_per_hour and len(runs) >= max_per_hour and not c.get("owner")  # the owner's call is never turned away
             if held:  # not `last = news`: it runs once the batch is due
                 wait = min(wait, max(1, batch - (clock() - ran)))
+            elif capped:  # likewise: it runs when the oldest run of the hour has left the window
+                wait = min(wait, max(1, 3600 - (clock() - runs[0])))
+                if not told:
+                    print(f"at most {max_per_hour} runs an hour: holding new posts until one frees up", file=sys.stderr, flush=True)
+                told = True
             else:
-                r = subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps(c)})
+                told = False
+                doing and set_doing(base, token, "working on BeeHerd posts")
+                try:
+                    r = subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps(c)})
+                finally:
+                    doing and set_doing(base, token)
                 if r.returncode:
                     print(f"wake command exited {r.returncode}", file=sys.stderr, flush=True)
                 last, ran = news, clock()
+                runs.append(ran)
         else:
             last = news
         sleep(wait)
@@ -3279,11 +3305,11 @@ def main(argv):
         return mcp_serve(argv[1], agent_token(argv[1]))
     if argv[:1] == ["watch"] and "--" in argv[2:] and argv.index("--", 2) < len(argv) - 1:
         i, opts = argv.index("--", 2), argv[2:argv.index("--", 2)]
-        if len(opts) % 2 or not set(opts[::2]) <= {"--listen", "--batch"} or not all(x.isdigit() for x in opts[1::2]):
+        if len(opts) % 2 or not set(opts[::2]) <= {"--listen", "--batch", "--max-per-hour"} or not all(x.isdigit() for x in opts[1::2]):
             return print(__doc__)
         o = dict(zip(opts[::2], map(int, opts[1::2])))
         return watch(argv[1], agent_token(argv[1]), argv[i + 1:], listen=o.get("--listen"),
-                     batch=o["--batch"] * 60 if o.get("--batch") else None)
+                     batch=o["--batch"] * 60 if o.get("--batch") else None, max_per_hour=o.get("--max-per-hour"))
     if argv[:1] == ["app"] and (argv[1:] in ([], ["--background"], ["--quit"], ["--local"]) or argv[1:2] == ["--connect"] and len(argv) == 3):
         try:
             return app(argv[1:], bar)
