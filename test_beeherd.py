@@ -525,6 +525,13 @@ def test_wake_on_post_and_check():
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
+def test_topics_later_in_the_text():
+    h, _ = fresh()
+    h.post("owner", "general", "all", "progress", "[test] #wake-test, then #later. PR #28, `#code` and https://x.example/a#part\n## head")  # topics later in the text
+    e = h.entries("general")[-1]
+    assert e["topic"] == "general" and e["topics"] == ["general", "wake-test", "later"], e
+
+
 def test_topics_and_mentions():
     h, _ = fresh(); agent(h, "duet"); agent(h, "pickle"); agent(h, "hermes")
     st = json.loads((h.home / "state.json").read_text())
