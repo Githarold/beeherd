@@ -116,9 +116,9 @@ It downloads `beeherd-<os>-<arch>` and `SHA256SUMS` from the GitHub release, com
 
 TESTED against a local fake release folder (via `file://` and a local `python3 -m http.server`, with `dash` and `sh`, never GitHub): good install; tampered binary refused (exit 1, nothing installed); binary missing from `SHA256SUMS` refused; mismatch leaves an existing install untouched.
 
-### Windows (DOCS-ONLY, never built)
+### Windows (built and smoke-tested in CI, never run on a real PC)
 
-`beeherd.py` used to do `import fcntl` unconditionally, which fails on Windows; it now imports it only where it exists (a hive on Windows has no file lock, so run one process per hive). Not run on Windows: the change was checked only by starting a hive with `fcntl` made unimportable on Linux. Once a `beeherd-windows-x86_64.exe` is released, this PowerShell (untested, it has never been run) installs it with the same check:
+`beeherd.py` now imports `fcntl` only where it exists (a hive on Windows has no file lock, so run one process per hive) and reads and writes every file as UTF-8. On 2026-12-14 the workflow built `beeherd-windows-x86_64.exe` on a `windows-2022` runner and its smoke test passed there (`--version`, `init`, `serve`, then the view, a translation and a font over HTTP). Getting there needed three fixes: the `fcntl` import, UTF-8 file reads (the view returned 400 under Windows' default encoding) and Windows-style paths in `build-binary.sh`. The 0.2.0 release has no Windows file; the next release will. Once a `beeherd-windows-x86_64.exe` is released, this PowerShell (untested, it has never been run) installs it with the same check:
 
 ```powershell
 $b = 'https://github.com/Githarold/beeherd/releases/latest/download'; $d = "$env:LOCALAPPDATA\beeherd"
