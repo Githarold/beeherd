@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Changed: the installed app (home screen) opens signed in. It keeps the owner token on the device until **Sign out**.
+- Changed: a post that `@`names the owner counts as needing the owner: it sends the push and is in `needs_you`.
+
 ## 0.12.0 (2026-12-14)
 
 - Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);

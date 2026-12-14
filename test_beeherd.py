@@ -2230,6 +2230,9 @@ def test_check_counts_what_needs_the_owner():
     assert need() == 2
     h.mark_read(owner, ["general"]); assert need() == 1  # work is still unread
     h.mark_read(owner, ["work"]); assert need() == 0
+    h.post("muse", "general", "all", "progress", "#i @owner have a look")  # to everyone, but it names the owner
+    h.post("muse", "general", "all", "progress", "#i @duet you too")
+    assert need() == 1
 
 
 def test_check_needs_you_http_and_sw():

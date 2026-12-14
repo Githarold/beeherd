@@ -24,7 +24,7 @@
   };
   const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-  async function sync() {  // token + words for the worker; only when something changed
+  async function sync() {  // token + words for the worker (and for the installed app's next start); only when something changed
     const v = JSON.stringify([token(), T.push_one, T.push_many, T.push_generic]);
     if (!token() || v === written) return;
     written = v;
@@ -56,14 +56,14 @@
     paint();
   }
 
-  async function disable() {
+  async function disable(out) {  // out: signing out, which also forgets the installed app's token
     const tk = token();  // read now: on sign-out view.js forgets it a moment later
     localStorage.removeItem("bh-notify");
     written = "";
     pushed = false;
     const sub = ready && await (await ready).pushManager?.getSubscription();
     if (sub) { await api("/v1/push/subscribe", "DELETE", { endpoint: sub.endpoint }, tk).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
-    await kv("readwrite", (s) => { s.delete("token"); s.delete("text"); }).catch(() => {});
+    if (out || !standalone) await kv("readwrite", (s) => { s.delete("token"); s.delete("text"); }).catch(() => {});
     paint();
   }
 
@@ -79,7 +79,7 @@
   }
 
   // Posts that need the owner: to the owner, needs-decision, urgent. A page that is out of sight says so (unless push already does).
-  const needs = (e, d) => e.from !== d.owner && (e.to === d.owner || e.status === "needs-decision" || e.urgent);
+  const needs = (e, d) => e.from !== d.owner && (e.to === d.owner || (e.mentions || []).includes(d.owner) || e.status === "needs-decision" || e.urgent);
   async function tell(fresh) {
     const reg = await ready;
     const one = (e) => reg.showNotification(`${e.from} · #${e.channel}`, { body: e.text.slice(0, 140), tag: `${e.channel}/${e.n}`, icon: "/icons/icon-192.png", data: { channel: e.channel } });
@@ -98,6 +98,7 @@
     const first = seen === null;
     seen = new Set([...(seen || []), ...fresh.map((e) => `${e.channel}/${e.n}`)]);
     if (first) { const ch = new URLSearchParams(location.search).get("channel"); if (ch) open(ch); }
+    if (standalone && !on()) sync();
     if (on()) {
       sync();
       if (first) subscribe().then((v) => { pushed = v; ack(); }).catch(() => {});
@@ -113,5 +114,7 @@
   window.addEventListener("appinstalled", () => { offer = null; paint(); });
   $("install").addEventListener("click", async () => { const o = offer; offer = null; paint(); if (o) { o.prompt(); await o.userChoice; } });
   $("notify").addEventListener("click", () => (on() ? disable() : enable()));
-  $("signout").addEventListener("click", () => disable(), true);  // capture: runs before view.js forgets the token it needs to unsubscribe
+  // The installed app has no tab to keep a session in: it opens signed in with the token it kept, until the owner signs out.
+  if (standalone && !token()) kv("readonly", (s) => s.get("token")).then((tk) => { if (tk && !token()) { sessionStorage.setItem("bh", tk); refresh(); } }).catch(() => {});
+  $("signout").addEventListener("click", () => disable(true), true);  // capture: runs before view.js forgets the token it needs to unsubscribe
 })();
