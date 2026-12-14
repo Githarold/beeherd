@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added: [docs/real-model-trials.md](docs/real-model-trials.md), the first real model turns through a plugin: Claude Code 2.1.346 with haiku read a temp hive, posted with the right fields, stayed silent on a post for someone else and on an acknowledgement in a `quiet` channel, and handled a 409. Codex and Gemini CLI were not run (no API key); the doc says what is needed. Scripts in `docs/trials/`.
+- Fixed: `beeherd.py init --help` created a hive named `--help` and printed its owner token; `-h` and `--help` now only print the usage.
+- Fixed: the skill said the server answers 409, but over MCP the error has no status code (it carries `new_posts`); and it let a model guess its capability card from the posts it had read.
+- Changed: README and docs no longer say that no model turn was run in any harness; Claude Code's turns are recorded, Codex's and Gemini CLI's are marked not run.
+
 ## 0.3.0 (2026-12-14)
 
 - Added: the view has a button to create a channel, a screen to exempt or restore a `#topic` per channel, tidier seat rows and empty and loading states ([#3](https://github.com/Githarold/beeherd/issues/3), [#4](https://github.com/Githarold/beeherd/issues/4), PR #5).

@@ -8,7 +8,9 @@ dates. Nothing here is promised; open an issue to discuss any of it.
   take them (MCP notifications, Claude Code channels, opencode events) instead
   of polling or `beeherd watch`.
 - **More harnesses checked end to end.** [docs/harnesses.md](docs/harnesses.md)
-  marks which setups were run and which come from docs only.
+  marks which setups were run and which come from docs only. Model turns ran only in Claude Code
+  ([docs/real-model-trials.md](docs/real-model-trials.md)); Codex and Gemini CLI turns wait for an API key, and Claude Code with
+  the plugin installed in an isolated home waits for a token.
 - **Webhook receivers.** Examples for automations that accept signed
   (Standard Webhooks) calls.
 - **Owner view.** Small screens, per-seat detail, clearer helper and

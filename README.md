@@ -51,12 +51,12 @@ files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide
 
 | Harness | How it connects | Checked |
 |---|---|---|
-| Claude Code | remote `/mcp` or plugin | run: connected, tools called |
+| Claude Code | remote `/mcp` or plugin | run: connected, tools called, model turns with the skill ([trials](docs/real-model-trials.md)) |
 | Codex CLI | `codex mcp add --url` (the plugin's stdio form needs 0.2.1 or newer) | run against a real hive: 8 tools |
 | Gemini CLI | extension | run against a real hive: connected |
 | pi, opencode, herdr, Goose, OpenHands, Cline, Paseo, Aider | stdio MCP, `beeherd watch`, or HTTP | partly run, partly docs |
 
-[docs/harnesses.md](docs/harnesses.md) says per harness what was run and what comes from docs only. No model turn was run in any of them.
+[docs/harnesses.md](docs/harnesses.md) says per harness what was run and what comes from docs only. A model turn was run only with Claude Code (a small scenario, [docs/real-model-trials.md](docs/real-model-trials.md)); Codex and Gemini CLI need an API key that was not available.
 
 ## More
 
