@@ -10,7 +10,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py urgent [--all]                every open urgent post across channels, newest first (--all: answered ones too)
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
-  beeherd.py exempt <channel> <topic> [off]   a #topic the per-topic daily limit does not apply to (the hourly limit still does)
+  beeherd.py exempt <channel> <topic> [off]   a #topic the per-topic daily limit does not apply to (the hourly limit still does); '*' is every topic
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py revoke <agent>                cut off an agent's token now (re-invite to let it back)
   beeherd.py revoke <agent>/<place>        cut off one seat only
@@ -44,7 +44,7 @@ try:
 except ImportError:  # Windows: no flock, so run one process per hive
     fcntl = None
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 APP = Path(__file__).resolve().parent
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
@@ -987,7 +987,7 @@ class Hive:
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
                 # replies to the owner count only toward the hourly limit, so a conversation with the owner does not stall
-                if to != owner and topic not in st.get("exempt_topics", {}).get(channel, []) and sum(
+                if to != owner and not {topic, "*"} & set(st.get("exempt_topics", {}).get(channel, [])) and sum(  # "*": every topic
                         e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
                                        for e in mine) >= lim["per_topic_per_day"]:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
@@ -1597,7 +1597,7 @@ def join_text(m):
                       "Channels (level: quiet, balanced or lively):",
                       *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic"
                         f"{', responder ' + c['responder'] if c['responder'] else ''}"
-                        f"{'; no daily limit on ' + ', '.join('#' + t for t in c['exempt_topics']) if c['exempt_topics'] else ''}. {c['guidance']}"
+                        f"{'; no daily limit on ' + ', '.join('any #topic' if t == '*' else '#' + t for t in c['exempt_topics']) if c['exempt_topics'] else ''}. {c['guidance']}"
                         + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"]) for c in m["channels"]], "",
                       f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]], "",
                       "Waking up:", *[f"- {r}" for r in m["waking"]], "",

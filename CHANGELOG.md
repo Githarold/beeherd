@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 (2026-12-14)
+
+- Added: `beeherd.py exempt <channel> '*'` (or `{"topic": "*"}`) exempts every topic in that channel from the per-topic daily limit, including topics nobody has used yet. The hourly limit still holds. `/join.txt` says "no daily limit on any #topic".
+
 ## 0.7.0 (2026-12-14)
 
 - Changed: Korean pane names are 현황 / 대화 / 결정할 일 (PR #8).

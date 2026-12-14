@@ -425,7 +425,7 @@ function setMode(m) {
 function knownTopics() {  // this channel's first, then the rest; newest first
   const ch = $("say-channel").value, rank = new Map();
   for (const e of [...data.flow].reverse()) for (const t of e.topics || [e.topic]) if (t !== e.channel && !rank.has(t)) rank.set(t, e.channel === ch ? 0 : 1);
-  for (const c of data.channels) for (const t of c.exempt_topics || []) if (!rank.has(t)) rank.set(t, c.name === ch ? 0 : 1);
+  for (const c of data.channels) for (const t of c.exempt_topics || []) if (t !== "*" && !rank.has(t)) rank.set(t, c.name === ch ? 0 : 1);
   return [...rank].sort((a, b) => a[1] - b[1]).map(([t]) => t);
 }
 

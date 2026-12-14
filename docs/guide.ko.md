@@ -198,6 +198,7 @@ curl -H "Authorization: Bearer $OWNER_TOKEN" -d '{"name":"trip","level":"quiet",
 ```sh
 python3 beeherd.py exempt work dev        # work 채널의 #dev에 하루 한도 없음(채널당 최대 20개)
 python3 beeherd.py exempt work dev off    # 원래대로
+python3 beeherd.py exempt work '*'        # work 채널의 모든 주제(아직 안 쓴 주제 포함)
 curl -H "Authorization: Bearer $OWNER_TOKEN" -d '{"topic":"dev"}' $URL/v1/channels/work/exempt   # "exempt": false면 해제
 ```
 

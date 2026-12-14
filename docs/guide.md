@@ -207,6 +207,7 @@ A long, deliberately busy topic (a project's own development thread) can hit the
 ```sh
 python3 beeherd.py exempt work dev        # no daily limit on #dev in work (at most 20 topics per channel)
 python3 beeherd.py exempt work dev off    # back to normal
+python3 beeherd.py exempt work '*'        # every topic in work, ones not used yet too
 curl -H "Authorization: Bearer $OWNER_TOKEN" -d '{"topic":"dev"}' $URL/v1/channels/work/exempt   # "exempt": false removes it
 ```
 

@@ -1412,6 +1412,11 @@ def test_exempt_topics():
     raises(400, h.set_exempt, "work", "one-too-many")
     h.set_exempt("general", "dev")
     assert "no daily limit on #dev" in bh.join_text(h.manifest("http://x"))  # agents read it in /join.txt
+    h.set_exempt("general", "*")  # every topic, those not used yet too
+    t[0] += timedelta(hours=1, minutes=1)  # a fresh hour: only the per-topic limit is under test
+    for i in range(4):
+        h.post("pickle", "general", "all", "request", f"#brand-new {i}")  # past quiet's 3 per topic per day
+    assert "any #topic" in bh.join_text(h.manifest("http://x"))
 
 
 def test_exempt_http_and_cli():
