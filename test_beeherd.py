@@ -1223,6 +1223,26 @@ def test_catchup_and_choices():
     srv.shutdown()
 
 
+def test_note_follows_the_queue_and_memo_age():
+    """The topic note's "waiting" uses the decision queue's rules (answered, settled, moved on); the memory pack says how old the memo is."""
+    h, t = clocked()
+    h.post("duet", "general", "owner", "needs-decision", "#a pick one")
+    h.post("duet", "general", "owner", "needs-decision", "#b pick one")
+    h.post("duet", "general", "owner", "needs-decision", "#c pick one")
+    assert [h.note("general", k)["follow_up"]["waiting"] for k in "abc"] == [True] * 3
+    h.post("duet", "general", "all", "done", "#a decided elsewhere, done")  # the asker moved on: the queue drops it, so does the note
+    h.settle("general", 2)  # the owner settled it in the view
+    f = {k: h.note("general", k)["follow_up"]["waiting"] for k in "abc"}
+    assert f == {"a": False, "b": False, "c": True} and [q["n"] for q in h.view()["queue"]] == [3], (f, h.view()["queue"])
+    # memo: when it was written, and how many posts on the pack's topics came after
+    h.set_memo("pickle", "A waits on the owner's pick")
+    t[0] += timedelta(minutes=5)
+    h.post("duet", "general", "pickle", "request", "#c the owner picked A")
+    m = h.memory("pickle", [("general", "c")])
+    assert m["memo"] == "A waits on the owner's pick" and m["memo_updated"] and m["memo_behind"] == 1, m
+    assert h.memory("duet", [("general", "c")])["memo_updated"] is None
+
+
 def test_urgent():
     h, t = clocked()
     u = {"reason": "time-window", "why": "booking closes at 13:00", "deadline": "2026-01-01 13:00"}
