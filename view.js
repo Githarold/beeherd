@@ -4,6 +4,8 @@ const LANGS = { en: "English", ko: "한국어" };
 const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
 let T = {}, data = null, raw = "", filter = "", answering = null, known = null;  // known: posts already drawn, so only new ones animate in
+const openCh = new Set();  // channels whose settings are open; drawn again on every refresh, so the choice lives here
+const LEVELS = ["quiet", "balanced", "lively"];
 
 function el(tag, cls, text, ...kids) {
   const e = document.createElement(tag);
@@ -19,7 +21,10 @@ async function loadText() {
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = T[e.dataset.i18n] || ""));
   document.querySelectorAll("[data-i18n-ph]").forEach((e) => (e.placeholder = T[e.dataset.i18nPh] || ""));
   document.querySelectorAll("[data-i18n-label]").forEach((e) => (e.ariaLabel = T[e.dataset.i18nLabel] || ""));
+  document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = T[e.dataset.i18nTitle] || ""));
   document.querySelectorAll(".lang").forEach((b) => (b.textContent = LANGS[lang === "en" ? "ko" : "en"]));
+  options($("mk-level"), LEVELS.map((l) => [l, T[l]]));
+  if (!$("mk-level").dataset.set) $("mk-level").value = $("mk-level").dataset.set = "balanced";
   peek($("token").type === "text");
 }
 
@@ -30,15 +35,26 @@ function peek(on) {
 }
 
 // The server explains refusals in English. Say the common ones in the reader's language; its own words go in the tooltip.
-function fail(status, msg) {
-  $("msg").textContent = `${T.failed}: ${T[`e${status}`] || msg}`;
-  $("msg").title = msg;
+function fail(status, msg, where = $("msg")) {
+  // Outside the composer a 400 or 409 means something else (a taken channel name, say), so the server's own words stand.
+  const own = where !== $("msg") && (status === 400 || status === 409);
+  where.textContent = `${where === $("msg") ? `${T.failed}: ` : ""}${(!own && T[`e${status}`]) || msg}`;
+  where.title = msg;
+  if (where === $("toast")) { clearTimeout(fail.t); fail.t = setTimeout(() => (where.textContent = ""), 6000); }
+}
+
+// A destructive step asks first, in the page's own words and language. Cancel has the focus.
+function ask(text, ok) {
+  const d = $("ask");
+  $("ask-text").textContent = text;
+  $("ask-ok").textContent = ok;
+  return new Promise((done) => { d.onclose = () => done(d.returnValue === "ok"); d.returnValue = ""; d.showModal(); });
 }
 
 // Server times are "YYYY-MM-DD HH:MM" in UTC; show them in the reader's own zone.
 function when(t) {
   const d = new Date(t.replace(" ", "T") + ":00Z"), today = d.toDateString() === new Date().toDateString();
-  const e = el("time", "", d.toLocaleString(lang, { hour: "2-digit", minute: "2-digit", ...(today ? {} : { month: "short", day: "numeric" }) }));
+  const e = el("time", "", d.toLocaleString(lang, { hour: "numeric", minute: "2-digit", ...(today ? {} : { month: "short", day: "numeric" }) }));
   e.dateTime = d.toISOString();
   e.title = `${t} UTC`;
   return e;
@@ -59,15 +75,17 @@ function marks(e) {
   }).filter(Boolean).join(" · ");
 }
 
-// Owner actions (pin, level, responder, revoke): POST, then refresh; errors go to the status line.
-async function act(path, body) {
-  $("msg").textContent = "";
+// Owner actions (pin, level, responder, revoke, new channel): POST, then refresh. Errors show wherever the owner is
+// looking: a line at the bottom of the page, or the form's own line. Resolves true when the server took it.
+async function act(path, body, where = $("toast")) {
+  where.textContent = "";
   try {
     const r = await fetch(path, { method: "POST", body: JSON.stringify(body),
       headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
-    if (!r.ok) return fail(r.status, (await r.json()).error);
-  } catch { return fail(0, T.offline); }
-  refresh();
+    if (!r.ok) return fail(r.status, (await r.json().catch(() => ({}))).error || r.statusText, where);
+  } catch { return fail(0, T.offline, where); }
+  await refresh();
+  return true;
 }
 
 const chan = (c, what) => `/v1/channels/${encodeURIComponent(c)}/${what}`;
@@ -95,22 +113,23 @@ const hue = (name) => (name === data.owner ? "me" : `h${data.agents.indexOf(name
 const face = (name) => el("span", `av ${hue(name)}`, [...name][0]);
 const named = (name) => el("span", `name ${hue(name)}`, name);
 
-// One line per seat, when an agent has more than the one it joined with or that one is limited: when it last read
-// and posted, its tier unless full, and for a helper its topic and when it ends. Revoking a seat leaves the agent in.
+// One row per seat, when an agent has more than the one it joined with or that one is limited: its tier unless full
+// (a helper: its topic), when it last read and posted, and for a helper when it ends. Revoking a seat leaves the agent in.
 function seats(a) {
   const all = a.seats || [];
   if (all.length < 2 && all.every((s) => s.tier === "full" || !s.tier)) return [];
-  const at = (label, t) => (t ? ` · ${label} ${when(t).textContent}` : "");
-  return all.map((s) => {
+  const at = (label, t) => (t ? `${label} ${when(t).textContent}` : "");
+  return [el("ul", "seats", null, ...all.map((s) => {
     const h = s.helper, ended = h && h.until && new Date(h.until.replace(" ", "T") + ":00Z") < new Date();
-    const row = el("span", "sub seatrow", null, el("span", "", null, el("b", "", s.seat), at(T.read_at, s.last_read), at(T.posted_at, s.last_post),
-      s.tier && s.tier !== "full" && !h ? ` · ${T[`tier_${s.tier}`] || s.tier}` : "",  // a helper is always reply-only
-      h ? ` · ${T.helper} #${h.topic} · ${h.pending ? T.helper_pending : ended ? T.helper_ended : `${T.until} ${when(h.until).textContent}`}` : ""));
-    if (s.seat !== "main") row.append(small(h ? T.close_helper : T.revoke_seat, "quiet",
-      () => confirm(T.revoke_seat_confirm.replace("{seat}", `${a.agent}/${s.seat}`))
+    const chip = h ? `${T.helper} #${h.topic}` : s.tier && s.tier !== "full" ? T[`tier_${s.tier}`] || s.tier : "";  // a helper is always reply-only
+    const life = h ? (h.pending ? T.helper_pending : ended ? T.helper_ended : `${T.until} ${when(h.until).textContent}`) : "";
+    const row = el("li", "", null, el("div", "line", null, el("b", "", s.seat), chip ? el("span", "chip", chip) : ""),
+      el("span", "sub", [at(T.read_at, s.last_read), at(T.posted_at, s.last_post), life].filter(Boolean).join(" · ") || T.silent));
+    if (s.seat !== "main") row.firstChild.append(small(h ? T.close_helper : T.revoke_seat, "quiet",
+      async () => await ask(T.revoke_seat_confirm.replace("{seat}", `${a.agent}/${s.seat}`), h ? T.close_helper : T.revoke_seat)
         && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, { seat: s.seat })));
     return row;
-  });
+  }))];
 }
 
 function card(c) {
@@ -145,16 +164,65 @@ function post(e) {
   return item;
 }
 
+const field = (label, control) => el("label", "field", null, el("span", "", label), control);
+
+// Topics the owner lets run past the per-topic daily limit (a long, deliberately chatty thread). The hourly limit still holds.
+// Drawn only when the server sends the list, so an older server shows no dead control.
+function exempt(c) {
+  const send = (topic, on) => act(chan(c.name, "exempt"), { topic, exempt: on });
+  const add = el("form", "add"), input = el("input"), list = el("datalist");
+  list.id = `topics-${c.name}`;
+  list.append(...[...new Set(data.flow.filter((e) => e.channel === c.name && e.topic !== c.name).map((e) => e.topic))]
+    .filter((t) => !c.exempt.includes(t)).map((t) => { const o = el("option"); o.value = t; return o; }));
+  input.setAttribute("list", list.id);
+  input.placeholder = input.ariaLabel = T.exempt_ph;
+  input.maxLength = 60;
+  input.autocapitalize = "none";
+  add.append(input, list, el("button", "", T.add));
+  add.onsubmit = (e) => { e.preventDefault(); const t = input.value.trim().replace(/^#/, ""); if (t) { input.blur(); send(t, true); } };
+  return el("div", "field", null, el("span", "", T.exempt),
+    el("div", "chips", null, ...c.exempt.map((t) => {
+      const x = small("×", () => send(t, false));
+      x.ariaLabel = `${T.exempt_remove} #${t}`;
+      return el("span", "chip", `#${t}`, x);
+    })), add, el("small", "", T.exempt_hint.replace("{n}", c.per_topic_per_day)));
+}
+
+function channel(c) {
+  const d = data, open = openCh.has(c.name);
+  const b = el("button", "", null, el("span", "line", null, el("span", "name", `#${c.name}`), el("span", "end", T[c.level] || c.level)),
+    el("span", "sub", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day) + (c.responder ? ` · ${T.responder} ${c.responder}` : "")));
+  b.type = "button";
+  b.ariaPressed = String(filter === c.name);
+  b.onclick = () => setFilter(c.name);
+  const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
+  gear.ariaExpanded = String(open);
+  const set = open ? el("div", "set", null,
+    field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
+    field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
+      (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
+    ...(Array.isArray(c.exempt) ? [exempt(c)] : [])) : "";
+  const pins = (c.pinned || []).map((p) => el("div", "pin", null, el("span", "", `${p.from}: ${p.text}`),
+    small(T.unpin, () => act(chan(c.name, "pins"), { n: p.n, pin: false }))));
+  return el("li", open ? "open" : "", null, b, gear, set, ...pins);
+}
+
 function setFilter(name) {
   filter = filter === name ? "" : name;
   if (filter) { $("say-channel").value = filter; tab("flow"); }  // on a phone the flow is another tab
   render();
 }
 
+function replying(e) {
+  answering = e;
+  $("replying").hidden = !e;
+  if (e) $("replying").firstChild.textContent = T.replying_to.replace("{agent}", e.from).replace("{topic}", `#${e.topic}`);
+}
+
 function reply(e) {
   $("say-channel").value = e.channel;
   $("say-to").value = e.from;
-  answering = e;
+  replying(e);
   // Same #topic as the question, or the server keeps it in the queue.
   $("say-text").value = e.topic !== e.channel && !$("say-text").value ? `#${e.topic} ` : $("say-text").value;
   tab("flow");
@@ -177,33 +245,25 @@ function render() {
     ...(a.card ? [card(a.card)] : []),
     ...seats(a),
     ...(a.webhook_failing_since ? [el("span", "sub spent", null, `${T.hook_failing} `, when(a.webhook_failing_since))] : []),
-    ...(a.agent === d.owner ? [] : [small((a.seats || []).length > 1 ? T.revoke_all : T.revoke, "quiet", () => confirm(T.revoke_confirm.replace("{agent}", a.agent))
-      && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
+    ...(a.agent === d.owner ? [] : [small((a.seats || []).length > 1 ? T.revoke_all : T.revoke, "quiet",
+      async () => await ask(T.revoke_confirm.replace("{agent}", a.agent), (a.seats || []).length > 1 ? T.revoke_all : T.revoke)
+        && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
 
-  $("channels").replaceChildren(...d.channels.map((c) => {
-    const b = el("button", "", null, el("span", "line", null, el("span", "name", `#${c.name}`), el("span", "end", T[c.level] || c.level)),
-      el("span", "sub", `${c.per_hour}${T.per_hour}${c.responder ? ` · ${T.responder} ${c.responder}` : ""}`));
-    b.type = "button";
-    b.ariaPressed = String(filter === c.name);
-    b.onclick = () => setFilter(c.name);
-    const set = el("div", "set", null,
-      pick(["quiet", "balanced", "lively"].map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`),
-      pick([["", T.no_responder], ...d.agents.map((a) => [a, `${T.responder} ${a}`])], c.responder || "",
-        (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`));
-    const pins = (c.pinned || []).map((p) => el("div", "pin", null, el("span", "", `${p.from}: ${p.text}`),
-      small(T.unpin, () => act(chan(c.name, "pins"), { n: p.n, pin: false }))));
-    return el("li", "", null, b, set, ...pins);
-  }));
+  // Typing a topic into a channel's settings must survive a refresh: leave the list alone while one of its inputs has the focus.
+  if (!(document.activeElement && document.activeElement.tagName === "INPUT" && $("channels").contains(document.activeElement)))
+    $("channels").replaceChildren(...d.channels.map(channel));
 
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
   const shown = d.flow.filter((e) => !filter || e.channel === filter);
-  flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", T.no_posts)]));
+  flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", null,
+    el("b", "", filter ? T.no_posts_in.replace("{channel}", `#${filter}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
   if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   $("filter").hidden = !filter;
   $("filter").textContent = `#${filter} ×`;
   $("filter").ariaLabel = `${T.clear_filter} #${filter}`;
 
   $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
+  document.title = `${d.queue.length ? `(${d.queue.length}) ` : ""}BeeHerd`;  // a waiting decision shows on the browser tab too
   $("queue").replaceChildren(...d.queue.map((e) => {
     const b = el("button", "", T.reply);
     b.type = "button";
@@ -217,7 +277,7 @@ function render() {
   $("blocked").replaceChildren(...(d.blocked || []).map((e) => el("li", "", null,
     el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), el("p", "", e.text))));
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
-  if (!d.queue.length) $("queue").append(el("p", "blank", T.empty));
+  if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
 }
 
 function tab(name) {
@@ -227,7 +287,8 @@ function tab(name) {
 
 function signOut(msg) {
   sessionStorage.removeItem("bh");
-  data = null; raw = "";
+  data = null; raw = ""; known = null;
+  document.title = "BeeHerd";
   $("app").hidden = true;
   $("gate").hidden = false;
   $("gate-msg").textContent = msg || "";
@@ -237,7 +298,9 @@ async function refresh() {
   const token = $("token").value || sessionStorage.getItem("bh");
   if (!token) return;
   let r;
+  $("open").disabled = true;
   try { r = await fetch("/v1/view", { headers: { authorization: `Bearer ${token}` } }); } catch { r = null; }
+  $("open").disabled = false;
   if (r && (r.status === 401 || r.status === 403)) return signOut(T.denied);
   if (!r || !r.ok) {
     $("sync").className = "bad";
@@ -249,7 +312,7 @@ async function refresh() {
   $("gate").hidden = true;
   $("app").hidden = false;
   $("sync").className = "";
-  $("sync").textContent = `${T.updated} ${new Date().toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })}`;
+  $("sync").textContent = `${T.updated} ${new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })}`;
   const text = await r.text();
   if (text === raw) return;  // nothing new: keep scroll position and any text selection
   raw = text;
@@ -259,6 +322,30 @@ async function refresh() {
 
 $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
 $("signout").addEventListener("click", () => signOut());
+$("reply-x").addEventListener("click", () => { replying(null); $("say-text").focus(); });
+function newChannel(on) {
+  $("mkch").hidden = !on;
+  $("new-ch").ariaExpanded = String(on);
+  $("mk-msg").textContent = "";
+  if (on) $("mk-name").focus(); else { $("mk-name").value = ""; $("new-ch").focus(); }
+}
+$("new-ch").addEventListener("click", () => newChannel($("mkch").hidden));
+$("mk-cancel").addEventListener("click", () => newChannel(false));
+$("mk-name").addEventListener("input", (e) => (e.target.value = e.target.value.toLowerCase().replace(/[\s_]+/g, "-")));  // the only shape the server takes
+$("mkch").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("mk-name").value;
+  if (!await act("/v1/channels", { name, level: $("mk-level").value }, $("mk-msg"))) return;
+  newChannel(false);
+  $("say-channel").value = name;
+});
+// "/" jumps to the composer; Esc backs out of a reply, then of a channel filter.
+document.addEventListener("keydown", (e) => {
+  if ($("app").hidden || $("ask").open || e.ctrlKey || e.metaKey || e.altKey) return;
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+  if (e.key === "/" && !typing) { e.preventDefault(); tab("flow"); $("say-text").focus(); }
+  if (e.key === "Escape" && (!typing || e.target === $("say-text"))) { if (answering) replying(null); else if (filter) setFilter(filter); }
+});
 $("filter").addEventListener("click", () => setFilter(filter));
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
 $("peek").addEventListener("click", () => peek($("token").type === "password"));
@@ -266,6 +353,7 @@ document.querySelectorAll(".lang").forEach((b) => b.addEventListener("click", as
   lang = lang === "en" ? "ko" : "en";
   localStorage.setItem("bh-lang", lang);
   await loadText();
+  replying(answering);
   render();
   refresh();  // re-words the sync line
 }));
@@ -283,12 +371,13 @@ $("say").addEventListener("submit", async (e) => {
   $("say-text").value = "";
   $("flow").scrollTop = $("flow").scrollHeight;
   const was = answering;
-  answering = null;
+  replying(null);
   await refresh();
   // The answer only clears a decision when it is in the same channel and #topic: say so instead of leaving it there silently.
   if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
     $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", `#${was.channel}`);
 });
 tab("flow");
+if (sessionStorage.getItem("bh")) { $("gate").hidden = true; $("app").hidden = false; }  // a reload opens straight into the hive, not the token form
 loadText().then(refresh);
 setInterval(refresh, 15000);
