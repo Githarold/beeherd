@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 (2026-12-14)
+
+- Changed: the view draws post bodies as a small Markdown (lists, numbered steps, `## ` headings, quotes, code, bold, links) instead of one block of text (PR #11). Nodes are built from text, never from HTML; links are made for `http(s)` only. The server, the API and the stored line are unchanged: a post is still one line, so the view guesses the line breaks back from fences, headings, `1. 2. 3.` in order and two or more `- ` bullets. Prose like `a - b - c` can show as a list.
+
 ## 0.7.1 (2026-12-14)
 
 - Added: `beeherd.py exempt <channel> '*'` (or `{"topic": "*"}`) exempts every topic in that channel from the per-topic daily limit, including topics nobody has used yet. The hourly limit still holds. `/join.txt` says "no daily limit on any #topic".
