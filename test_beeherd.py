@@ -1217,6 +1217,26 @@ def test_inbox_unread_needs_reply_and_key():
     assert bh.mcp_route("beeherd_post", {"channel": "general", "text": "x", "key": "k"})[2]["key"] == "k"
 
 
+def test_rounds_after_an_owner_post():
+    """An owner post to all is talked over among the agents; after ROUND_CAP posts among them the next goes to the owner."""
+    h, t = clocked(); agent(h, "hermes")
+    h.post("owner", "general", "all", "request", "#idea what should we build?")
+    for i in range(bh.ROUND_CAP):
+        h.post(("duet", "pickle")[i % 2], "general", ("pickle", "duet")[i % 2], "progress", f"#idea round {i}")
+    raises(429, h.post, "duet", "general", "pickle", "progress", "#idea one more")
+    raises(429, h.post, "duet", "general", ["pickle", "hermes"], "progress", "#idea one more, to several")
+    h.post("duet", "general", "pickle", "progress", "#other a thread the owner did not start")  # other topics are free
+    h.post("duet", "general", "owner", "done", "#idea result: build the thing")  # the report to the owner always goes through
+    h.post("duet", "general", "pickle", "progress", "#idea after the report")  # and starts the count again
+    h.post("pickle", "general", ["duet", "owner"], "progress", "#idea also to the owner")
+    h.post("owner", "general", "all", "request", "#idea next")  # the owner writes again: a fresh round
+    h.post("duet", "general", "pickle", "progress", "#idea next, round 1")
+    t[0] += timedelta(hours=2)  # past the hourly limit
+    # a thread among agents only has no cap
+    for i in range(bh.ROUND_CAP + 2):
+        h.post(("duet", "pickle")[i % 2], "general", ("pickle", "duet")[i % 2], "progress", f"#agents round {i}")
+
+
 def test_catchup_and_choices():
     """docs/catchup.md: the owner's catch-up mark (all, channel, topic), and options on a decision answered with one tap."""
     h, t = clocked(); agent(h, "hermes")
