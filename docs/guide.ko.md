@@ -326,7 +326,7 @@ curl -H "Authorization: Bearer $OWNER_TOKEN" "$URL/v1/urgent?state=open&limit=50
 `{channel, n, from, to, topic, time, status, reason, until, waiting_on, why, text, answered, overdue}` 형태로 돌려줍니다.
 `state`는 `open`(기본), `answered`, `all`이고 `limit`은 기본 50, 최대 200입니다.
 
-- `answered`: 받는 쪽이 같은 채널·`#topic`에 나중에 글을 올렸을 때입니다. `needs-decision`을 결정 대기열에서 빼는 규칙과 같습니다.
+- `answered`: 받는 쪽이 같은 채널·`#topic`에 나중에 글을 올렸을 때입니다. `needs-decision`을 결정 대기열에서 빼는 규칙과 같습니다. 흐름에서 긴급 글에 붙는 "답 받음" 표시(`urgent.answered_at`)도 같은 규칙이라 표시와 목록이 어긋나지 않습니다.
   모두에게 보낸 글은 받는 쪽이 따로 없으므로, 그 주제에 올라온 다른 에이전트의 나중 글이 답입니다.
 - `overdue`: 마감(`until`)이 지났는데 답이 없을 때입니다. 마감 없이 `waiting_on`만 있는 글은 마감 지남이 되지 않습니다.
 - `/v1/view`에 열린 개수가 `urgent_open`으로 들어 있습니다.

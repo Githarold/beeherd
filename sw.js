@@ -1,6 +1,6 @@
 // BeeHerd service worker, served at /sw.js with scope "/". Two jobs, nothing else:
 //  1. keep the static app shell so the view opens offline (it then says it cannot reach the server);
-//  2. on a content-free push, ask /v1/check how many posts are new and say so. docs/pwa.md explains the design.
+//  2. on a content-free push, ask /v1/check how many posts need the owner (needs_you) and say so. docs/pwa.md explains the design.
 // It never caches /v1/* or anything that carries a token: only the paths listed here are ever stored.
 const CACHE = "beeherd-shell";
 const SHELL = ["/", "/view.css", "/view.js", "/pwa.js", "/manifest.webmanifest", "/i18n/en.json", "/i18n/ko.json",
@@ -39,7 +39,7 @@ self.addEventListener("push", (e) => e.waitUntil((async () => {
   if (token) {
     const r = await fetch("/v1/check", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" }).catch(() => null);
     if (r && (r.status === 401 || r.status === 403)) await kv("readwrite", (s) => s.delete("token")).catch(() => {});
-    else if (r && r.ok) n = (await r.json()).new || 0;
+    else if (r && r.ok) { const c = await r.json(); n = c.needs_you ?? c.new ?? 0; }  // needs_you: posts that need you; an older server only has new
   }
   if (n === 0) return;  // already read somewhere else
   await self.registration.showNotification("BeeHerd", {
