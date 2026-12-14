@@ -2,9 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfbf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131311" media="(prefers-color-scheme: dark)">
 <title>BeeHerd</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="/view.css">
 </head>
 <body data-tab="flow">
@@ -48,6 +52,11 @@
         <p id="mk-msg" role="alert"></p>
       </form>
       <ul id="channels"></ul>
+      <div id="device" hidden>
+        <button type="button" id="install" class="ghost" hidden data-i18n="install"></button>
+        <button type="button" id="notify" class="ghost" hidden></button>
+        <span id="pwa-hint" class="sub" role="status"></span>
+      </div>
     </aside>
     <section class="pane" id="p-flow" data-i18n-label="flow">
       <h2><span data-i18n="flow"></span> <button type="button" id="filter" class="ghost" hidden></button></h2>
@@ -82,5 +91,6 @@
   </form>
 </dialog>
 <script src="/view.js"></script>
+<script src="/pwa.js"></script>
 </body>
 </html>
