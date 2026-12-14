@@ -125,23 +125,47 @@ const hue = (name) => (name === data.owner ? "me" : `h${data.agents.indexOf(name
 const face = (name) => el("span", `av ${hue(name)}`, [...name][0]);
 const named = (name) => el("span", `name ${hue(name)}`, name);
 
-// One row per seat, when an agent has more than the one it joined with or that one is limited: its tier unless full
+// An owner's cap on posts ("3/10 an hour · 12/50 a day" with use, "5 an hour" without); a limit that is not set is left out.
+const capText = (c, use) => ["hour", "day"].filter((k) => c[`per_${k}`])
+  .map((k) => T[`cap_${k}`].replace("{v}", use ? `${c[`used_${k}`]}/${c[`per_${k}`]}` : c[`per_${k}`])).join(" · ");
+const capFull = (c) => ["hour", "day"].some((k) => c[`per_${k}`] && c[`used_${k}`] >= c[`per_${k}`]);
+
+// One row per seat, when an agent has more than the one it joined with or that one is limited or capped: its tier unless full
 // (a helper: its topic), when it last read and posted, and for a helper when it ends. Revoking a seat leaves the agent in.
 function seats(a) {
   const all = a.seats || [];
-  if (all.length < 2 && all.every((s) => s.tier === "full" || !s.tier)) return [];
+  if (all.length < 2 && all.every((s) => (s.tier === "full" || !s.tier) && !s.cap)) return [];
   const at = (label, t) => (t ? `${label} ${when(t).textContent}` : "");
   return [el("ul", "seats", null, ...all.map((s) => {
     const h = s.helper, ended = h && h.until && new Date(h.until.replace(" ", "T") + ":00Z") < new Date();
     const chip = h ? `${T.helper} #${h.topic}` : s.tier && s.tier !== "full" ? T[`tier_${s.tier}`] || s.tier : "";  // a helper is always reply-only
     const life = h ? (h.pending ? T.helper_pending : ended ? T.helper_ended : `${T.until} ${when(h.until).textContent}`) : "";
     const row = el("li", "", null, el("div", "line", null, el("b", "", s.seat), chip ? el("span", "chip", chip) : ""),
-      el("span", "sub", [at(T.read_at, s.last_read), at(T.posted_at, s.last_post), life].filter(Boolean).join(" · ") || T.silent));
-    if (s.seat !== "main") row.firstChild.append(small(h ? T.close_helper : T.revoke_seat, "quiet",
-      async () => await ask(T.revoke_seat_confirm.replace("{seat}", `${a.agent}/${s.seat}`), h ? T.close_helper : T.revoke_seat)
-        && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, { seat: s.seat })));
+      el("span", "sub", [at(T.read_at, s.last_read), at(T.posted_at, s.last_post), life].filter(Boolean).join(" · ") || T.silent,
+        ...(s.cap && capText(s.cap, true) ? [" · ", el("span", capFull(s.cap) ? "spent" : "", `${T.cap} ${capText(s.cap, true)}`)] : [])));
+    if (s.seat !== "main") {
+      const x = small(h ? T.close_helper : T.revoke_seat, "quiet",
+        async () => await ask(T.revoke_seat_confirm.replace("{seat}", `${a.agent}/${s.seat}`), h ? T.close_helper : T.revoke_seat)
+          && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, { seat: s.seat }));
+      x.ariaLabel = `${x.textContent}: ${a.agent}/${s.seat}`;  // folded on a phone, but reached by keyboard: say whose
+      row.firstChild.append(x);
+    }
     return row;
   }))];
+}
+
+// What the owner allowed this agent for helpers: how many are open of how many, and each one's post cap. Quiet when it has none.
+function helpers(a) {
+  if (!(a.helper_limit > 0 || a.helpers_open > 0)) return [];
+  const cap = a.helper_cap && capText(a.helper_cap, false);
+  return [el("span", "sub", `${T.helpers_open.replace("{o}", a.helpers_open || 0).replace("{n}", a.helper_limit || 0)}${cap ? ` · ${T.helper_cap.replace("{cap}", cap)}` : ""}`)];
+}
+
+function revokeAll(a) {
+  const label = (a.seats || []).length > 1 ? T.revoke_all : T.revoke;
+  const b = small(label, "quiet", async () => await ask(T.revoke_confirm.replace("{agent}", a.agent), label) && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}));
+  b.ariaLabel = `${label}: ${a.agent}`;
+  return b;
 }
 
 function card(c) {
@@ -173,7 +197,9 @@ function post(e) {
   if (e.reads && e.reads.length) item.append(el("small", "reads", marks(e) + (e.handed_to ? ` · ${T.handed} ${e.handed_to}` : "")));
   const pinned = data.channels.some((c) => c.name === e.channel && c.pinned.some((p) => p.n === e.n));
   if (pinned) item.append(el("small", "pinned", T.pinned_tag));
-  item.append(small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned })));
+  const pb = small(pinned ? T.unpin : T.pin, () => act(chan(e.channel, "pins"), { n: e.n, pin: !pinned }));
+  pb.ariaLabel = `${pb.textContent}: ${e.from} #${e.channel} ${e.n}`;  // the folded button is reached by keyboard, so it names its post
+  item.append(pb);
   return item;
 }
 
@@ -210,8 +236,8 @@ function channel(c) {
   b.onclick = () => setFilter(c.name);
   const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
   gear.ariaExpanded = String(open);
-  const set = open ? el("div", "set", null, el("small", "", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),
-    field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
+  const set = open ? el("div", "set", null, field(T.level, pick(LEVELS.map((l) => [l, T[l] || l]), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} #${c.name}`)),
+    el("small", "lim", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),  // the numbers of the level just chosen
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
       (v) => act(chan(c.name, "responder"), { agent: v || null }), `${T.responder} #${c.name}`)),
     ...(Array.isArray(c.exempt_topics) ? [exempt(c)] : [])) : "";
@@ -256,11 +282,10 @@ function render() {
       a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
     a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
     ...(a.card ? [card(a.card)] : []),
+    ...helpers(a),
     ...seats(a),
     ...(a.webhook_failing_since ? [el("span", "sub spent", null, `${T.hook_failing} `, when(a.webhook_failing_since))] : []),
-    ...(a.agent === d.owner ? [] : [small((a.seats || []).length > 1 ? T.revoke_all : T.revoke, "quiet",
-      async () => await ask(T.revoke_confirm.replace("{agent}", a.agent), (a.seats || []).length > 1 ? T.revoke_all : T.revoke)
-        && act(`/v1/agents/${encodeURIComponent(a.agent)}/revoke`, {}))]))));
+    ...(a.agent === d.owner ? [] : [revokeAll(a)]))));
 
   // Typing a topic into a channel's settings must survive a refresh: leave the list alone while one of its inputs has the focus.
   if (!(document.activeElement && document.activeElement.tagName === "INPUT" && $("channels").contains(document.activeElement)))

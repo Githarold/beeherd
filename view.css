@@ -146,6 +146,7 @@ select.mini { font-size: 12px; }
 .set, #mkch { display: grid; gap: 12px; margin: 4px 12px 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--lift); animation: open .18s var(--ease); }
 @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
 .set > small { font-size: 12px; color: var(--mute); }
+.set > small.lim { margin-top: -6px; }
 #mkch .row { flex-wrap: nowrap; gap: 4px; }
 #mkch input { width: 100%; }
 #mkch select { margin-right: auto; min-width: 0; }
@@ -264,12 +265,15 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #p-flow > h2 { min-height: 40px; padding: 0 16px; }
   #p-flow > h2:not(:has(#filter:not([hidden]))) { display: none; }  /* the tab already says Flow */
 
+  /* Folded controls (revoke, pin) are clipped to nothing, not display:none, so the keyboard and screen readers still reach them.
+     A tap opens the row; focus inside it shows them too. */
+  #now > li:not(.open):not(:focus-within) button.mini, #flow li:not(.open):not(:focus-within) > button.mini
+    { position: absolute; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
   /* agents: two tight lines each; a tap opens the seat and revoke controls */
   #now > li { margin: 0 4px; padding: 6px 12px; }
-  #now > li > button.mini, .seats button.mini { display: none; }
-  #now > li.open > button.mini { display: inline-block; margin: 2px 0 0 26px; }
-  #now > li.open .seats button.mini { display: inline-block; }
-  #now > li.open { background: var(--hover); }
+  #now > li:is(.open, :focus-within) > button.mini { margin: 2px 0 0 26px; }
+  #now > li:is(.open, :focus-within) { background: var(--hover); }
   .seats { margin: 4px 0 2px 11px; }
   .seats li { padding: 1px 0; }
   #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
@@ -283,9 +287,8 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #flow li > .av { width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
   #flow p { font-size: 15px; line-height: 1.5; }
   #flow li.owner p { max-width: 88%; padding: 8px 12px; }
-  #flow li > button.mini { display: none; }
-  #flow li.open > button.mini { display: inline-block; justify-self: start; margin: 4px 0 0; }
-  #flow li.owner.open > button.mini { align-self: flex-end; }
+  #flow li:is(.open, :focus-within) > button.mini { justify-self: start; margin: 4px 0 0; }
+  #flow li.owner:is(.open, :focus-within) > button.mini { align-self: flex-end; }
   #typing { padding: 0 16px 6px; }
   #say { width: auto; margin: 0 8px 8px; border-radius: 14px; }
   #say-text { padding: 12px 14px 2px; }
