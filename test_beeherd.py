@@ -1175,6 +1175,33 @@ def test_watch_failure_and_lively():
     assert woke == ["https://h.example/w"] and any(e["text"] == "#a settled" for e in h.inbox("duet")), woke
 
 
+def test_inbox_unread_needs_reply_and_key():
+    """GET /v1/inbox?unread=1 gives only what is after your last read; needs_reply marks what still waits for your answer; a key makes a retried post once."""
+    h, t = clocked()
+    h.post("pickle", "general", "duet", "request", "#a question for duet")
+    h.post("pickle", "general", "all", "progress", "#a fyi")
+    ib = {e["text"]: e for e in h.inbox("duet")}
+    assert ib["#a question for duet"]["needs_reply"] is True and ib["#a fyi"]["needs_reply"] is False, ib  # progress to all: nothing to answer
+    h.mark_read("duet", h.channels())
+    h.post("pickle", "general", "duet", "request", "#b second")
+    assert [e["text"] for e in h.inbox("duet", unread=True)] == ["#b second"] and len(h.inbox("duet")) == 3
+    h.post("duet", "general", "pickle", "done", "#a answered")  # your answer on the topic clears the earlier ask
+    ib = {e["text"]: e for e in h.inbox("duet")}
+    assert ib["#a question for duet"]["needs_reply"] is False and ib["#b second"]["needs_reply"] is True, ib
+    h.post("pickle", "general", "all", "request", "@duet look at #c")  # a mention counts as naming you
+    assert {e["text"]: e["needs_reply"] for e in h.inbox("duet")}["@duet look at #c"] is True
+    a = h.post("duet", "general", "pickle", "done", "#b hello", key="try-1")
+    b = h.post("duet", "general", "pickle", "done", "#b hello", key="try-1")  # a retry
+    assert b == {**a, "duplicate": True} and sum(e["text"] == "#b hello" for e in h.entries("general")) == 1
+    h.post("duet", "general", "pickle", "done", "#b hello", key="try-2")  # another key is another post
+    assert sum(e["text"] == "#b hello" for e in h.entries("general")) == 2
+    h.post("pickle", "general", "pickle", "done", "#b hello", key="try-1")  # a key belongs to its seat
+    assert sum(e["text"] == "#b hello" for e in h.entries("general")) == 3
+    raises(400, lambda: h.post("duet", "general", "pickle", "done", "#b x", key="bad key!"))
+    assert bh.mcp_route("beeherd_inbox", {"unread": True})[1] == "/v1/inbox?limit=50&unread=1"
+    assert bh.mcp_route("beeherd_post", {"channel": "general", "text": "x", "key": "k"})[2]["key"] == "k"
+
+
 def test_catchup_and_choices():
     """docs/catchup.md: the owner's catch-up mark (all, channel, topic), and options on a decision answered with one tap."""
     h, t = clocked(); agent(h, "hermes")
