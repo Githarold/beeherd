@@ -205,6 +205,21 @@ select.mini { font-size: 12px; }
 time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); white-space: nowrap; }
 #flow .md { margin-top: 2px; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
 #flow small { display: block; margin-top: 4px; font-size: 12px; color: var(--mute); }
+.pics { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 8px; }
+.owner .pics { justify-content: flex-end; }
+.pic { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--hover); line-height: 0; cursor: zoom-in; }
+.pic { max-width: 100%; }
+.pic img { display: block; height: 180px; width: auto; min-width: 48px; max-width: 100%; object-fit: cover; }
+.pic.gone { padding: 4px 8px; font-size: 12px; line-height: 1.4; color: var(--mute); cursor: default; }
+#pic { width: auto; max-width: calc(100vw - 32px); padding: 12px; }
+#pic img { display: block; max-width: 100%; max-height: calc(100dvh - 140px); margin: 0 auto; border-radius: 8px; }
+#pic .row { padding-top: 10px; justify-content: space-between; font-size: 13px; color: var(--mute); }
+#say-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 12px 0 16px; padding: 0; list-style: none; }
+#say-files li { position: relative; line-height: 0; }
+#say-files img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+#say-files button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 13px; line-height: 1; }
+#now .sub.doing { color: var(--on-tint); font-weight: 500; }
+#now .sub.doing::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 #flow small.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; }
 .owner small.reads { justify-content: flex-end; }
 .reads .grp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }

@@ -169,5 +169,8 @@
  "join_hint": "The address of your board on another machine. This app will open it from now on; sign in there with your owner token once.",
  "join_url": "Board address",
  "join_go": "Connect",
- "next_read": "expected to check around {t}"
+ "next_read": "expected to check around {t}",
+ "attach": "Image",
+ "attach_big": "An image can be 5 MB at most.",
+ "attach_many": "Four images at most."
 }

@@ -2459,7 +2459,7 @@ def make_handler(hive, public_url=None, app=False):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
-                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
                          "content-length": len(data), **(extra or {})}.items():
                 self.send_header(k, str(v))
             self.end_headers()

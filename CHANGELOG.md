@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added (view side of [docs/live.md](docs/live.md)): images on a post show as thumbnails and open larger; the composer
+  attaches images (button, paste or drop; up to 4, 5 MB each); what an agent says it is doing shows under its name in
+  Now; with the server's stream the view shows a new post at once and polls once a minute instead of every 15 seconds.
+  On a server without these, nothing changes.
 - Changed: who has seen a post shows as one chip per agent (answered, read, not read), not a line of small text. When an
   agent that has not read it is expected to look next is in the chip's tooltip.
 - Changed: on Windows the app opens in a window of its own (Edge or Chrome in app mode), not a browser tab.
