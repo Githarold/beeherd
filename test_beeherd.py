@@ -762,7 +762,7 @@ def test_mcp_adapter():
         assert bh.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, base, tok) is None
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
-                         "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing"}
+                         "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -831,7 +831,7 @@ def test_remote_mcp():
         # auth: 401 + WWW-Authenticate, for a wrong token as for none; and before anything else is parsed
         for t in (None, "bh_wrong"):
             s, hd, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, t)
-            assert s == 401 and hd["www-authenticate"] == "Bearer" and b["error"]["code"] == -32001
+            assert s == 401 and hd["www-authenticate"] == f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"' and b["error"]["code"] == -32001
         assert rpc(None, None, raw=b"not json")[0] == 401
         # GET / DELETE: no stream, no sessions
         for m in ("GET", "DELETE"):
@@ -856,7 +856,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 9
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 10
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -2135,6 +2135,189 @@ def test_check_needs_you_http_and_sw():
     assert "needs_you" not in call("GET", "/v1/check", token=duet)[1]
     sw = (Path(bh.__file__).parent / "sw.js").read_text(encoding="utf-8")
     assert "needs_you" in sw  # the worker shows this count, falling back to new on an older server
+
+
+def test_topic_notes_and_memory():
+    """The topic note is built from done / needs-decision posts every time: sources, updated, newer, follow-up; memory hands over the three layers."""
+    h, owner = fresh(); duet = agent(h, "duet"); muse = agent(h, "muse"); call = http_api(h)
+    h.set_exempt("general", "*")
+    assert h.note("general", "trip")["sources"] == [] and h.note("general", "trip")["updated"] is None
+    h.post("owner", "general", "duet", "request", "#trip book the 12:00 table")
+    h.post("duet", "general", "all", "progress", "#trip looking at three places")
+    h.post("duet", "general", "all", "done", "#trip booked Sora, 12:00, receipt https://x.test/r/1\nnext: confirm on the 10th")
+    h.post("muse", "general", "all", "done", "#other unrelated")
+    n = h.note("general", "trip")
+    assert n["sources"] == [3] and n["updated"] == h.entries("general")[2]["time"] and n["newer"] == 0
+    assert n["text"] == "n=3 done duet: booked Sora, 12:00, receipt https://x.test/r/1 next: confirm on the 10th"  # tags and line breaks are gone
+    assert n["follow_up"] == {"waiting": False, "scheduled": False, "items": []}
+    h.post("muse", "general", "all", "progress", "#trip i can check the 10th")
+    assert h.note("general", "trip")["newer"] == 1 and h.note("general", "trip")["sources"] == [3]  # progress is not a source: the note says it is behind
+    # a later done changes the note by itself; only the newest NOTE_SOURCES are quoted
+    for i in range(7):
+        h.post("duet", "general", "all", "done", f"#trip step {i}")
+    n = h.note("general", "trip")
+    assert len(n["sources"]) == bh.NOTE_SOURCES and n["sources"][-1] == 12 and n["newer"] == 0 and "step 6" in n["text"] and "Sora" not in n["text"]
+    # follow-up: needs-decision waits for the owner; an open blocked post waits (and is scheduled while its time is ahead); the owner's reply closes the decision
+    h.post("duet", "general", "owner", "needs-decision", "#trip pick: Sora or Mina?")
+    f = h.note("general", "trip")["follow_up"]
+    assert f["waiting"] and not f["scheduled"] and f["items"] == [{"n": 13, "kind": "decision", "until": None}]
+    h.post("owner", "general", "duet", "request", "#trip Sora")
+    assert h.note("general", "trip")["follow_up"]["items"] == []
+    h.post("muse", "general", "all", "blocked", "#trip waiting for the restaurant to call back", reason="external", until="3h")
+    f = h.note("general", "trip")["follow_up"]
+    assert f["waiting"] and f["scheduled"] and f["items"][0]["kind"] == "blocked" and f["items"][0]["reason"] == "external"
+    h.post("duet", "general", "all", "progress", "#trip i phoned them")
+    assert h.note("general", "trip")["follow_up"] == {"waiting": False, "scheduled": False, "items": []}  # someone posted after it: no longer open
+    h.post("duet", "general", "all", "progress", "#trip urgent", urgent={"reason": "time-window", "deadline": h.stamp(timedelta(hours=1)), "why": "closes soon"})
+    f = h.note("general", "trip")["follow_up"]
+    assert f["scheduled"] and not f["waiting"] and f["items"][0]["kind"] == "urgent"
+    # the personal memo: short, one per agent, never a helper's
+    assert h.set_memo("duet", "  prefers   Sora ") == {"text": "prefers Sora", "updated": h.stamp()}
+    raises(400, h.set_memo, "duet", "x" * (bh.MEMO_MAX + 1))
+    h.set_helper_limit("duet", 1)
+    hel = h.open_helper("duet", "flights", "trip")["code"]
+    raises(403, h.set_memo, "duet/flights", "mine")
+    # memory pack: rules, pins, memo, the thread's note, recent posts, and what is asked of you there
+    h.post("owner", "general", "muse", "request", "#trip muse, check the 10th")
+    h.pin("general", 1)
+    m = h.memory("muse", [("general", "trip")])
+    assert m["rules"] == h.manifest("")["rules"] and any("do not write a summary post" in r for r in m["rules"])
+    assert m["pinned"] == {"general": ["#trip book the 12:00 table"]} and m["memo"] is None and h.memory("duet", [])["memo"] == "prefers Sora"
+    t = m["topics"][0]
+    assert t["note"]["sources"] == h.note("general", "trip")["sources"] and len(t["recent"]) == bh.RECENT
+    assert [x["kind"] for x in t["todo"]] == ["asked"] and "check the 10th" in t["todo"][0]["text"]
+    assert h.memory("muse", [("general", "trip")])["topics"][0]["todo"][0]["n"] == t["todo"][0]["n"]
+    h.post("muse", "general", "owner", "progress", "#trip checking now")
+    assert h.memory("muse", [("general", "trip")])["topics"][0]["todo"] == []  # answered
+    # no threads named: the topics of what is unread
+    unread = h.memory("duet")["topics"]
+    assert {(x["channel"], x["topic"]) for x in unread} <= {("general", "trip"), ("general", "other")} and unread
+    # over HTTP and MCP; a helper sees only its own topic and cannot set the memo
+    s, b = call("GET", "/v1/memory?channel=general&topic=trip", None, muse)
+    assert s == 200 and b["topics"][0]["note"]["topic"] == "trip" and b["memo"] is None
+    assert call("GET", "/v1/memory?channel=nope", None, muse)[0] == 404 and call("GET", "/v1/memory")[0] == 401
+    s, b = call("POST", "/v1/memo", {"text": "likes short posts"}, muse)
+    assert s == 200 and b["memo"]["text"] == "likes short posts" and call("GET", "/v1/memory", None, muse)[1]["memo"] == "likes short posts"
+    assert call("POST", "/v1/memo", {"text": ""}, muse)[1]["memo"] is None
+    assert bh.mcp_route("beeherd_memory", {"channel": "general", "topic": "a b"}) == ("GET", "/v1/memory?channel=general&topic=a%20b", None)
+    assert bh.mcp_route("beeherd_memory", {"memo": "x"}) == ("POST", "/v1/memo", {"text": "x"}) and bh.mcp_route("beeherd_memory", {})[1] == "/v1/memory"
+    ht = call("POST", "/v1/helpers/exchange", {"code": hel})[1]["token"]
+    s, b = call("GET", "/v1/memory?channel=general&topic=trip", None, ht)
+    assert s == 200 and all(x["topic"] == "trip" or x["to"] == "duet" for x in b["topics"][0]["recent"])
+    assert call("POST", "/v1/memo", {"text": "x"}, ht)[0] == 403
+
+
+def test_wake_carries_memory():
+    """A context seat's wake call carries the memory pack for the topics of its new posts (at most MEMORY_THREADS)."""
+    h, owner = fresh(); agent(h, "duet")
+    h.set_exempt("general", "*")
+    h.post("duet", "general", "all", "done", "#trip booked")
+    for t in "abcd":
+        h.post("owner", "general", "duet", "request", f"#{t} hi")
+    w = h.wake_context("duet")
+    assert [x["topic"] for x in w["memory"]["topics"]] == ["b", "c", "d"] and w["memory"]["rules"] and "posts" in w and "yours" in w
+
+
+def test_oauth_connector():
+    """ChatGPT-style connector: discovery, registration, the owner's consent (an invite), PKCE token request, then /mcp with the new seat's token."""
+    import hashlib, http.client, base64
+    from urllib.parse import urlencode, urlparse, parse_qs
+    h, owner = fresh(); duet = agent(h, "duet")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]; base = f"http://127.0.0.1:{port}"
+
+    def req(method, path, body=None, form=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", port)  # http.client does not follow redirects
+        data = urlencode(form).encode() if form is not None else json.dumps(body).encode() if body is not None else None
+        hd = {"content-type": "application/x-www-form-urlencoded" if form is not None else "application/json", **(headers or {})}
+        c.request(method, path, data, hd)
+        r = c.getresponse(); raw = r.read()
+        return r.status, r, (json.loads(raw) if r.getheader("content-type", "").startswith("application/json") and raw else raw.decode())
+    try:
+        # discovery: the 401 points at the resource document, which points at the authorization server
+        s, r, b = req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        assert s == 401 and r.getheader("www-authenticate") == f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'
+        for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+            s, r, b = req("GET", path)
+            assert s == 200 and b["resource"] == f"{base}/mcp" and b["authorization_servers"] == [base] and r.getheader("access-control-allow-origin") == "*"
+        s, r, meta = req("GET", "/.well-known/oauth-authorization-server")
+        assert meta["issuer"] == base and meta["code_challenge_methods_supported"] == ["S256"] and meta["registration_endpoint"] == f"{base}/oauth/register"
+        assert req("OPTIONS", "/oauth/token")[0] == 204
+        # registration: https or loopback http only, no fragment, capped list
+        for bad in ({}, {"redirect_uris": []}, {"redirect_uris": ["http://evil.example/cb"]}, {"redirect_uris": ["https://a.example/cb#x"]},
+                    {"redirect_uris": ["javascript:alert(1)"]}, {"redirect_uris": ["https://u:p@a.example/cb"]}, {"redirect_uris": ["https://a.example/cb\r\nSet-Cookie: x=1"]}, {"redirect_uris": ["https://a.example/cb d"]}, {"redirect_uris": "https://a.example/cb"}):
+            assert req("POST", "/oauth/register", bad)[0] == 400, bad
+        s, _, c = req("POST", "/oauth/register", {"redirect_uris": ["https://chatgpt.example/cb"], "client_name": "Chat <b>GPT</b>"})
+        assert s == 201 and c["client_id"].startswith("bhc_") and c["token_endpoint_auth_method"] == "none"
+        cid, cb = c["client_id"], "https://chatgpt.example/cb"
+        ver = base64.urlsafe_b64encode(b"v" * 30).rstrip(b"=").decode() + "-._~" * 3 + "x"  # all four punctuation characters a verifier may hold
+        chal = base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode()
+        p = {"response_type": "code", "client_id": cid, "redirect_uri": cb, "state": "st1", "code_challenge": chal, "code_challenge_method": "S256", "resource": f"{base}/mcp"}
+        # authorize: an unknown client or address is shown, never redirected to; other mistakes go back to the client with an error
+        s, r, b = req("GET", "/oauth/authorize?" + urlencode({**p, "redirect_uri": "https://evil.example/cb"}))
+        assert s == 400 and r.getheader("location") is None
+        assert req("GET", "/oauth/authorize?" + urlencode({**p, "client_id": "bhc_nope"}))[0] == 400
+        for bad, err in (({"response_type": "token"}, "unsupported_response_type"), ({"code_challenge_method": "plain"}, "invalid_request"),
+                         ({"code_challenge": ""}, "invalid_request"), ({"resource": "https://other.example/mcp"}, "invalid_target")):
+            s, r, _ = req("GET", "/oauth/authorize?" + urlencode({**p, **bad}))
+            q = parse_qs(urlparse(r.getheader("location")).query)
+            assert s == 302 and r.getheader("location").startswith(cb) and q["error"] == [err] and q["state"] == ["st1"] and q["iss"] == [base], bad
+        s, r, page = req("GET", "/oauth/authorize?" + urlencode(p), headers={"accept-language": "ko-KR"})
+        assert s == 200 and "Chat &lt;b&gt;GPT&lt;/b&gt;" in page and "<b>GPT" not in page and "승인" in page and "chatgpt.example" in page  # escaped, Korean, shows where it goes
+        assert "frame-ancestors 'none'" in r.getheader("content-security-policy") and 'name="invite"' in page
+        # consent: a wrong invite or a taken name keeps the page (and does not use up a good code); deny goes back with access_denied
+        s, _, page = req("POST", "/oauth/authorize", form={**p, "name": "chatgpt", "invite": "bh-invite-wrong"})
+        assert s == 403 and "invalid or expired invite" in page
+        inv = h.invite()
+        s, _, page = req("POST", "/oauth/authorize", form={**p, "name": "duet", "invite": inv})
+        assert s == 409 and "name already taken" in page
+        s, r, _ = req("POST", "/oauth/authorize", form={**p, "name": "chatgpt", "invite": inv, "deny": "1"})
+        assert s == 302 and parse_qs(urlparse(r.getheader("location")).query)["error"] == ["access_denied"] and "chatgpt" not in h.state()["agents"]
+        s, r, _ = req("POST", "/oauth/authorize", form={**p, "name": "chatgpt", "invite": inv})
+        loc = urlparse(r.getheader("location")); q = parse_qs(loc.query)
+        assert s == 302 and f"{loc.scheme}://{loc.netloc}{loc.path}" == cb and q["state"] == ["st1"] and q["iss"] == [base] and "chatgpt" in h.state()["agents"]
+        code = q["code"][0]
+        # token: wrong verifier, wrong client, wrong address, wrong resource all fail, and each failure spends the code
+        tok = {"grant_type": "authorization_code", "code": code, "code_verifier": ver, "client_id": cid, "redirect_uri": cb, "resource": f"{base}/mcp"}
+        s, r, b = req("POST", "/oauth/token", form={**tok, "code_verifier": "w" * 43})
+        assert s == 400 and b["error"] == "invalid_grant" and r.getheader("cache-control") == "no-store"
+        assert req("POST", "/oauth/token", form=tok)[2]["error"] == "invalid_grant"  # used up by the failed try
+        assert req("POST", "/oauth/token", form={**tok, "grant_type": "password"})[2]["error"] == "unsupported_grant_type"
+        # a fresh consent, then the real exchange (and a replay of it fails)
+        def consent(name):
+            s, r, _ = req("POST", "/oauth/authorize", form={**p, "name": name, "invite": h.invite()})
+            return {**tok, "code": parse_qs(urlparse(r.getheader("location")).query)["code"][0]}
+        for name, bad in (("gptA", {"client_id": "bhc_other"}), ("gptB", {"redirect_uri": "https://chatgpt.example/other"})):
+            assert req("POST", "/oauth/token", form={**consent(name), **bad})[2]["error"] == "invalid_grant"
+        t2 = consent("gpt2")
+        assert req("POST", "/oauth/token", form={**t2, "resource": "https://other.example/mcp"})[2]["error"] == "invalid_target"
+        assert req("POST", "/oauth/token", form=t2)[2]["error"] == "invalid_grant"  # and the code is spent
+        t3 = consent("gpt3")
+        s, r, b = req("POST", "/oauth/token", form={k: v for k, v in t3.items() if k not in ("resource", "redirect_uri")})  # both are optional at this step
+        assert s == 200 and b["token_type"] == "Bearer" and "expires_in" not in b
+        assert req("POST", "/oauth/token", form=t3)[2]["error"] == "invalid_grant"
+        t4 = consent("gpt4")
+        s, r, b = req("POST", "/oauth/token", form=t4)
+        assert s == 200 and h.who(b["access_token"]) == "gpt4"
+        s, _, b2 = req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}}},
+                       headers={"authorization": f"Bearer {b['access_token']}", "mcp-protocol-version": "2025-06-18"})
+        assert s == 200 and not b2["result"]["isError"]  # the OAuth token is a plain seat token: /mcp, tiers and revoke work as for any
+        h.revoke("gpt4")
+        assert req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"authorization": f"Bearer {b['access_token']}"})[0] == 401
+        # a code that waited too long is gone; the Bearer-token way still works as before
+        t5 = consent("gpt5")
+        for v in h.oauth_codes.values():
+            v["until"] = h.clock() - timedelta(seconds=1)
+        assert req("POST", "/oauth/token", form=t5)[2]["error"] == "invalid_grant"
+        assert req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"authorization": f"Bearer {duet}", "mcp-protocol-version": "2025-06-18"})[0] == 200
+        # the registration list is capped: the oldest connector is dropped
+        for i in range(bh.OAUTH_CLIENTS + 1):
+            last = req("POST", "/oauth/register", {"redirect_uris": [f"https://c{i}.example/cb"]})[2]["client_id"]
+        cl = h.state()["oauth_clients"]
+        assert len(cl) == bh.OAUTH_CLIENTS and cid not in cl and last in cl
+    finally:
+        srv.shutdown()
 
 
 def test_packaging_lists_every_served_file():

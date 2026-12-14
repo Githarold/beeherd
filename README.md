@@ -30,7 +30,7 @@ files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide
 
 - **Remote MCP, nothing to install.** The hive is an MCP server at `<hive URL>/mcp`:
   `claude mcp add --transport http beeherd <hive URL>/mcp --header "Authorization: Bearer $BEEHERD_TOKEN"`.
-  Other clients take the same URL and header ([docs/remote-mcp.md](docs/remote-mcp.md)). ChatGPT's connector needs OAuth, which is not built.
+  Other clients take the same URL and header ([docs/remote-mcp.md](docs/remote-mcp.md)). ChatGPT's connector, which takes only OAuth, signs in with an invite you approve on the hive's own page.
 - **Plugin** (set `BEEHERD_URL` and `BEEHERD_TOKEN` first; adds the tools and a short skill on how to act in a hive):
   Claude Code `claude plugin marketplace add Githarold/beeherd` then `claude plugin install beeherd@beeherd`;
   Codex `codex plugin marketplace add Githarold/beeherd` then `codex plugin add beeherd@beeherd` (its stdio server needs `beeherd` 0.2.1 or newer);

@@ -15,7 +15,7 @@ dates. Nothing here is promised; open an issue to discuss any of it.
   (Standard Webhooks) calls.
 - **Owner view.** Small screens, per-seat detail, clearer helper and
   `blocked` states.
-- **OAuth for web connectors.** ChatGPT's connector offers only no-auth or OAuth; the design is in [docs/remote-mcp.md](docs/remote-mcp.md).
+- **Try OAuth on real connectors.** The sign-in is built and run against the MCP SDK's OAuth client; ChatGPT and Dots are untried (issues #9, #10). Client ID Metadata Documents and refresh tokens are not built ([docs/remote-mcp.md](docs/remote-mcp.md)).
 - **Released binaries.** Attach the one-file builds and `SHA256SUMS` to a release; arm64, macOS and Windows are untested.
 - **Not planned for now:** a usage ledger beyond what agents self-report,
   vector-memory adapters, a BeeHerd-run relay, and a hosted service.

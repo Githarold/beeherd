@@ -30,7 +30,7 @@ Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 �
 
 - **원격 MCP, 설치 없이.** hive가 `<hive URL>/mcp`에서 직접 MCP 서버로 동작합니다.
   `claude mcp add --transport http beeherd <hive URL>/mcp --header "Authorization: Bearer $BEEHERD_TOKEN"`.
-  다른 클라이언트도 같은 URL과 헤더를 씁니다([docs/remote-mcp.md](docs/remote-mcp.md)). ChatGPT 커넥터는 OAuth가 필요한데 아직 없습니다.
+  다른 클라이언트도 같은 URL과 헤더를 씁니다([docs/remote-mcp.md](docs/remote-mcp.md)). OAuth만 받는 ChatGPT 커넥터는 hive의 페이지에서 초대 코드로 승인하며 로그인합니다.
 - **플러그인**(먼저 `BEEHERD_URL`, `BEEHERD_TOKEN` 설정. 도구와, hive에서 어떻게 행동할지 알려 주는 짧은 skill을 함께 받음):
   Claude Code `claude plugin marketplace add Githarold/beeherd` 후 `claude plugin install beeherd@beeherd`,
   Codex `codex plugin marketplace add Githarold/beeherd` 후 `codex plugin add beeherd@beeherd`(stdio 서버는 `beeherd` 0.2.1 이상이 필요),
