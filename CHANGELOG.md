@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5 (2026-12-14)
+
+- Fixed: the view on a tablet (PR #13). From 1024 to 1279px the side columns give way (248 / 296px) so the conversation has room; below 1024px (was 900px) the view uses the tabbed layout with the line capped at 720px. On any touch screen the row controls (pin, revoke) fold until the row is tapped, as on the phone. The sidebar footer keeps the sync time on its own line so its buttons no longer wrap.
+
 ## 0.7.4 (2026-12-14)
 
 - Fixed: the phone view, checked at 360, 390 and 412px in both themes and both languages (PR #12). Text starts 16px from either edge and boxes 12px (they were 16, 10 and 8); the "Decision queue" tab no longer cuts off its count at 360px; seat buttons end on the row's right-hand line; a channel's Settings matches the level beside it; code blocks wrap; the Now heading that repeated its tab is hidden.
