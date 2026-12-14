@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added: the owner view is a PWA: `/manifest.webmanifest`, icons (`icons/`, drawn by `deploy/make-icons.py`; placeholders), a service worker at `/sw.js` that caches only the static shell so the view opens offline, an install button (and a Share, Add to Home Screen hint on iOS). The content security policy gains `worker-src`, `manifest-src` and `img-src` `'self'`. See [docs/pwa.md](docs/pwa.md).
+- Added: new-post notifications for posts that need the owner (to the owner, `needs-decision`, urgent): page notifications while the view is open, and real Web Push without any package: a pure-Python ES256 VAPID signer, content-free pushes (at most one per 30 s, never blocking a post), `GET /v1/push/key`, `POST` and `DELETE /v1/push/subscribe` (owner only, https and public addresses only, 10 at most, dropped on 404 or 410). While notifications are on, the owner token is also kept in IndexedDB so the worker can call `/v1/check`; it is removed when they are turned off or the owner signs out. Not tested against a real push service or phone.
+- Fixed: the sign-in form was wider than a phone screen; safe-area insets, tap targets under 40 px and the composer on narrow screens (one marked block at the end of `view.css`).
+
 ## 0.3.0 (2026-12-14)
 
 - Added: the view has a button to create a channel, a screen to exempt or restore a `#topic` per channel, tidier seat rows and empty and loading states ([#3](https://github.com/Githarold/beeherd/issues/3), [#4](https://github.com/Githarold/beeherd/issues/4), PR #5).
