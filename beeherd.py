@@ -40,7 +40,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data; with no ./data, the hive `beeherd app` made, if there is one). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
-import base64, hashlib, hmac, html, http.client, ipaddress, json, os, platform, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, hmac, html, http.client, ipaddress, json, os, platform, plistlib, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -451,8 +451,7 @@ def apply_update(rel, home=None, exe=None):
         note_installed_version(rel["version"], exe)
     plist = exe.parent.parent / "Info.plist"
     if exe.parent.name == "MacOS" and plist.exists():  # BeeHerd.app: Finder's Get Info shows the new version too
-        try:
-            import plistlib
+        try:  # plistlib is imported at the top: after the swap a one-file binary cannot load modules from itself
             info = plistlib.loads(plist.read_bytes())
             info["CFBundleShortVersionString"] = info["CFBundleVersion"] = rel["version"]
             plist.write_bytes(plistlib.dumps(info))
