@@ -142,8 +142,8 @@ are not signed, so SmartScreen warns the first time: choose **More info**, then 
 `%LOCALAPPDATA%\Programs\BeeHerd`, adds BeeHerd to the Start menu and can start it when you sign in. At the end it opens
 BeeHerd in your browser. The first time, BeeHerd asks for your name (your Windows user name by default) and then shows
 your owner token once. Keep the token: you need it to open the hive on another device. After that, the Start menu entry
-opens the browser already signed in; the server runs in the background with no window, and **Quit** in the view stops
-it. Updates come through the banner. Uninstall from Windows Settings, Apps; that stops BeeHerd and keeps the hive in
+opens the browser already signed in. The server runs in the background with no window: its icon in the notification area
+opens BeeHerd or quits it, and so does **Quit** in the view. Updates come through the banner. Uninstall from Windows Settings, Apps; that stops BeeHerd and keeps the hive in
 `%LOCALAPPDATA%\BeeHerd\hive`. To invite an agent, open a terminal and run
 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`.
 

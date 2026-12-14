@@ -152,6 +152,20 @@ def test_app():
         srv.shutdown()
 
 
+def test_pe_subsystem():
+    """The installer sets BeeHerd.exe to the GUI subsystem (no console window), and an update keeps it so."""
+    d = Path(tempfile.mkdtemp())
+    pe = bytearray(512)
+    pe[:2], pe[60:64], pe[128:132] = b"MZ", (128).to_bytes(4, "little"), b"PE\0\0"
+    pe[128 + 92:128 + 94] = (3).to_bytes(2, "little")  # console
+    (d / "a.exe").write_bytes(pe)
+    assert bh.pe_subsystem(d / "a.exe") == 3
+    assert bh.pe_subsystem(d / "a.exe", 2) == 2 and bh.pe_subsystem(d / "a.exe") == 2
+    assert (d / "a.exe").read_bytes()[:220] == bytes(pe[:220])  # only those two bytes changed
+    (d / "sh").write_bytes(b"#!/bin/sh\necho hi\n")
+    assert bh.pe_subsystem(d / "sh") is None
+
+
 def test_update():
     """A newer release: the banner for each kind of install; a binary swaps itself only after the checksum and a test run."""
     import hashlib, os, stat
