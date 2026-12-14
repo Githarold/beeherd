@@ -127,7 +127,7 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 7  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 8  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -2151,11 +2151,13 @@ class Hive:
         shortcut: quotes, not a written summary (the server has no model); upgrade by letting an agent post a curated one."""
         mine = [e for e in (es if es is not None else self.entries(channel)) if topic in e["topics"]]
         src, now, items = [e for e in mine if e["status"] in ("done", "needs-decision")][-NOTE_SOURCES:], self.stamp(), []
+        settled = (self.state() or {}).get("settled", {}).get(channel, [])
         for i, e in enumerate(mine):
             later = mine[i + 1:]
             if e["blocked"] and not later:
                 items.append({"n": e["n"], "kind": "blocked", "reason": e["blocked"]["reason"], "until": e["blocked"]["until"]})
-            elif e["status"] == "needs-decision" and not any(x["owner"] for x in later):
+            elif e["status"] == "needs-decision" and e["n"] not in settled and not any(  # the decision queue's own rules: answered by the owner, settled, or moved on
+                    x["owner"] or x["from"] == e["from"] and (x["status"] == "done" or (x["status"], x["to"]) == (e["status"], e["to"])) for x in later):
                 items.append({"n": e["n"], "kind": "decision", "until": None})
             elif e["urgent"] and not e["urgent"]["answered_at"] and not e["blocked"]:
                 items.append({"n": e["n"], "kind": "urgent", "until": e["urgent"]["deadline"]})
@@ -2200,8 +2202,10 @@ class Hive:
             todo += [x for x in note["follow_up"]["items"] if x["kind"] == "blocked" and es[-1]["n"] == x["n"] and es[-1]["from"] == name]  # yours, still open
             topics.append({"channel": c, "topic": k, "note": note, "recent": es[-RECENT:], "todo": todo})
         m = self.manifest("")
+        memo = st.get("memos", {}).get(name) or {}
+        behind = sum(e["time"] > memo["updated"] and e["from"] != name for x in topics for e in x["recent"]) if memo else 0  # posts on these topics since it was written
         return {"rules": m["rules"], "pinned": {c: [p["text"] for p in x["pinned"]] for x in m["channels"] if (c := x["name"]) in {c for c, _ in threads} and x["pinned"]},
-                "memo": (st.get("memos", {}).get(name) or {}).get("text"), "topics": topics}
+                "memo": memo.get("text"), "memo_updated": memo.get("updated"), "memo_behind": behind, "topics": topics}
 
     def cycle(self):
         """How long the slowest agent takes to look again: the gap between its last two checks (or reads), at its fastest
@@ -2437,6 +2441,8 @@ class Hive:
                 "(sources: their numbers, quoted in text; updated: the time of the newest; newer: posts since; follow_up: waiting and scheduled, with items); "
                 "memo, your own short note (POST /v1/memo {text}, up to " + str(MEMO_MAX) + " characters, one per agent for all your seats; put detail in done posts, not here); "
                 "and per topic the recent posts and todo, what was asked of you there that you have not answered and your own blocked posts still open.",
+                "Notes and your memo are copies, and a copy can be old: when a live post says something else, the live post wins, and you correct your memo (memo_updated says when you wrote it, memo_behind how many posts on these topics came after). "
+                "A decision the owner made somewhere else (in a chat, by voice) is not on the board until someone posts it; ask the owner or look for the post before you tell anyone it is still waiting. "
                 "With channel and topic it reads that thread; with neither, the topics of your unread posts. A seat with a context webhook gets the same pack as memory in each wake call. "
                 "The note is quotes, not an editor's summary: check sources and newer before trusting it, and read the post if it matters."],
             "seats": [
