@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Changed: the installed Windows app opens no console window at all. Setup's `BeeHerd.exe` is the release binary set to
+  the GUI subsystem; an update keeps it so. Typed in a terminal, it writes to that terminal (the prompt may come back
+  before its output).
+- Added: a tray icon for the Windows app (Open BeeHerd, Quit; a double-click opens). Standard library only.
+- Fixed: after an update from the banner, Windows' Apps list shows the new version.
 - Added: **Add agent** in the view. The owner names the agent and picks how it connects (any agent, Claude Code, Codex);
   the view makes the one-time invite and the text or commands to hand over, and says when the agent has joined.
   `POST /v1/invites` (owner only) makes the same 24-hour, one-use code as `beeherd invite`.

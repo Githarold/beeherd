@@ -364,6 +364,37 @@ def update_info(rel, kind=None):
             **({} if can else {"command": update_command(kind, rel["tag"]) or f"download {rel['tag']} from GitHub Releases"})}
 
 
+def pe_subsystem(path, value=None):
+    """A Windows .exe's subsystem: 2 = GUI (no console window), 3 = console; None for anything else. With value, sets it.
+    The installer's BeeHerd.exe is the release binary set to GUI, so nothing flashes a console; it keeps that through updates."""
+    with open(path, "r+b" if value else "rb") as f:
+        head = f.read(4096)
+        if head[:2] != b"MZ" or len(head) < 64:
+            return None
+        at = int.from_bytes(head[60:64], "little") + 4 + 20 + 68  # PE header, COFF header, then Subsystem in the optional header
+        if head[at - 92:at - 88] != b"PE\0\0" or at + 2 > len(head):
+            return None
+        if value:
+            f.seek(at)
+            f.write(value.to_bytes(2, "little"))
+        return value or int.from_bytes(head[at:at + 2], "little")
+
+
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D5506B59-6690-4719-9C14-0CC65CD42989}_is1"  # deploy/windows/beeherd.iss AppId
+
+
+def note_installed_version(version, exe):
+    """After an update of the installed app, Windows' Apps list shows the new version too. Quiet when not installed by Setup."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            where = Path(winreg.QueryValueEx(k, "InstallLocation")[0])
+            if where.resolve() == Path(exe).resolve().parent:
+                winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
+    except (ImportError, OSError):
+        pass
+
+
 def apply_update(rel, home=None, exe=None):
     """Replace this one-file binary with the release's. Download, check it against SHA256SUMS, run it once, back up the
     hive, then swap; nothing changes when a step before the swap fails, and a failed swap leaves the old binary in place.
@@ -383,6 +414,8 @@ def apply_update(rel, home=None, exe=None):
     try:
         new.write_bytes(data)
         new.chmod(0o755)
+        if pe_subsystem(exe) == 2:  # the installed app: keep it free of a console window
+            pe_subsystem(new, 2)
         r = subprocess.run([str(new), "--version"], capture_output=True, text=True, timeout=120,
                            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
         if r.returncode or not r.stdout.startswith("beeherd "):
@@ -407,6 +440,8 @@ def apply_update(rel, home=None, exe=None):
             old.rename(exe)
         new.unlink(missing_ok=True)
         raise Err(500, f"could not replace {exe} ({e}); the old binary is still in place")
+    if os.name == "nt":
+        note_installed_version(rel["version"], exe)
     return backup
 
 
@@ -481,6 +516,94 @@ def login_code(home):
     return code
 
 
+def open_app(home, port):
+    """The browser on this machine's BeeHerd, signed in through a one-time link."""
+    url = f"http://127.0.0.1:{port}/#login={login_code(home)}"
+    print(f"BeeHerd is running. Open (works once, for {LOGIN_MINUTES} minutes): {url}\n(beeherd --help lists the other commands)", flush=True)
+    if os.environ.get("BEEHERD_NO_BROWSER") not in ("1", "true", "yes"):
+        import webbrowser
+        webbrowser.open(url)
+
+
+def tray(home, port, quit):
+    """Windows: the app's icon in the notification area (Open BeeHerd, Quit; a double-click opens). Standard library only
+    (ctypes); it runs its own message loop on a thread. Returns a function that removes the icon. The menu items arrive as
+    WM_COMMAND 1 and 2 on the window class "BeeHerdTray", which is also how deploy/test-app.py presses them."""
+    import ctypes
+    from ctypes import wintypes as W
+    u32, s32, k32 = ctypes.windll.user32, ctypes.windll.shell32, ctypes.windll.kernel32
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+
+    class WNDCLASSW(ctypes.Structure):
+        _fields_ = [("style", W.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", W.HINSTANCE), ("hIcon", W.HICON), ("hCursor", W.HANDLE), ("hbrBackground", W.HBRUSH),
+                    ("lpszMenuName", W.LPCWSTR), ("lpszClassName", W.LPCWSTR)]
+
+    class NOTIFYICONDATAW(ctypes.Structure):
+        _fields_ = [("cbSize", W.DWORD), ("hWnd", W.HWND), ("uID", W.UINT), ("uFlags", W.UINT), ("uCallbackMessage", W.UINT),
+                    ("hIcon", W.HICON), ("szTip", W.WCHAR * 128), ("dwState", W.DWORD), ("dwStateMask", W.DWORD),
+                    ("szInfo", W.WCHAR * 256), ("uVersion", W.UINT), ("szInfoTitle", W.WCHAR * 64), ("dwInfoFlags", W.DWORD),
+                    ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", W.HICON)]
+
+    u32.DefWindowProcW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    u32.DefWindowProcW.restype = LRESULT
+    u32.CreateWindowExW.restype = W.HWND
+    u32.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    W.HWND, W.HMENU, W.HINSTANCE, W.LPVOID]
+    u32.TrackPopupMenu.argtypes = [W.HMENU, W.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HWND, W.LPVOID]
+    u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    s32.ExtractIconW.restype = W.HICON
+    s32.ExtractIconW.argtypes = [W.HINSTANCE, W.LPCWSTR, W.UINT]
+    ko = k32.GetUserDefaultUILanguage() & 0x3FF == 0x12  # LANG_KOREAN
+    labels = ("BeeHerd 열기", "종료") if ko else ("Open BeeHerd", "Quit")
+    CB, WM_COMMAND, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x8001, 0x0111, 0x0203, 0x0205, 0x007B
+    nid, ready, keep = NOTIFYICONDATAW(), threading.Event(), {}
+
+    def proc(hwnd, msg, wp, lp):
+        if msg == CB and lp & 0xFFFF == WM_LBUTTONDBLCLK:
+            u32.PostMessageW(hwnd, WM_COMMAND, 1, 0)
+        elif msg == CB and lp & 0xFFFF in (WM_RBUTTONUP, WM_CONTEXTMENU):
+            menu, pt = u32.CreatePopupMenu(), W.POINT()
+            u32.AppendMenuW(menu, 0, 1, labels[0])
+            u32.AppendMenuW(menu, 0, 2, labels[1])
+            u32.GetCursorPos(ctypes.byref(pt))
+            u32.SetForegroundWindow(hwnd)  # or the menu does not close when the user clicks elsewhere
+            cmd = u32.TrackPopupMenu(menu, 0x0100 | 0x0002, pt.x, pt.y, 0, hwnd, None)  # TPM_RETURNCMD | TPM_RIGHTBUTTON
+            u32.DestroyMenu(menu)
+            if cmd:
+                u32.PostMessageW(hwnd, WM_COMMAND, cmd, 0)
+        elif msg == WM_COMMAND and wp in (1, 2):
+            try:
+                open_app(home, port) if wp == 1 else (s32.Shell_NotifyIconW(2, ctypes.byref(nid)), quit())  # NIM_DELETE
+            except Exception as e:  # a failed open must not take the icon down
+                print(f"tray: {e}", flush=True)
+            return 0
+        return u32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def loop():
+        keep["proc"] = WNDPROC(proc)  # held, or ctypes frees the callback under Windows
+        hinst = k32.GetModuleHandleW(None)
+        wc = WNDCLASSW(lpfnWndProc=keep["proc"], hInstance=hinst, lpszClassName="BeeHerdTray")
+        u32.RegisterClassW(ctypes.byref(wc))
+        hwnd = u32.CreateWindowExW(0, "BeeHerdTray", "BeeHerd", 0, 0, 0, 0, 0, None, None, hinst, None)
+        icon = s32.ExtractIconW(hinst, sys.executable, 0) if getattr(sys, "frozen", False) else None
+        nid.cbSize, nid.hWnd, nid.uID, nid.uFlags, nid.uCallbackMessage = ctypes.sizeof(nid), hwnd, 1, 0x1 | 0x2 | 0x4, CB
+        nid.hIcon = icon or u32.LoadIconW(None, ctypes.c_void_p(32512))  # IDI_APPLICATION when run from source
+        nid.szTip = f"BeeHerd {VERSION}"
+        keep["on"] = bool(s32.Shell_NotifyIconW(0, ctypes.byref(nid)))  # NIM_ADD
+        print(f"tray icon {'on' if keep['on'] else 'failed'}", flush=True)
+        ready.set()
+        msg = W.MSG()
+        while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            u32.TranslateMessage(ctypes.byref(msg))
+            u32.DispatchMessageW(ctypes.byref(msg))
+
+    threading.Thread(target=loop, daemon=True).start()
+    ready.wait(10)
+    return lambda: s32.Shell_NotifyIconW(2, ctypes.byref(nid))  # shortcut: no re-add after Explorer restarts; reopen BeeHerd to get it back
+
+
 def app(argv):
     """beeherd app [--background|--quit]: start this machine's BeeHerd if it is not running, then open it in the browser."""
     home = app_home()
@@ -517,11 +640,7 @@ def app(argv):
             raise Err(500, f"BeeHerd did not start; see {home / 'beeherd.log'}")
     if argv == ["--background"]:
         return print(f"BeeHerd is running on http://127.0.0.1:{port}")
-    url = f"http://127.0.0.1:{port}/#login={login_code(home)}"
-    print(f"BeeHerd is running. Open (works once, for {LOGIN_MINUTES} minutes): {url}\n(beeherd --help lists the other commands)")
-    if os.environ.get("BEEHERD_NO_BROWSER") not in ("1", "true", "yes"):
-        import webbrowser
-        webbrowser.open(url)
+    open_app(home, port)
 
 
 def mentions(text, agents):
@@ -2723,6 +2842,10 @@ def main(argv):
             pass
     if not argv and getattr(sys, "frozen", False):  # a double-click on the binary
         argv = ["app"]
+    if os.name == "nt" and sys.stdout is None:  # the installed BeeHerd.exe has no console: typed in a terminal, write there
+        import ctypes
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS; fails when started from the Start menu
+            sys.stdout = sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
     if argv == ["--version"]:
         return print(f"beeherd {VERSION}")
     if {"-h", "--help"} & set(argv):  # before any command: `init --help` must not create a hive named "--help"
@@ -2740,8 +2863,12 @@ def main(argv):
         try:
             return app(argv[1:])
         except Err as e:
-            if os.name == "nt" and not argv[1:]:  # started by a double-click: keep the window so the message can be read
-                input(f"error: {e}\nPress Enter to close. ")
+            if os.name == "nt" and not argv[1:]:  # started by a double-click or the Start menu: show the message
+                if sys.stderr is None:  # no console at all (the installed app)
+                    import ctypes
+                    ctypes.windll.user32.MessageBoxW(None, f"BeeHerd could not start: {e}", "BeeHerd", 0x10)
+                else:
+                    input(f"error: {e}\nPress Enter to close. ")
             sys.exit(f"error: {e}")
     # ./data as always; with none here but an app hive on this machine (`beeherd app`), the commands work on that one
     home = os.environ.get("BEEHERD_HOME") or ("data" if Path("data").exists() or not (app_home() / "state.json").exists() else app_home())
@@ -2829,8 +2956,14 @@ def main(argv):
                     if i == len(ports) - 1:
                         raise
             port, proc = srv.server_address[1], None
+            untray = None
             if o["app"]:
                 (hive.home / "app.json").write_text(json.dumps({"port": port, "pid": os.getpid(), "version": VERSION}), encoding="utf-8")
+                if os.name == "nt":
+                    try:
+                        untray = tray(hive.home, port, lambda: threading.Thread(target=srv.shutdown, daemon=True).start())
+                    except (OSError, AttributeError) as e:  # no icon is no reason to stop serving
+                        print(f"tray icon failed: {e}", flush=True)
             print(f"BeeHerd on http://{o['host']}:{port}  (join page: /join.txt)", flush=True)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the tunnel is stopped below
 
@@ -2875,6 +3008,8 @@ def main(argv):
             finally:
                 if proc and proc.poll() is None:
                     proc.terminate()
+                if untray:
+                    untray()
                 if o["app"] and not getattr(srv, "restart", False):
                     (hive.home / "app.json").unlink(missing_ok=True)
             if getattr(srv, "restart", False):  # POST /v1/update swapped the binary
