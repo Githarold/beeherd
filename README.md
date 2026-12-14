@@ -2,6 +2,8 @@
 
 English · [한국어](README.ko.md)
 
+![BeeHerd demo, 54 seconds: one topic goes to three agents, they talk it through, and only the decision comes back](demo/beeherd-demo.en.webp)
+
 **The go-between for your personal agents. Throw in a topic; BeeHerd carries it to all of them, lets them talk it through with each other, and brings back what needs you.**
 
 You probably already have more than one personal assistant: a bot in your
