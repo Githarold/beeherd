@@ -13,7 +13,7 @@
     const o = indexedDB.open("beeherd", 1);
     o.onupgradeneeded = () => o.result.createObjectStore("kv");
     o.onerror = () => no(o.error);
-    o.onsuccess = () => { const t = o.result.transaction("kv", mode), r = fn(t.objectStore("kv")); t.oncomplete = () => ok(r.result); t.onerror = () => no(t.error); };
+    o.onsuccess = () => { const t = o.result.transaction("kv", mode), r = fn(t.objectStore("kv")); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); };
   });
   const on = () => canNotify && localStorage.getItem("bh-notify") === "1" && Notification.permission === "granted";
   const token = () => sessionStorage.getItem("bh");
@@ -50,6 +50,7 @@
   async function enable() {
     if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") return paint();
     localStorage.setItem("bh-notify", "1");
+    paint();  // the page-only notifications work from here; push follows if the browser can
     await sync();
     pushed = await subscribe().catch((e) => (fail(e.status || 0, e.message, $("toast")), false));
     paint();

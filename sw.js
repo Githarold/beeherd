@@ -27,7 +27,7 @@ const kv = (mode, fn) => new Promise((ok, no) => {
   const o = indexedDB.open("beeherd", 1);
   o.onupgradeneeded = () => o.result.createObjectStore("kv");
   o.onerror = () => no(o.error);
-  o.onsuccess = () => { const t = o.result.transaction("kv", mode), r = fn(t.objectStore("kv")); t.oncomplete = () => ok(r.result); t.onerror = () => no(t.error); };
+  o.onsuccess = () => { const t = o.result.transaction("kv", mode), r = fn(t.objectStore("kv")); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); };
 });
 
 self.addEventListener("push", (e) => e.waitUntil((async () => {
