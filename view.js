@@ -264,10 +264,10 @@ function replying(e) {
 
 function reply(e) {
   $("say-channel").value = e.channel;
-  $("say-to").value = e.from;
+  setMode("mentions");
   replying(e);
-  // Same #topic as the question, or the server keeps it in the queue.
-  $("say-text").value = e.topic !== e.channel && !$("say-text").value ? `#${e.topic} ` : $("say-text").value;
+  // Same #topic as the question, or the server keeps it in the queue; @them makes it theirs.
+  if (!$("say-text").value) $("say-text").value = `${e.topic !== e.channel ? `#${e.topic} ` : ""}@${e.from} `;
   tab("flow");
   $("say-text").focus();
 }
@@ -278,7 +278,6 @@ function render() {
   const first = !$("say-channel").options.length;
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
-  options($("say-to"), [["all", T.everyone], ...d.agents.map((a) => [a, a])]);
   options($("mk-level"), levelOpts());
 
   $("now-count").textContent = d.now.length;
@@ -413,15 +412,81 @@ document.querySelectorAll(".lang").forEach((b) => b.addEventListener("click", as
   render();
   refresh();  // re-words the sync line
 }));
+// Composer: "#" offers topics, but only in the post's leading run of #topics, the only place the server reads them;
+// "@" offers agents anywhere. A mentioned agent is woken; "Mentions only" sends the post to the one agent it names.
+let sug = null, mode = "all";  // sug: {start, items, i} while the list is open
+const MENTION = /(?<![\w@])@([\w-]{1,24})/g;
+
+function setMode(m) {
+  mode = m;
+  for (const b of $("say-mode").children) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+}
+
+function knownTopics() {  // this channel's first, then the rest; newest first
+  const ch = $("say-channel").value, rank = new Map();
+  for (const e of [...data.flow].reverse()) for (const t of e.topics || [e.topic]) if (t !== e.channel && !rank.has(t)) rank.set(t, e.channel === ch ? 0 : 1);
+  for (const c of data.channels) for (const t of c.exempt_topics || []) if (!rank.has(t)) rank.set(t, c.name === ch ? 0 : 1);
+  return [...rank].sort((a, b) => a[1] - b[1]).map(([t]) => t);
+}
+
+function suggest() {
+  const inp = $("say-text"), before = inp.value.slice(0, inp.selectionStart), m = /(^|\s)([#@])([^\s#@]*)$/.exec(before);
+  sug = null;
+  if (m && data) {
+    const start = before.length - m[3].length - 1, q = m[3].toLowerCase(), had = new Set(before.slice(0, start).split(/\s+/));
+    const pool = m[2] === "@" ? data.agents : /^(#\S+\s+)*$/.test(before.slice(0, start)) ? knownTopics() : [];
+    const items = pool.filter((x) => x.toLowerCase().startsWith(q) && !had.has(m[2] + x)).slice(0, 8).map((x) => m[2] + x);
+    if (items.length) sug = { start, items, i: 0 };
+  }
+  drawSug();
+}
+
+function drawSug() {
+  const box = $("say-pick"), inp = $("say-text");
+  box.hidden = !sug;
+  inp.setAttribute("aria-expanded", String(!!sug));
+  box.replaceChildren(...(sug ? sug.items.map((x, i) => {
+    const li = el("li", "", x);
+    li.id = `pick-${i}`; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === sug.i));
+    li.addEventListener("mousedown", (ev) => { ev.preventDefault(); choose(i); });  // before the input loses focus
+    return li;
+  }) : []));
+  if (sug) inp.setAttribute("aria-activedescendant", `pick-${sug.i}`); else inp.removeAttribute("aria-activedescendant");
+}
+
+function choose(i) {
+  const inp = $("say-text"), v = inp.value, word = sug.items[i] + " ";
+  inp.value = v.slice(0, sug.start) + word + v.slice(inp.selectionStart).replace(/^\S*\s*/, "");
+  inp.setSelectionRange(sug.start + word.length, sug.start + word.length);
+  sug = null;
+  drawSug();
+}
+
+$("say-text").addEventListener("input", suggest);
+$("say-text").addEventListener("blur", () => { sug = null; drawSug(); });
+$("say-text").addEventListener("keydown", (e) => {
+  if (!sug) return;
+  const n = sug.items.length;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") sug.i = (sug.i + (e.key === "ArrowDown" ? 1 : n - 1)) % n, drawSug();
+  else if (e.key === "Enter" || e.key === "Tab") choose(sug.i);
+  else if (e.key === "Escape") sug = null, drawSug();
+  else return;
+  e.preventDefault();
+  e.stopPropagation();  // Esc here closes the list, not the reply
+});
+$("say-mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMode(b.dataset.mode); });
+
 $("say").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("say-text").value.trim();
   if (!text) return;
   $("msg").textContent = "";
+  const who = [...new Set([...text.matchAll(MENTION)].map((m) => m[1]).filter((a) => data.agents.includes(a)))];
+  if (mode === "mentions" && who.length !== 1) return ($("msg").textContent = who.length ? T.mention_one : T.mention_none);
   try {
     const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
       method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
-      body: JSON.stringify({ to: $("say-to").value, status: "request", text }) });
+      body: JSON.stringify({ to: mode === "mentions" ? who[0] : "all", status: "request", text }) });
     if (!r.ok) return fail(r.status, (await r.json()).error);
   } catch { return fail(0, T.offline); }
   $("say-text").value = "";

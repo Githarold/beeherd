@@ -356,6 +356,30 @@ def test_wake_on_post_and_check():
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
+def test_topics_and_mentions():
+    h, _ = fresh(); agent(h, "duet"); agent(h, "pickle"); agent(h, "hermes")
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w", "hermes": "https://h.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []
+    h.wake = lambda hooks: woke.append(sorted(u for u, _ in hooks))
+    h.post("owner", "general", "duet", "request", "#trip #budget @hermes look too, @duet @nobody")
+    e = h.entries("general")[0]
+    assert e["topic"] == "trip" and e["topics"] == ["trip", "budget"] and e["mentions"] == ["hermes", "duet"], e
+    assert woke[-1] == ["https://d.example/w", "https://h.example/w"], woke  # duet once, though addressed and mentioned
+    h.post("pickle", "general", "all", "progress", "agent to all mentioning @hermes wakes only hermes; mail@pickle is no mention")
+    assert woke[-1] == ["https://h.example/w"] and h.entries("general")[1]["topics"] == ["general"], woke
+    assert [x["n"] for x in h.inbox("hermes")] == [1, 2] and h.check("hermes")["new"] == 2  # mentioned in a post to duet
+    assert [x["n"] for x in h.inbox("pickle")] == []  # not to it, not naming it; to-all from itself
+    # yours: a model woken fresh sees what it already said on the threads in its inbox
+    h.post("hermes", "general", "all", "done", "#trip booked the hotel")
+    h.post("hermes", "general", "all", "done", "#other unrelated")
+    h.post("owner", "general", "hermes", "request", "#trip you did this already, right?")
+    posts = h.inbox("hermes")
+    assert [x["text"] for x in h.yours("hermes", posts)] == ["#trip booked the hotel"]
+    assert h.yours("hermes", [p for p in posts if p["topic"] == "general"]) == []
+
+
 def test_handoff_and_silence():
     h, t = clocked(); h.set_responder("work", "pickle")
     h.post("owner", "work", "all", "request", "#q who knows?")
@@ -811,6 +835,64 @@ def test_harness_side():
             os.environ.pop(k, None)
             if v is not None:
                 os.environ[k] = v
+
+
+def test_wake_modes():
+    """context webhooks carry posts and yours; a loopback webhook (owner CLI only) pokes `watch --listen`; --batch holds back all but NOW_KEYS."""
+    import os, socket, time
+    h, owner = fresh(); tok = agent(h, "duet"); agent(h, "pickle")
+    raises(400, h.set_webhook, "duet", "http://127.0.0.1:9/x")  # the API path: public https only
+    raises(400, h.set_webhook, "duet", "http://10.0.0.1:9/x", None, False, True)  # local means this machine
+    # context: the wake call carries the seat's unread posts and its own latest posts on those threads
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"], st["webhook_context"] = {"duet": "https://d.example/w"}, ["duet"]
+    (h.home / "state.json").write_text(json.dumps(st))
+    h.post("duet", "general", "all", "done", "#trip booked the hotel")
+    h.post("owner", "general", "duet", "request", "#trip did you book it?")
+    bodies = []
+    h.deliver = lambda url, body, **k: bodies.append(body) or 204
+    assert h.fire("https://d.example/w") and [e["n"] for e in bodies[0]["posts"]] == [2] and [e["n"] for e in bodies[0]["yours"]] == [1]
+    assert h.check("duet")["new"] == 1 and h.check("duet")["to_you"] == 1  # the wake call did not mark it read
+    h.set_webhook("duet", "", None); h.deliver = bh.post_webhook
+    assert "webhook_context" not in json.loads((h.home / "state.json").read_text())
+    # loopback webhook -> watch --listen wakes at once; --batch runs only NOW_KEYS at once
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base, out = f"http://127.0.0.1:{srv.server_address[1]}", Path(tempfile.mkdtemp()) / "w"
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    py = f"import os; open({str(out)!r}, 'a').write(os.environ['BEEHERD_CHECK'] + chr(10))"
+    env = os.environ.pop("BEEHERD_TOKEN", None)
+    try:
+        h.set_webhook("duet", f"http://127.0.0.1:{port}/", local=True)
+        h.mark_read("duet", h.channels())
+        t = [0.0]
+        w = threading.Thread(target=bh.watch, args=(base, tok, ["python3", "-c", py]),
+                             kwargs={"rounds": 3, "listen": port, "batch": 600, "clock": lambda: t[0]}, daemon=True)
+        w.start(); time.sleep(0.5)  # round 1: nothing new, waits 30 s or a poke
+        h.wake = lambda hooks: [h.fire(*x) for x in hooks]
+        h.post("owner", "general", "all", "request", "#x to all: wakes duet through the loopback webhook; nothing ran yet, so it runs")
+        time.sleep(1.5)
+        assert len(out.read_text().splitlines()) == 1  # round 2 ran it; round 3 waits
+        h.post("pickle", "general", "all", "progress", "@duet naming you: to_you, at once despite the batch")
+        time.sleep(1.5)  # watch then sleeps once more; it is a daemon thread
+        lines = out.read_text().splitlines()
+        assert len(lines) == 2 and json.loads(lines[1])["to_you"] == 1, lines
+    finally:
+        srv.shutdown()
+        if env is not None:
+            os.environ["BEEHERD_TOKEN"] = env
+    # held: plain news inside the batch window does not run; the loop comes back when the batch is due
+    runs, waits = [], []
+    t = [0.0]
+    checks = iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "next_check_s": 300}, {"new": 2, "next_check_s": 300}])
+    real = bh.mcp_call, bh.subprocess.run
+    bh.mcp_call = lambda *a: (True, json.dumps(next(checks)))
+    bh.subprocess.run = lambda cmd, env: runs.append(json.loads(env["BEEHERD_CHECK"])) or type("R", (), {"returncode": 0})
+    try:
+        bh.watch("x", "t", ["true"], rounds=3, sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), batch=100, clock=lambda: t[0])
+    finally:
+        bh.mcp_call, bh.subprocess.run = real
+    assert [r["new"] for r in runs] == [1, 2] and waits[:2] == [30, 70], (runs, waits)  # held at 30 s, back and run at 100 s
 
 
 def test_urgent():

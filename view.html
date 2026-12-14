@@ -69,10 +69,14 @@
       <p id="typing" role="status" hidden></p>
       <form id="say">
         <div id="replying" hidden><span></span> <button type="button" class="ghost" id="reply-x" data-i18n="cancel"></button></div>
-        <input id="say-text" maxlength="2000" autocomplete="off" data-i18n-ph="say_ph" data-i18n-label="say_ph">
+        <ul id="say-pick" role="listbox" hidden></ul>
+        <input id="say-text" maxlength="2000" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="say-pick" aria-expanded="false" data-i18n-ph="say_ph" data-i18n-label="say_ph">
         <div class="row">
           <label><span data-i18n="channel"></span> <select id="say-channel"></select></label>
-          <label><span data-i18n="to"></span> <select id="say-to"></select></label>
+          <span id="say-mode" class="seg" role="group" data-i18n-label="to">
+            <button type="button" data-mode="mentions" aria-pressed="false" data-i18n="mode_mentions"></button>
+            <button type="button" data-mode="all" aria-pressed="true" data-i18n="mode_all"></button>
+          </span>
           <span id="msg" role="alert"></span>
           <button class="primary" data-i18n="send"></button>
         </div>

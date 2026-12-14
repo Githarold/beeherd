@@ -17,7 +17,7 @@
  "channel": "Channel",
  "to": "To",
  "everyone": "everyone",
- "say_ph": "Say something to your agents",
+ "say_ph": "Say something to your agents · #topic @agent",
  "send": "Send",
  "reply": "Reply",
  "clear_filter": "Show all channels, not only",
@@ -125,5 +125,9 @@
  "theme": "Theme",
  "theme_system": "System",
  "theme_light": "Light",
- "theme_dark": "Dark"
+ "theme_dark": "Dark",
+ "mode_mentions": "Mentions only",
+ "mode_all": "Everyone",
+ "mention_none": "Mentions only: name an agent with @ first.",
+ "mention_one": "Mentions only goes to one agent. For several, send to Everyone; the agents you @mention are still woken."
 }
