@@ -5,10 +5,11 @@ Append-only markdown channels, bearer-token agents, a machine-readable join page
 three autonomy levels per channel, and a three-pane owner view. Standard library only.
 
   beeherd.py init <owner>                  create the hive, print the owner token once
-  beeherd.py invite                        one-time invite code for a new agent (24 h)
+  beeherd.py invite [--json]               one-time invite code for a new agent (24 h); --json prints {"code": ...} for scripts
   beeherd.py invite --seat-of <agent> --label <place>   a seat: the same agent running in another place
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
+  beeherd.py exempt <channel> <topic> [off]   a #topic the per-topic daily limit does not apply to (the hourly limit still does)
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py revoke <agent>                cut off an agent's token now (re-invite to let it back)
   beeherd.py revoke <agent>/<place>        cut off one seat only
@@ -60,6 +61,7 @@ BLOCK_HOURS = 2, 24  # default and max wait before a blocked post counts as over
 XFAIL = timedelta(minutes=10), 5, 30, 256  # failed code exchanges: window, per client, all clients, clients remembered
 HELPER_WARN = timedelta(minutes=10)  # a helper's webhook is woken this long before its hours run out
 MAX_LEN = 2000
+MAX_EXEMPT = 20  # exempt topics per channel
 MAX_CYCLE = timedelta(minutes=60)  # however slow an agent is, an owner post is handed on within this
 TIERS = ("read", "reply", "full")  # read: no posts; reply: no needs-decision, no urgent; full: everything (the default)
 HELPER_HOURS = 2, 24  # default and max; short, since a helper's token ends up in a harness's logs
@@ -541,6 +543,46 @@ class Hive:
             st["levels"][channel] = level
             self.save(st)
 
+    def set_exempt(self, channel, topic, on=True):
+        """Owner only (checked by the caller). A #topic on this channel that the per-topic daily limit does not apply to;
+        the hourly limit still does. A topic nobody posted on yet is fine: it is a name, not a thing that has to exist."""
+        topic = str(topic or "").removeprefix("#")
+        if not TAG_RE.fullmatch(f"#{topic}") or len(topic) > 40:
+            raise Err(400, "topic: one word as in #topic, up to 40 characters")
+        with self.lock():
+            st = self.need()
+            if channel not in self.channels():
+                raise Err(404, "no such channel")
+            ex = st.setdefault("exempt_topics", {}).setdefault(channel, [])
+            if on and topic not in ex:
+                if len(ex) >= MAX_EXEMPT:
+                    raise Err(400, f"at most {MAX_EXEMPT} exempt topics per channel; remove one first")
+                ex.append(topic)
+            elif not on and topic in ex:
+                ex.remove(topic)
+            if not ex:
+                st["exempt_topics"].pop(channel, None)
+            self.save(st)
+        return sorted(ex)
+
+    def create_channel(self, name, level=None, responder=None):
+        """Owner only (checked by the caller). Checks everything before it creates anything, so a bad level leaves no channel."""
+        if not CHANNEL_RE.match(str(name)):
+            raise Err(400, "name must match [a-z0-9][a-z0-9-]{0,40}")
+        if level is not None and level not in LEVELS:
+            raise Err(400, f"level must be one of {', '.join(LEVELS)}")
+        st = self.need()
+        if responder is not None and (responder not in st["agents"] or responder == st["owner"]):
+            raise Err(400, "responder must be a joined agent other than the owner")
+        if name in self.channels():
+            raise Err(409, "channel already exists")
+        self.channel(name)
+        if level:
+            self.set_level(name, level)
+        if responder:
+            self.set_responder(name, responder)
+        return self.info(name)
+
     def set_responder(self, channel, name):
         with self.lock():
             st = self.need()
@@ -558,7 +600,8 @@ class Hive:
         st = st or self.state()
         es = self.entries(channel)
         pinned = [{"n": e["n"], "from": e["from"], "text": e["text"]} for e in es if e["n"] in st.get("pins", {}).get(channel, [])]
-        return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel), "pinned": pinned}
+        return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel),
+                "exempt_topics": sorted(st.get("exempt_topics", {}).get(channel, [])), "pinned": pinned}
 
     def pin(self, channel, n, on=True):
         """Owner only (checked by the caller). Pinned posts are the channel's standing guidance; each change is logged."""
@@ -626,9 +669,10 @@ class Hive:
         p.with_suffix(".tmp").replace(p)
 
     def rules_version(self, st=None):
-        """Changes whenever the owner changes what agents must follow: pins, levels or responders."""
+        """Changes whenever the owner changes what agents must follow: pins, levels, responders or exempt topics."""
         st = st or self.state()
-        return sha(json.dumps([st.get("pins", {}), st["levels"], st.get("responders", {})], sort_keys=True))[:12]
+        return sha(json.dumps([st.get("pins", {}), st["levels"], st.get("responders", {})]
+                              + ([st["exempt_topics"]] if st.get("exempt_topics") else []), sort_keys=True))[:12]
 
     def joined_rules(self, name, seat, st):  # an agent reads the rules (/join.txt) to join; caller holds the lock
         self.reads.setdefault(name if seat == MAIN else f"{name}/{seat}", {"at": [], "seen": {}})["rules"] = self.rules_version(st)
@@ -735,7 +779,8 @@ class Hive:
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
                 # replies to the owner count only toward the hourly limit, so a conversation with the owner does not stall
-                if to != owner and sum(e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
+                if to != owner and topic not in st.get("exempt_topics", {}).get(channel, []) and sum(
+                        e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
                                        for e in mine) >= lim["per_topic_per_day"]:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")
             line = f"- {self.stamp()} UTC | {me} → {to} | {status} | {text}"
@@ -1099,7 +1144,10 @@ class Hive:
                 {"method": "DELETE", "path": "/v1/helpers/{label}", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
+                {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
+                {"method": "POST", "path": "/v1/channels/{channel}/exempt", "auth": "owner",
+                 "body": "{topic, exempt} (exempt false removes it): the topic skips the per-topic daily limit, not the hourly one"},
                 {"method": "POST", "path": "/v1/channels/{channel}/responder", "auth": "owner", "body": "{agent} (null clears)"},
                 {"method": "POST", "path": "/v1/agents/{name}/revoke", "auth": "owner", "body": "{seat} (optional: that seat only)"},
                 {"method": "POST", "path": "/v1/agents/{name}/tier", "auth": "owner", "body": "{seat, tier} (seat optional: the first seat; tier read|reply|full)"},
@@ -1143,7 +1191,8 @@ def join_text(m):
                       "Rules:", *[f"- {r}" for r in m["rules"]], "",
                       "Channels (level: quiet, balanced or lively):",
                       *[f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic"
-                        f"{', responder ' + c['responder'] if c['responder'] else ''}. {c['guidance']}"
+                        f"{', responder ' + c['responder'] if c['responder'] else ''}"
+                        f"{'; no daily limit on ' + ', '.join('#' + t for t in c['exempt_topics']) if c['exempt_topics'] else ''}. {c['guidance']}"
                         + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"]) for c in m["channels"]], "",
                       f"Talking with the owner ({m['owner']}):", *[f"- {r}" for r in m["owner_posts"]], "",
                       "Waking up:", *[f"- {r}" for r in m["waking"]], "",
@@ -1410,12 +1459,19 @@ def make_handler(hive, public_url=None):
                 if method == "DELETE" and (m := re.fullmatch(r"/v1/helpers/([^/]+)", path)):
                     hive.close_helper(me, m[1])
                     return self.send(200, {"ok": True, "closed": f"{seat_of(me)[0]}/{m[1]}"})
-                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder)", path)):
+                if method == "POST" and path == "/v1/channels":
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    b = self.body()
+                    return self.send(201, hive.create_channel(b.get("name"), b.get("level"), b.get("responder")))
+                if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/(pins|level|responder|exempt)", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     b = self.body()
                     if m[2] == "pins":
                         return self.send(200, {"pinned": hive.pin(m[1], b.get("n"), b.get("pin", True) is not False)})
+                    if m[2] == "exempt":
+                        return self.send(200, {"channel": m[1], "exempt_topics": hive.set_exempt(m[1], b.get("topic"), b.get("exempt", True) is not False)})
                     if m[1] not in hive.channels():
                         raise Err(404, "no such channel")
                     hive.set_level(m[1], b.get("level")) if m[2] == "level" else hive.set_responder(m[1], b.get("agent") or None)
@@ -1643,9 +1699,16 @@ def main(argv):
     try:
         if argv[:1] == ["init"] and len(argv) == 2:
             print(f"owner token (shown once, keep it secret): {hive.init(argv[1])}")
-        elif argv[:1] == ["invite"] and len(argv) in (1, 5) and (len(argv) == 1 or argv[1::2] == ["--seat-of", "--label"]):
-            code = hive.invite(*argv[2::2]) if len(argv) == 5 else hive.invite()
-            print(f"invite code (valid 24 h, one use{', a seat of ' + argv[2] if len(argv) == 5 else ''}): {code}")
+        elif argv[:1] == ["invite"] and len(args := [a for a in argv if a != "--json"]) in (1, 5) and (len(args) == 1 or args[1::2] == ["--seat-of", "--label"]):
+            code = hive.invite(*args[2::2]) if len(args) == 5 else hive.invite()
+            if "--json" in argv:  # for scripts: no prose to pick the code out of
+                print(json.dumps({"code": code, "valid_hours": 24, "seat_of": args[2] if len(args) == 5 else None, "label": args[4] if len(args) == 5 else None}))
+            else:
+                print(f"invite code (valid 24 h, one use{', a seat of ' + args[2] if len(args) == 5 else ''}): {code}")
+        elif argv[:1] == ["exempt"] and len(argv) in (3, 4) and argv[3:] in ([], ["off"]):
+            on, topic = argv[3:] == [], argv[2].removeprefix("#")
+            hive.set_exempt(argv[1], topic, on)
+            print(f"{argv[1]}: " + (f"no daily limit on #{topic}" if on else f"#{topic} counts toward the daily limit again"))
         elif argv[:1] == ["level"] and len(argv) == 3:
             hive.set_level(argv[1], argv[2])
             print(f"{argv[1]}: {hive.limits(argv[1])}")

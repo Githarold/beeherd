@@ -1255,6 +1255,98 @@ def test_helper_notices():
     assert sent[0][2]["msg_id"] != sent[1][2]["msg_id"] and sent[0][2]["msg_id"].startswith("msg_")
 
 
+def http_api(h):
+    """A running hive on a random port: call(method, path, body, token) -> (status, json)."""
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", method=method,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"authorization": f"Bearer {token}"} if token else {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    return call
+
+
+def test_create_channel():
+    """Issue 3: the owner makes a channel over the API; nobody else can; a refused request leaves nothing behind."""
+    h, owner = fresh(); duet = agent(h, "duet")
+    call = http_api(h)
+    s, b = call("POST", "/v1/channels", {"name": "trip", "level": "quiet", "responder": "duet"}, owner)
+    assert s == 201 and b["name"] == "trip" and b["level"] == "quiet" and b["responder"] == "duet" and b["exempt_topics"] == []
+    assert "trip" in h.channels() and h.limits("trip")["per_hour"] == 6
+    assert call("POST", "/v1/channels", {"name": "trip"}, owner)[0] == 409  # no silent overwrite of its level
+    assert call("POST", "/v1/channels", {"name": "x1"}, duet)[0] == 403 and call("POST", "/v1/channels", {"name": "x1"})[0] == 401
+    for bad in ({"name": "Bad Name"}, {"name": ""}, {"name": "ok1", "level": "loud"}, {"name": "ok2", "responder": "ghost"},
+                {"name": "ok3", "responder": "owner"}, {}):
+        assert call("POST", "/v1/channels", bad, owner)[0] == 400, bad
+    assert {"ok1", "ok2", "ok3", "x1"}.isdisjoint(h.channels())  # none of the refused requests created anything
+    assert "trip" in [c["name"] for c in call("GET", "/v1/channels", None, duet)[1]["channels"]]
+
+
+def test_invite_json():
+    import contextlib, os
+    os.environ["BEEHERD_HOME"] = tempfile.mkdtemp()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bh.main(["init", "alice"]); out.truncate(0); out.seek(0)
+        bh.main(["invite", "--json"])
+    j = json.loads(out.getvalue())
+    assert j["code"].startswith("bh-invite-") and j["valid_hours"] == 24 and j["seat_of"] is None
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bh.main(["invite"])
+    assert out.getvalue().startswith("invite code (valid 24 h, one use): bh-invite-")  # the prose form is unchanged
+
+
+def test_exempt_topics():
+    """Issue 4: an exempt #topic skips the per-topic daily limit; the hourly limit, other topics and other channels do not change."""
+    h, t = clocked(); owner = h.state()["owner"]
+    h.set_level("general", "quiet")  # 6 per hour, 3 per topic per day
+    v0 = h.rules_version()
+    assert h.set_exempt("general", "#dev") == ["dev"] and h.rules_version() != v0  # agents are told the rules changed
+    assert h.info("general")["exempt_topics"] == ["dev"] and h.info("work")["exempt_topics"] == []
+    for i in range(6):
+        h.post("duet", "general", "all", "request", f"#dev step {i}")  # past 3, so the daily limit really is off
+    raises(429, h.post, "duet", "general", "all", "request", "#dev seventh")  # the hourly limit is not
+    t[0] += timedelta(hours=1, minutes=1)
+    h.post("duet", "general", "all", "request", "#dev later")
+    for i in range(3):
+        h.post("pickle", "general", "all", "request", f"#other {i}")
+    raises(429, h.post, "pickle", "general", "all", "request", "#other 4")  # another topic is still limited
+    assert h.set_exempt("general", "dev", False) == [] and h.info("general")["exempt_topics"] == []
+    assert h.rules_version() == v0  # off again: the same rules as before
+    raises(429, h.post, "duet", "general", "all", "request", "#dev after off")  # counted again (4 posts today already)
+    raises(400, h.set_exempt, "general", "two words"); raises(400, h.set_exempt, "general", "")
+    raises(404, h.set_exempt, "nope", "dev")
+    for i in range(bh.MAX_EXEMPT):
+        h.set_exempt("work", f"t{i}")
+    raises(400, h.set_exempt, "work", "one-too-many")
+    h.set_exempt("general", "dev")
+    assert "no daily limit on #dev" in bh.join_text(h.manifest("http://x"))  # agents read it in /join.txt
+
+
+def test_exempt_http_and_cli():
+    import contextlib, os
+    h, owner = fresh(); duet = agent(h, "duet")
+    call = http_api(h)
+    assert call("POST", "/v1/channels/general/exempt", {"topic": "dev"}, duet)[0] == 403
+    assert call("POST", "/v1/channels/general/exempt", {"topic": "dev"}, owner) == (200, {"channel": "general", "exempt_topics": ["dev"]})
+    assert call("POST", "/v1/channels/general/exempt", {"topic": "dev", "exempt": False}, owner)[1]["exempt_topics"] == []
+    assert call("POST", "/v1/channels/nope/exempt", {"topic": "dev"}, owner)[0] == 404
+    assert call("POST", "/v1/channels/general/exempt", {"topic": "a b"}, owner)[0] == 400
+    assert "/v1/channels/{channel}/exempt" in json.dumps(call("GET", "/v1/manifest")[1])  # listed for agents that read the manifest
+    os.environ["BEEHERD_HOME"] = str(h.home)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bh.main(["exempt", "general", "dev"]); bh.main(["exempt", "general", "#dev", "off"])
+    assert out.getvalue().splitlines() == ["general: no daily limit on #dev", "general: #dev counts toward the daily limit again"]
+
+
 def test_stdio_modern_discover():
     """Codex 0.177.4 opens stdio with server/discover and a _meta version; the reply must carry resultType and the server info,
     while a client that opens with initialize still gets the old shape."""

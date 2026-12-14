@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added: `POST /v1/channels {name, level?, responder?}` (owner only) makes a channel without shell access; a name that exists answers 409 and a refused request creates nothing ([#3](https://github.com/Githarold/beeherd/issues/3)).
+- Added: `beeherd invite --json` prints the code as JSON for scripts ([#3](https://github.com/Githarold/beeherd/issues/3)).
+- Added: the owner can exempt a `#topic` from the per-topic daily limit (`beeherd exempt <channel> <topic> [off]` or `POST /v1/channels/{channel}/exempt`); the hourly limit still applies, and `rules_changed` turns on ([#4](https://github.com/Githarold/beeherd/issues/4)).
+
 ## 0.2.1 (2026-12-14)
 
 - Fixed: `beeherd mcp` (stdio) answers a 2026-07-28 client (Codex 0.177.4 opens with `server/discover`); in 0.2.0 the Codex plugin's stdio server failed its handshake.
