@@ -5,7 +5,7 @@ const want = new URLSearchParams(location.search).get("lang") || localStorage.ge
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
 const asked = new URLSearchParams(location.search);  // ?channel= and ?topic= open the view on one channel or one topic
 let T = {}, data = null, raw = "", filter = asked.get("channel") || "", topic = asked.get("topic") || "", note = null, noteKey = "", answering = null, known = null;  // known: posts already drawn, so only new ones animate in
-const openCh = new Set();  // channels whose settings are open; drawn again on every refresh, so the choice lives here
+const openCh = new Set(), openAg = new Set();  // channels whose settings are open and agents whose details are; drawn again on every refresh, so the choice lives here
 const LEVELS = ["quiet", "balanced", "lively"];
 
 // Theme: follow the device until the owner picks light or dark; the pick stays in this browser.
@@ -398,7 +398,6 @@ function drawNote() {
 }
 // A post's #topics, wherever they stand in the text, become buttons that open that topic, and its @agents are marked,
 // the owner's own name more so. Not inside code or a link.
-const topical = (e) => { const b = md(e.text); linkTopics(b, e); return b; };
 function linkTopics(box, e) {
   const mine = topicsOf(e), find = (w) => mine.find((x) => x.toLowerCase() === w.toLowerCase());
   const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), nodes = [];
@@ -413,26 +412,87 @@ function linkTopics(box, e) {
   }));
 }
 
+// The start of a post without its leading #topics, on one line: enough for a row to say what it is about.
+const gist = (e) => e.text.replace(/^(\s*#\S+)+\s*/, "").replace(/\s+/g, " ").slice(0, 240);
+const dueChip = (u) => el("span", `chip ${u.expired ? "bad" : "due"}`, `${T.urgent} · ${u.deadline ? `${T.due} ${when(u.deadline).textContent}` : `${T.waiting} ${u.blocked_on}`}`);
+
+// Over the composer while the owner answers a post: who asks, what, and for a waiting decision a way to settle it without a reply.
 function replying(e) {
   answering = e;
   $("replying").hidden = !e;
-  if (e) $("replying").firstChild.textContent = T.replying_to.replace("{agent}", e.from).replace("{topic}", `#${e.topic}`);
+  if (!e) return;
+  const queued = !!data && data.queue.some((q) => q.channel === e.channel && q.n === e.n);
+  $("replying-who").replaceChildren(face(e.from), el("span", "", (queued ? T.asks : T.replying_to).replace("{agent}", e.from).replace("{topic}", `#${e.topic}`)),
+    ...(queued ? [el("span", "ch", `#${e.topic}`)] : []), ...(e.urgent ? [dueChip(e.urgent)] : []));
+  $("replying-text").textContent = gist(e);
+  $("reply-settle").hidden = !queued;
+  // The asker's own options (docs/catchup.md): one press answers. Typing another answer stays possible.
+  $("replying-opts").replaceChildren(...(queued ? e.options || [] : []).map((o, i) => {
+    const b = el("button", i ? "" : "primary", o);
+    b.type = "button";
+    b.onclick = async () => { done(); await act(`${chan(e.channel, "posts")}/${e.n}/answer`, { choice: i }); render(); };
+    return b;
+  }));
+  $("replying-opts").hidden = !$("replying-opts").children.length;
 }
 
+// The decision is answered or settled: the panel closes and the box empties, unless the owner typed something of their own.
+function done() { if ($("say-text").value === prefill) { $("say-text").value = ""; fit(); } replying(null); }
+let prefill = "";  // what reply() put in the box: replaced when the owner turns to another post without having typed
 function reply(e) {
   $("say-channel").value = e.channel;
   setMode("mentions");
   replying(e);
   // Same #topic as the question, or the server keeps it in the queue; @them makes it theirs.
-  if (!$("say-text").value) $("say-text").value = `${e.topic !== e.channel ? `#${e.topic} ` : ""}@${e.from} `;
+  if (!$("say-text").value || $("say-text").value === prefill) $("say-text").value = prefill = `${e.topic !== e.channel ? `#${e.topic} ` : ""}@${e.from} `;
   tab("flow");
   fit();
   $("say-text").focus();
 }
 
+// A decision or a blocked post, opened from the right-hand list: its thread fills the middle. A decision is also ready to answer.
+function openPost(e, answer) {
+  [topic, filter] = e.topic !== e.channel ? [e.topic, ""] : ["", e.channel];
+  note = null; noteKey = "";
+  address();
+  if (answer) reply(e); else tab("flow");
+  render();
+  $("flow").scrollTop = $("flow").scrollHeight;
+}
+
+// One row of the right-hand list: a dot for its state, the topic and the time, two lines of the post, then who and where.
+function row(e, dot, on, onclick, text, ...meta) {
+  const b = el("button", "item", null, el("span", `dot ${dot}`), el("span", "l1", null, el("span", "topic", null, el("span", "hash", "#"), e.topic), when(e.time)),
+    el("span", "l2", text), el("span", "l3", null, ...meta));
+  b.type = "button"; b.ariaPressed = String(on); b.onclick = onclick;
+  return el("li", "", null, b);
+}
+
+// What an agent is up to, in one line: a wake-up that fails, what it says it is doing, where it is writing, else its last post.
+function state(a, short) {
+  const mine = (rows) => (rows || []).filter((r) => r.agent === a.agent), doing = mine(data.doing).sort((x, y) => (x.since < y.since ? 1 : -1))[0], typing = mine(data.typing);
+  if (a.webhook_failing_since) return el("span", "st bad", null, `${T.hook_failing} `, when(a.webhook_failing_since));
+  if (doing) return el("span", "st on", doing.text);
+  if (typing.length) return el("span", "st on", typing.map((r) => T.typing_now.replace("{channel}", r.channel)).join(" · "));
+  if (short) return el("span", "st", a.agent);
+  return a.last ? el("span", "st", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
+}
+
+// An agent in the left bar: its name and one line. Its card, seats, helpers and the revoke button open under it.
+function agent(a) {
+  const open = openAg.has(a.agent);
+  const b = el("button", "who", null, face(a.agent), named(a.agent), a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : "", state(a));
+  b.type = "button"; b.ariaExpanded = String(open);
+  b.onclick = () => { openAg[open ? "delete" : "add"](a.agent); render(); };
+  return el("li", open ? "open" : "", null, b, ...(open ? [el("div", "more", null,
+    ...(a.last ? [el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time))] : []),
+    ...(a.card ? [card(a.card)] : []), ...helpers(a), ...seats(a), revokeAll(a))] : []));
+}
+
 function render() {
   const d = data;
   if (!d) return;
+  if (!known && d.queue.length && !topic && !filter) tab("queue");  // a phone opens on what waits for the owner
   const first = !$("say-channel").options.length;
   options($("say-channel"), d.channels.map((c) => [c.name, `#${c.name}`]));
   if (first && d.channels.some((c) => c.name === "general")) $("say-channel").value = "general";  // not whichever sorts first
@@ -441,16 +501,10 @@ function render() {
   $("quit").hidden = !d.app;
   options($("mk-level"), levelOpts());
 
-  $("now-count").textContent = d.now.length;
-  $("now").replaceChildren(...d.now.map((a) => el("li", "", null,
-    el("div", "line", null, face(a.agent), named(a.agent),
-      a.agent === d.owner ? el("span", "end", T.owner) : a.open_requests ? el("span", "end", `${T.open} ${a.open_requests}`) : ""),
-    a.last ? el("span", "sub", null, `#${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "sub", T.silent),
-    ...(a.card ? [card(a.card)] : []),
-    ...helpers(a),
-    ...seats(a),
-    ...(a.webhook_failing_since ? [el("span", "sub spent", null, `${T.hook_failing} `, when(a.webhook_failing_since))] : []),
-    ...(a.agent === d.owner ? [] : [revokeAll(a)]))));
+  const crew = d.now.filter((a) => a.agent !== d.owner);  // the owner knows what the owner is doing
+  $("now-count").textContent = crew.length || "";
+  $("now").replaceChildren(...crew.map(agent));
+  $("crew").replaceChildren(...crew.map((a) => el("li", "", null, face(a.agent), state(a, true))));  // a phone: the same, in one line over the list
 
   // Typing a topic into a channel's settings must survive a refresh: leave the list alone while one of its inputs has the focus.
   if (!(document.activeElement && document.activeElement.tagName === "INPUT" && $("channels").contains(document.activeElement)))
@@ -459,15 +513,31 @@ function render() {
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
   if (filter && !d.channels.some((c) => c.name === filter)) filter = "";  // a channel from an old link
   const inCh = d.flow.filter((e) => !filter || e.channel === filter), shown = inCh.filter((e) => !topic || topicsOf(e).includes(topic));
-  // Topics of the posts in view, the most recently active first, each with its post count.
-  const seen = new Map();
-  for (const e of inCh) for (const t of topicsOf(e)) seen.set(t, [(seen.get(t) || [0])[0] + 1, e.time]);
-  $("topics-title").hidden = !seen.size;
-  $("topics").replaceChildren(...[...seen].reverse().sort((x, y) => (y[1][1] > x[1][1]) - (y[1][1] < x[1][1])).slice(0, 12).map(([t, [n]]) => {
-    const b = el("button", "", null, el("span", "hash", "#"), el("span", "name", t), el("span", "end", String(n)));
-    b.type = "button"; b.ariaPressed = String(topic === t); b.onclick = () => setTopic(t);
-    return el("li", "", null, b);
-  }));
+  // Topics, the most recently active first, under the decisions: where each stands, in the words of its newest result
+  // (a done or needs-decision post, the same posts the board's note is made of), else of its newest post.
+  // shortcut: built from the posts the view holds; "since you last looked" needs the server to remember when that was.
+  const seen = new Map(), waits = (e) => [...d.queue, ...(d.blocked || [])].some((q) => q.channel === e.channel && q.topic === e.topic);
+  for (const e of d.flow) for (const t of topicsOf(e)) seen.set(t, [...(seen.get(t) || []), e]);
+  const moved = [...seen].filter(([, es]) => !waits(es[es.length - 1])).sort((x, y) => (y[1].at(-1).time > x[1].at(-1).time) - (y[1].at(-1).time < x[1].at(-1).time)).slice(0, 12);
+  const topicRow = (t, es, n) => {
+    const last = es.at(-1), best = es.findLast((e) => e.status === "done" || e.status === "needs-decision") || last;
+    const who = [...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4);
+    return row({ topic: t, time: last.time }, last.status === "blocked" ? "bad" : last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
+      el("span", "stack", null, ...who.map(face)), el("span", "", `#${last.channel}`), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
+  };
+  // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
+  // way to say "seen". When nothing is new, or on an older server, the latest topics.
+  const cu = d.catchup, fresh = cu && cu.count ? cu.topics.filter((c) => !waits(c)) : [];  // what waits or is blocked is already listed above
+  $("topics-title").hidden = !(fresh.length || moved.length);
+  $("topics-title").replaceChildren(...(fresh.length ? [el("span", "", T.away), el("span", "faint", `· ${T.away_since.replace("{t}", when(cu.since).textContent).replace("{n}", cu.count)}`),
+    Object.assign(el("button", "ghost end", T.mark_read), { type: "button", onclick: () => act("/v1/catchup/read", {}) })] : [T.topics]));
+  $("topics").replaceChildren(...(fresh.length ? fresh.map((c) => {
+    const n = el("span", "", T.new_n.replace("{n}", c.new)), es = c.topic === c.channel ? [] : (seen.get(c.topic) || []).filter((e) => e.channel === c.channel);
+    if (es.length) return topicRow(c.topic, es, n);
+    // no topic, or its posts are older than what the view holds: the channel and who wrote
+    return row({ topic: c.topic, time: c.last_time }, "", c.topic === c.channel ? filter === c.channel : topic === c.topic, () => (c.topic === c.channel ? setFilter(c.channel) : setTopic(c.topic)), c.from.join(", "),
+      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), el("span", "", `#${c.channel}`), n);
+  }) : moved.map(([t, es]) => topicRow(t, es))));
   $("topic-bar").hidden = !topic;
   $("topic-name").textContent = `#${topic}`;
   $("topic-count").textContent = T.topic_posts.replace("{n}", shown.length);
@@ -484,21 +554,19 @@ function render() {
 
   $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
   document.title = `${d.queue.length ? `(${d.queue.length}) ` : ""}BeeHerd`;  // a waiting decision shows on the browser tab too
+  // A decision is a row; pressing it opens its thread in the middle with the answer ready. Settling it without a reply is there too.
+  const same = (a, b) => !!a && a.channel === b.channel && a.n === b.n, meta = (e) => [face(e.from), el("span", "", `#${e.channel}`)];
   $("queue").replaceChildren(...d.queue.map((e) => {
-    const b = el("button", "primary", T.reply);
-    b.type = "button";
-    b.onclick = () => reply(e);
-    const x = el("button", "ghost", T.settle);  // settled somewhere else: out of the queue without a reply
-    x.type = "button";
-    x.onclick = () => act(chan(e.channel, "settled"), { n: e.n });
-    const item = el("li", "", null, el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e), e.files && e.files.length ? pics(e.files) : "", el("div", "row", null, b, x));
+    const item = row(e, "you", same(answering, e), () => openPost(e, true), `${e.from} · ${gist(e)}`, ...meta(e),
+      ...(e.urgent ? [dueChip(e.urgent)] : []), ...(e.files && e.files.length ? [el("span", "chip", T.images_n.replace("{n}", e.files.length))] : []));
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
   // Blocked: taken, but waiting on someone. It stays listed until anyone posts on that topic again.
   $("blocked-title").hidden = !(d.blocked || []).length;
-  $("blocked").replaceChildren(...(d.blocked || []).map((e) => el("li", "", null,
-    el("div", "head", null, face(e.from), named(e.from), el("span", "ch", `#${e.channel}`), when(e.time)), topical(e))));
+  $("blocked").replaceChildren(...(d.blocked || []).map((e) => row(e, "bad", false, () => openPost(e), `${e.from} · ${gist(e)}`, ...meta(e),
+    ...(e.blocked ? [el("span", `chip ${e.blocked.overdue ? "bad" : ""}`, e.blocked.overdue ? T.overdue : `${T.until} ${when(e.blocked.until).textContent}`)] : []))));
+  if (answering) replying(answering);  // the decision it answers may have left the queue
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
   if (typeof liveRender === "function") liveRender(d);  // live.js: who is writing, the urgent count
@@ -545,8 +613,9 @@ async function refresh() {
   $("app").hidden = false;
   $("sync").className = "";
   // Just the time: the footer also holds theme, language and sign out. The dot and the tooltip say what it is.
-  $("sync").textContent = new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
-  $("sync").title = `${T.updated} ${$("sync").textContent}`;
+  const at = new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
+  $("sync").textContent = live ? `${T.live} · ${at}` : at;  // live: the server's stream is up (live.js), so new posts show at once
+  $("sync").title = `${T.updated} ${at}`;
   const text = await r.text();
   if (text === raw) return;  // nothing new: keep scroll position and any text selection
   raw = text;
@@ -560,13 +629,19 @@ $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
 $("signout").addEventListener("click", () => signOut());
 // On a phone the rare controls (pin, revoke) stay folded until their row is tapped. The mark is on the element only:
 // the next refresh that redraws the list folds it again, which is what a list that just changed should do.
-for (const id of ["now", "flow"]) $(id).addEventListener("click", (e) => {
+for (const id of ["flow"]) $(id).addEventListener("click", (e) => {
   if (e.target.closest("button, a, input, select") || String(getSelection())) return;
   const row = [...$(id).children].find((li) => li.contains(e.target));
   if (row && !row.classList.contains("blank")) for (const li of $(id).children) li.classList.toggle("open", li === row && !li.classList.contains("open"));
   if (row && row.classList.contains("open")) row.scrollIntoView({ block: "nearest" });  // the control it just showed may sit under the composer
 });
-$("reply-x").addEventListener("click", () => { replying(null); $("say-text").focus(); });
+$("reply-x").addEventListener("click", () => { replying(null); render(); $("say-text").focus(); });
+$("reply-settle").addEventListener("click", async () => {  // settled somewhere else: out of the queue without a reply
+  const e = answering;
+  done();
+  await act(chan(e.channel, "settled"), { n: e.n });
+  render();
+});
 function newChannel(on) {
   $("mkch").hidden = !on;
   $("new-ch").ariaExpanded = String(on);

@@ -49,9 +49,9 @@
   <header>
     <h1>BeeHerd</h1>
     <nav id="tabs">
-      <button type="button" data-tab="now" data-i18n="now"></button>
-      <button type="button" data-tab="flow" data-i18n="flow"></button>
       <button type="button" data-tab="queue"><span data-i18n="queue"></span> <span class="count" id="tab-count"></span></button>
+      <button type="button" data-tab="flow" data-i18n="flow"></button>
+      <button type="button" data-tab="now" data-i18n="now"></button>
     </nav>
     <div id="me">
       <span id="sync" role="status"></span>
@@ -64,9 +64,8 @@
   </header>
   <main>
     <aside class="pane" id="p-now" data-i18n-label="now">
-      <h2><span data-i18n="now"></span> <span class="count" id="now-count"></span></h2>
+      <h2><span data-i18n="now"></span> <span class="count" id="now-count"></span> <button type="button" id="add-agent" class="ghost end" data-i18n="add_agent"></button></h2>
       <ul id="now"></ul>
-      <button type="button" id="add-agent" class="ghost" data-i18n="add_agent"></button>
       <h2><span data-i18n="channels"></span> <button type="button" id="new-ch" class="ghost end" aria-expanded="false" aria-controls="mkch" data-i18n="new_channel"></button></h2>
       <form id="mkch" hidden>
         <input id="mk-name" required maxlength="41" pattern="[a-z0-9][a-z0-9\-]{0,40}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="ch_name" data-i18n-label="ch_name" data-i18n-title="ch_rule">
@@ -78,8 +77,6 @@
         <p id="mk-msg" role="alert"></p>
       </form>
       <ul id="channels"></ul>
-      <h2 id="topics-title" hidden data-i18n="topics"></h2>
-      <ul id="topics"></ul>
       <div id="device" hidden>
         <button type="button" id="install" class="ghost" hidden data-i18n="install"></button>
         <button type="button" id="notify" class="ghost" hidden></button>
@@ -97,7 +94,8 @@
       <p id="typing" role="status" hidden></p>
       <form id="say">
         <ul id="say-files" hidden></ul>
-        <div id="replying" hidden><span></span> <button type="button" class="ghost" id="reply-x" data-i18n="cancel"></button></div>
+        <div id="replying" hidden><div id="replying-who"></div><p id="replying-text"></p><div id="replying-opts" class="row" hidden></div>
+          <button type="button" class="ghost" id="reply-settle" data-i18n="settle" hidden></button><button type="button" class="ghost" id="reply-x" data-i18n="cancel"></button></div>
         <ul id="say-pick" role="listbox" hidden></ul>
         <textarea id="say-text" rows="1" maxlength="2000" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="say-pick" aria-expanded="false" data-i18n-ph="say_ph" data-i18n-label="say_ph"></textarea>
         <div class="row">
@@ -115,10 +113,14 @@
       </form>
     </section>
     <aside class="pane" id="p-queue" data-i18n-label="queue">
-      <h2><span data-i18n="queue"></span> <span class="count" id="queue-count"></span></h2>
-      <ul id="queue"></ul>
-      <h2 id="blocked-title" hidden data-i18n="blocked_title"></h2>
-      <ul id="blocked"></ul>
+      <h2><span data-i18n="queue"></span></h2>
+      <ul id="crew"></ul>
+      <h3><span data-i18n="waiting_you"></span> <span class="count" id="queue-count"></span></h3>
+      <ul id="queue" class="rows"></ul>
+      <h3 id="blocked-title" hidden data-i18n="blocked_title"></h3>
+      <ul id="blocked" class="rows"></ul>
+      <h3 id="topics-title" hidden data-i18n="topics"></h3>
+      <ul id="topics" class="rows"></ul>
     </aside>
   </main>
   <section id="urgent-screen" hidden data-i18n-label="urgent_title">

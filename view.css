@@ -71,13 +71,15 @@ button.danger:hover { background: var(--bad); opacity: .86; }
 #auth .secret button.ghost { align-self: center; }
 
 /* shell: a sidebar that carries the wordmark and the session, the talk in the middle, what waits for the owner on the right */
-#app { height: 100dvh; display: grid; grid-template: "brand flow queue" 56px "now flow queue" minmax(0, 1fr) "me flow queue" auto / 272px minmax(0, 1fr) 348px; }
+#app { height: 100dvh; display: grid; grid-template: "brand flow queue" 56px "now flow queue" minmax(0, 1fr) "me flow queue" auto / 256px minmax(0, 1fr) 400px; }
 header, main { display: contents; }
 header h1 { grid-area: brand; display: flex; align-items: center; padding: 0 20px; background: var(--side); border-right: 1px solid var(--line); }
 #tabs { display: none; }
 #me { grid-area: me; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 12px; background: var(--side); border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
 #me { gap: 0; }
 #me button.ghost { padding: 4px 6px; }
+/* first line: the sync time and sign out; second: urgent, theme, language. Four buttons do not fit one line in English. */
+@media (min-width: 1024px) { #signout { order: -1; } #sync { order: -2; flex: 1 0 calc(100% - 96px) !important; } }
 #sync { flex: 0 0 100%; padding: 0 8px 2px; white-space: nowrap; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
 #sync.bad { color: var(--bad); white-space: normal; }
 #sync::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: currentColor; opacity: .6; vertical-align: 1px; }
@@ -89,7 +91,7 @@ header h1 { grid-area: brand; display: flex; align-items: center; padding: 0 20p
 #p-now h2 ~ h2 { margin-top: 20px; }
 #p-flow > h2, #p-queue h2 { flex: none; min-height: 56px; padding: 0 20px; font-size: 14px; font-weight: 600; color: var(--fg); }
 h2 .end { margin-left: auto; }
-#p-queue #blocked-title { min-height: 40px; margin-top: 8px; font-size: 12px; font-weight: 500; color: var(--mute); }
+#p-queue h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px 20px 6px; font-size: 12px; font-weight: 500; color: var(--mute); }
 
 /* agents */
 .av { flex: none; align-self: center; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 8px;
@@ -102,28 +104,36 @@ h2 .end { margin-left: auto; }
 .sub { display: block; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
 .end { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: var(--mute); white-space: nowrap; }
 .spent { color: var(--bad); }
-#now > li { position: relative; margin: 0 8px; padding: 7px 12px; border-radius: 10px; transition: background .15s; }
-#now > li:hover { background: var(--hover); }
-#now .sub { margin-left: 34px; }
+#now > li { margin: 0 8px; }
+.who { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; width: 100%; padding: 6px 12px; border: 0; border-radius: 10px; text-align: left; font-weight: 400; }
+.who:active { transform: none; }
+.who[aria-expanded="true"] { background: var(--hover); }
+.who .av { grid-row: span 2; align-self: center; }
 #now .name { font-weight: 500; }
+/* what the agent is up to: a filled dot while it does something, red when it cannot be woken, hollow otherwise */
+.st { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mute); }
+.who .st { grid-column: 2 / -1; }
+.st::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--faint); vertical-align: 1px; }
+.st.on { color: var(--fg); } .st.on::before { background: var(--fg); box-shadow: none; }
+.st.bad { color: var(--bad); } .st.bad::before { background: var(--bad); box-shadow: none; }
+.st time, .sub time { margin: 0; font-size: inherit; color: inherit; }
+.more { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; padding: 4px 12px 10px 46px; }
+.more .seats { justify-self: stretch; margin: 4px 0 2px; padding-left: 12px; }
 /* seats hang under the agent's avatar */
 .seats { margin: 6px 0 2px 11px; padding-left: 22px; border-left: 1px solid var(--line); }
 .seats li { padding: 3px 0; }
 #now .seats .sub { margin-left: 0; }
 .seats b { font-size: 13px; font-weight: 500; }
 .chip { flex: none; padding: 0 7px; border-radius: 999px; background: var(--hover); font-size: 11px; line-height: 18px; color: var(--mute); white-space: nowrap; }
-#now > li:hover .chip { background: var(--line); }
+
 
 /* channels: one line each, as in any chat sidebar */
 #channels > li { position: relative; }
 #channels > li > button:first-child { display: flex; align-items: baseline; gap: 6px; width: calc(100% - 16px); margin: 0 8px; padding: 6px 12px; border: 0; border-radius: 8px; text-align: left; font-weight: 500; }
 #channels > li > button:first-child .name { font-weight: 500; }
 #channels > li > button[aria-pressed="true"] { background: var(--hover); }
-#topics > li > button { display: flex; align-items: baseline; gap: 6px; width: calc(100% - 16px); margin: 0 8px; padding: 5px 12px; border: 0; border-radius: 8px; text-align: left; font-weight: 400; }
-#topics > li > button .name { overflow: hidden; text-overflow: ellipsis; }
-#topics > li > button[aria-pressed="true"] { background: var(--hover); font-weight: 500; }
 /* one topic open: what it is, how many posts, the board's note, and the way back */
-#topic-bar { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 max(20px, calc((100% - 760px) / 2)) 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
+#topic-bar { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 max(28px, calc((100% - 1120px) / 2)) 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
 #topic-count { color: var(--mute); }
 #topic-note { flex-basis: 100%; padding: 6px 6px 4px 0; border-top: 1px solid var(--line); margin-top: 6px; color: var(--mute); overflow-wrap: anywhere; }
 #topic-note small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--faint); }
@@ -135,6 +145,8 @@ button.topic { display: inline; padding: 0; border: 0; border-radius: 4px; backg
 button.topic:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
 .hash { color: var(--faint); font-weight: 400; }
 .pin { display: flex; align-items: baseline; gap: 6px; margin: 2px 20px 6px 32px; padding-left: 10px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--mute); }
+#channels > li:not(.open) > .pin { display: none; }  /* pinned guidance opens with the channel's settings; a mark says it is there */
+#channels > li:has(.pin) > button:first-child .name::after { content: ""; display: inline-block; width: 2px; height: 10px; margin-left: 7px; border-radius: 1px; background: var(--accent); }
 .pin span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 
 /* small owner controls: pin, unpin, revoke, settings */
@@ -154,7 +166,6 @@ button.mini.quiet { border-color: transparent; background: none; padding: 1px 0;
 button.mini.quiet:hover { color: var(--bad); border-color: transparent; background: none; }
 select.mini { font-size: 12px; }
 .seats button.mini { margin-left: auto; }
-#now > li > button.mini { margin: 4px 0 0 34px; }
 #channels > li > button.mini { position: absolute; right: 14px; top: 5px; }
 #channels > li > button.mini[aria-expanded="true"] { opacity: 1; color: var(--fg); }
 /* with a mouse these wait for hover or keyboard focus, so a quiet hive stays quiet */
@@ -164,10 +175,8 @@ select.mini { font-size: 12px; }
   #flow li.owner > .acts { right: auto; left: 12px; }
   #flow .acts button.mini { box-shadow: var(--lift); }
   #flow > li:first-child { margin-top: 12px; }  /* room for its buttons, which sit on the top edge */
-  #now > li > button.mini { position: absolute; right: 12px; bottom: 6px; margin: 0; }
-  #now > li:has(.seats) { padding-bottom: 28px; }
   button.mini { opacity: 0; }
-  li:hover > button.mini, li:hover > .acts > button.mini, li:hover > .line > button.mini, button.mini:focus-visible, .pin button.mini, .chip button.mini { opacity: 1; }
+  li:hover > button.mini, li:hover > .acts > button.mini, li:hover > .line > button.mini, button.mini:focus-visible, .pin button.mini, .chip button.mini, .more > button.mini { opacity: 1; }
 }
 
 /* a channel's settings open under it; a new channel is the same card above the list */
@@ -194,7 +203,7 @@ select.mini { font-size: 12px; }
 .add button { flex: none; padding: 4px 10px; font-size: 12px; }
 
 /* flow: one readable column. Agents speak from the left; the owner's words sit on the right, as in any conversation. */
-#flow { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 4px max(20px, calc((100% - 760px) / 2)) 20px; }
+#flow { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 4px max(28px, calc((100% - 1120px) / 2)) 20px; }
 #flow li { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; margin: 0 -12px; padding: 10px 12px; border-radius: 12px; overflow-wrap: anywhere; transition: background .15s; }
 #flow li > * { grid-column: 2; }
 #flow li > .av { grid-column: 1; grid-row: 1 / span 2; align-self: start; width: 28px; height: 28px; border-radius: 9px; font-size: 12px; }
@@ -234,8 +243,6 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 #say-files li { position: relative; line-height: 0; }
 #say-files img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
 #say-files button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 13px; line-height: 1; }
-#now .sub.doing { color: var(--on-tint); font-weight: 500; }
-#now .sub.doing::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 #flow small.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; }
 .owner small.reads { justify-content: flex-end; }
 .reads .grp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
@@ -281,10 +288,20 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 @keyframes wait { from { opacity: .35; } }
 
 /* composer */
-#say { flex: none; width: min(760px, calc(100% - 40px)); margin: 0 auto 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: border-color .15s; }
+#say { flex: none; width: min(1120px, calc(100% - 56px)); margin: 0 auto 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: border-color .15s; }
 #say:focus-within { border-color: var(--faint); }
-#replying { display: flex; align-items: center; gap: 4px; margin: 12px 10px 0 16px; font-size: 12px; color: var(--mute); }
-#replying span { padding-left: 8px; border-left: 2px solid var(--accent); }
+/* over the box while the owner answers a post: who asks and what; a waiting decision turns the composer's edge amber */
+#replying { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 4px; padding: 10px 8px 10px 16px; border-bottom: 1px solid var(--line); }
+#replying-who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--mute); }
+#replying-who .av, .l3 .av, #crew .av { width: 18px; height: 18px; border-radius: 6px; font-size: 9px; }
+#replying-text { grid-column: 1; margin: 0; font-size: 13px; font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+#replying > button { grid-row: 1 / span 2; }
+#replying-opts { grid-column: 1 / -1; gap: 6px; padding-top: 8px; }
+#say #replying-opts button { margin-left: 0; }
+#replying-opts button { padding: 5px 14px; border-radius: 999px; font-size: 13px; white-space: normal; text-align: left; }
+#p-queue h3 .faint { color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reply-settle { grid-column: 2; } #reply-x { grid-column: 3; }
+#say:has(#reply-settle:not([hidden])) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 #update, #keep { position: fixed; z-index: 20; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; width: fit-content; margin: 0 auto;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; font-size: 13px; background: var(--card);
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lift); }
@@ -309,14 +326,23 @@ time { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; c
 #say .primary { margin-left: auto; padding: 6px 16px; border-radius: 999px; }
 
 /* decisions */
-#queue li, #blocked li { margin: 0 16px 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow-wrap: anywhere; }
-#queue li { box-shadow: var(--lift); }
-#queue .head, #blocked .head { align-items: center; }
-#queue .md, #blocked .md { margin-top: 8px; text-wrap: pretty; }
-#queue .row { margin-top: 12px; gap: 6px; }
-#queue .row button { padding: 5px 14px; border-radius: 999px; font-size: 13px; }
-#blocked li { background: none; }
-#blocked .md { color: var(--mute); }
+/* the right-hand list: what waits for the owner, what is blocked, then the topics. One row each; pressing it opens its thread in the middle. */
+.rows > li { margin: 0 8px; }
+.item { display: grid; grid-template-columns: 7px minmax(0, 1fr); gap: 2px 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; text-align: left; font-weight: 400; white-space: normal; }
+.item:active { transform: none; }
+.item[aria-pressed="true"] { background: var(--hover); }
+.dot { align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.dot.you { background: var(--accent); } .dot.bad { background: var(--bad); } .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.l1 .topic { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#queue .topic { color: var(--on-tint); }
+.l2 { grid-column: 2; font-size: 13px; color: var(--mute); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.l3 { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; font-size: 12px; color: var(--mute); }
+.stack { display: inline-flex; } .stack .av + .av { margin-left: -5px; box-shadow: 0 0 0 2px var(--bg); }
+.item[aria-pressed="true"] .stack .av + .av { box-shadow: 0 0 0 2px var(--hover); }
+.chip.due { background: var(--tint); color: var(--on-tint); } .chip.bad { background: var(--bad-tint); color: var(--bad); }
+#crew { display: none; }
+@media (hover: none) { .item:hover, .who:hover { background: none; } }  /* a touch leaves "hover" on the last row pressed */
 
 /* owner-action errors, wherever the owner is looking */
 #toast { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 5; width: max-content; max-width: min(440px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px; background: var(--fg); color: var(--bg); font-size: 13px; box-shadow: var(--lift); animation: arrive .25s var(--ease); }
@@ -324,7 +350,6 @@ dialog { width: min(380px, calc(100vw - 32px)); padding: 20px; border: 1px solid
 dialog[open] { animation: open .18s var(--ease); }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
 dialog .row { justify-content: flex-end; padding-top: 20px; }
-#add-agent { margin: 6px 12px 0; font-size: 13px; }
 #invite { width: min(520px, calc(100vw - 32px)); }
 #inv-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #inv-form h2 { font-size: 16px; font-weight: 600; color: var(--fg); }
@@ -341,11 +366,9 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
    so a screen holds posts and agents, not buttons. */
 /* Tablets and small laptops: three columns stay, but the side ones give way so the conversation has room to read. */
 @media (min-width: 1024px) and (max-width: 1279px) {
-  #app { grid-template-columns: 248px minmax(0, 1fr) 296px; }
+  #app { grid-template-columns: 224px minmax(0, 1fr) 320px; }
   #flow { padding-left: 16px; padding-right: 16px; }
   #say { width: calc(100% - 32px); }
-  #queue li, #blocked li { margin: 0 12px 8px; padding: 12px; }
-  #queue .md, #blocked .md { font-size: 14px; }
   #me { padding: 8px 8px; }
   #me button.ghost { padding: 4px 5px; font-size: 11.5px; }  /* four controls on one line, in English too */
 }
@@ -355,11 +378,10 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #say-text { font-size: 16px; }  /* iOS zooms into a smaller text box, on a tablet too */
   /* Folded controls (revoke, pin) are clipped to nothing, not display:none, so the keyboard and screen readers still reach them.
      A tap opens the row. Keyboard focus shows only the focused one, floating over the row's corner, so the list does not move. */
-  #now > li:not(.open) button.mini, #flow li:not(.open) > .acts > button.mini
+  #flow li:not(.open) > .acts > button.mini
     { position: absolute; right: 4px; bottom: 4px; margin: 0; background: var(--card); box-shadow: var(--lift); }
-  #now > li:not(.open) button.mini:not(:focus), #flow li:not(.open) > .acts > button.mini:not(:focus)
+  #flow li:not(.open) > .acts > button.mini:not(:focus)
     { width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #now > li:is(.open, :focus-within) { background: var(--hover); }
   #flow li.open > .acts { justify-self: start; margin: 6px 0 0; }
   #flow li.owner.open > .acts { align-self: flex-end; }
 }
@@ -372,7 +394,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #sync { flex: none; font-size: 0; padding: 0; }  /* the time does not fit beside the wordmark; the dot and errors still show */
   #sync.bad { font-size: 12px; }
   /* three equal tabs, the current one underlined: the phone's whole navigation */
-  #tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr); order: 1; width: calc(100% + 25px); margin: 0 -9px 0 -16px; }
+  #tabs { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 1fr) minmax(0, 1fr); order: 1; width: calc(100% + 25px); margin: 0 -9px 0 -16px; }
   #tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 0;
     border-bottom: 2px solid transparent; color: var(--mute); }
   #tabs button:hover { background: none; }
@@ -386,19 +408,23 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #p-now h2 { min-height: 28px; padding: 0 6px 0 16px; }
   #p-now > h2:first-of-type { display: none; }  /* the tab already says it */
   #p-now h2 ~ h2 { margin-top: 12px; }
-  #p-queue { padding-top: 12px; }
+  #p-queue { padding-top: 0; }
   #p-queue h2 { display: none; }  /* the tab already says it, with the count */
-  #p-queue #blocked-title:not([hidden]) { display: flex; min-height: 32px; margin-top: 4px; padding: 0 16px; }
+  #p-queue h3 { padding: 12px 16px 4px; }
+  .rows > li { margin: 0 4px; }
+  .item[aria-pressed="true"] { background: none; }  /* the thread is another tab here, so nothing stays selected */
+  #crew { display: flex; gap: 14px; padding: 8px 16px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  #crew li { display: flex; flex: none; align-items: center; gap: 6px; }
+  #crew .st::before { display: none; }
   #p-flow > h2 { min-height: 40px; padding: 0 16px; }
   #p-flow > h2:not(:has(#filter:not([hidden]))) { display: none; }  /* the tab already says Flow */
 
   /* agents: two tight lines each; a tap opens the seat and revoke controls */
-  #now > li { margin: 0 4px; padding: 6px 12px; }
-  #now > li.open > button.mini { margin: 2px 0 0 26px; }
-  .seats { margin: 4px 0 2px 11px; }
+  #now > li { margin: 0 4px; }
+  .who { padding: 8px 12px; }
   .seats li { position: relative; padding: 1px 0; }
   .seats button.mini { margin-right: -10px; }  /* its text ends on the same line as the row's right-hand note */
-  #channels > li > button:first-child, #topics > li > button { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
+  #channels > li > button:first-child { width: calc(100% - 8px); margin: 0 4px; padding: 9px 12px; }
   #topic-bar { margin: 8px 12px 4px; }
   #channels > li > button:first-child .end { margin-right: 72px; }
   #channels > li > button.mini { top: 4px; right: 6px; font-size: 12px; color: var(--mute); }
@@ -422,8 +448,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #say select { min-width: 0; max-width: 40vw; font-size: 14px; text-overflow: ellipsis; }
 
   /* decisions */
-  #queue li, #blocked li, #urgent-rows li { margin: 0 12px 8px; padding: 12px; }
-  #queue .row button { min-height: 36px; padding: 5px 18px; }
+  #urgent-rows li { margin: 0 12px 8px; padding: 12px; }
   #urgent-screen { padding-top: 8px; }
   #urgent-screen h2 { padding: 0 8px 8px 16px; }
 
