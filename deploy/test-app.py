@@ -1,25 +1,33 @@
 """The desktop app flow of a built binary, against a fake release on 127.0.0.1 (CI runs it on every platform):
-     python deploy/test-app.py BINARY RELEASE_BINARY [SETUP_EXE]
-BINARY is the build under test, RELEASE_BINARY the same program built as 99.0.0 (the "newer release"). With SETUP_EXE
-(Windows) it installs with Setup first and tests the installed BeeHerd.exe, then uninstalls.
+     python deploy/test-app.py BINARY RELEASE_FILE [PACKAGE]
+BINARY is the build under test, RELEASE_FILE the "newer release" (the same program built as 99.0.0, under the name the
+update downloads). PACKAGE is what a user installs, tested instead of BINARY, then removed:
+  BeeHerd-Setup.exe (Windows): silent install, Start menu, sign-in start, tray icon, Apps list version, uninstaller
+  BeeHerd-macos-*.dmg: BeeHerd.app copied to /Applications from the image, its version after the update, the menu bar
+    icon when opened from Finder (`open`), which goes away with BeeHerd; removal = delete the app
+  BeeHerd-linux-*.AppImage (RELEASE_FILE: the 99.0.0 AppImage): run from a folder of its own, its app-list entry, the
+    update replaces the AppImage; removal = delete it and its app-list entry
 Checks: `app` starts one hidden server and prints a one-time link; the link asks for a name, then signs in as the owner;
 a second `app` reuses the server; the update banner's swap comes back as 99.0.0, still in app mode; `app --quit` stops it;
 the uninstaller stops a running BeeHerd and removes the program and its shortcuts but keeps the hive. With Setup also:
 the installed BeeHerd.exe has no console (GUI subsystem) and keeps that through the update, Windows' Apps list shows the
 updated version, and the tray icon's Open and Quit work.
-The app's data goes to a temporary folder (HOME, LOCALAPPDATA and XDG_DATA_HOME point there), except with Setup: the
-uninstaller stops BeeHerd through the real %LOCALAPPDATA%, so there it is the runner's own (CI runners are thrown away)."""
+The app's data goes to a temporary folder (HOME, LOCALAPPDATA and XDG_DATA_HOME point there), except with Setup and the
+.dmg: Windows' uninstaller and macOS's `open` use the real profile, so there it is the runner's own (runners are thrown away)."""
 import hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
-binary, release, setup = sys.argv[1], Path(sys.argv[2]), (sys.argv[3] if len(sys.argv) > 3 else None)
+binary, release, package = sys.argv[1], Path(sys.argv[2]), (sys.argv[3] if len(sys.argv) > 3 else "")
+setup, dmg, appimage = package.endswith(".exe"), package.endswith(".dmg"), package.endswith(".AppImage")
 t = Path(tempfile.mkdtemp())
 env = {**os.environ, "HOME": str(t), "LOCALAPPDATA": str(t / "local"), "XDG_DATA_HOME": str(t / "data"),
        "BEEHERD_NO_BROWSER": "1", "BEEHERD_UPDATE_URL": "http://127.0.0.1:8811/latest.json"}
 env.pop("BEEHERD_HOME", None)
 if setup:
     env["LOCALAPPDATA"] = os.environ["LOCALAPPDATA"]
-home = (Path(env["LOCALAPPDATA"]) / "BeeHerd" if os.name == "nt" else t / "Library" / "Application Support" / "BeeHerd"
+if dmg:
+    env["HOME"] = os.environ["HOME"]
+home = (Path(env["LOCALAPPDATA"]) / "BeeHerd" if os.name == "nt" else Path(env["HOME"]) / "Library" / "Application Support" / "BeeHerd"
         if sys.platform == "darwin" else t / "data" / "beeherd") / "hive"  # where the app keeps its hive
 
 
@@ -84,7 +92,7 @@ threading.Thread(target=web.serve_forever, daemon=True).start()
 
 if setup:
     step("install with Setup (silent, with 'start at sign-in')")
-    subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=startup", f"/LOG={t / 'setup.log'}"], check=True, timeout=300)
+    subprocess.run([package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=startup", f"/LOG={t / 'setup.log'}"], check=True, timeout=300)
     app_dir = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "BeeHerd"
     menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     exe = str(app_dir / "BeeHerd.exe")
@@ -96,10 +104,22 @@ if setup:
     reg = lambda name: winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER, beeherd.UNINSTALL_KEY), name)[0]
     assert reg("DisplayName") == "BeeHerd"
     assert beeherd.pe_subsystem(exe) == 2, "the installed BeeHerd.exe must not open a console"
+elif dmg:
+    step("install from the disk image: BeeHerd.app into /Applications")
+    app_dir = Path("/Applications/BeeHerd.app")
+    subprocess.run(["rm", "-rf", str(app_dir)], check=True)
+    subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(t / "mnt"), package], check=True, timeout=120)
+    assert (t / "mnt" / "Applications").is_symlink(), "the image should offer the Applications folder to drag onto"
+    subprocess.run(["cp", "-R", str(t / "mnt" / "BeeHerd.app"), "/Applications/"], check=True)
+    subprocess.run(["hdiutil", "detach", "-quiet", str(t / "mnt")], check=True, timeout=120)
+    exe = str(app_dir / "Contents" / "MacOS" / "BeeHerd")
+    import plistlib
+    version = lambda: plistlib.loads((app_dir / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    print(f"   BeeHerd.app {version()}")
 else:
-    exe = str(t / "app" / Path(binary).name)
+    exe = str(t / "app" / Path(package or binary).name)
     Path(exe).parent.mkdir()
-    Path(exe).write_bytes(Path(binary).read_bytes())
+    Path(exe).write_bytes(Path(package or binary).read_bytes())
     os.chmod(exe, 0o755)
 
 step("first run: one hidden server, a one-time link that asks for the owner's name")
@@ -119,6 +139,10 @@ port2, code2 = link()
 assert port2 == port, (port, port2)
 assert call(port, "POST", "/v1/login", {"code": code2})[1] == {"token": tok, "new": False}
 assert (home / "app.json").exists() and (home / "app-token").exists(), f"no app files in {home}"
+if appimage:
+    entry = t / "data" / "applications" / "beeherd.desktop"
+    assert f'Exec="{exe}" app' in entry.read_text(), "the AppImage should add itself to the app list"
+    assert (t / "data" / "icons" / "hicolor" / "512x512" / "apps" / "beeherd.png").exists()
 
 step("update from the banner: swap to 99.0.0 and come back on the same port, still the app")
 wait("update banner", lambda: call(port, "GET", "/v1/view", token=tok)[1].get("update", {}).get("latest") == "99.0.0")
@@ -144,6 +168,19 @@ if setup:
     ctypes.windll.user32.PostMessageW(hwnd, 0x0111, 2, 0)  # menu: Quit
     wait("tray Quit stops BeeHerd", lambda: not alive(port), 30)
     print("   tray: Open and Quit worked")
+elif dmg:
+    step("BeeHerd.app after the update: Get Info says 99.0.0; opened from Finder it sits in the menu bar, and goes with BeeHerd")
+    assert version() == "99.0.0", version()
+    log = home / "beeherd.log"
+    subprocess.run(["launchctl", "setenv", "BEEHERD_NO_BROWSER", "1"], check=True)  # what `open` hands the app
+    subprocess.run(["open", str(app_dir)], check=True)
+    wait("menu bar icon", lambda: "menu bar icon on" in log.read_text(encoding="utf-8", errors="replace"), 60)
+    bar = lambda: subprocess.run(["pgrep", "-f", f"^{exe}( -psn\\S*)?$"], capture_output=True).returncode == 0  # not the server
+    assert bar(), "the menu bar process is gone too soon"
+    print("   " + run("app", "--quit").strip())
+    wait("menu bar icon gone with BeeHerd", lambda: not bar(), 30)
+    subprocess.run(["launchctl", "unsetenv", "BEEHERD_NO_BROWSER"])
+    print("   menu bar: on while BeeHerd ran, gone after it stopped")
 else:
     step("quit")
     print("   " + run("app", "--quit").strip())
@@ -157,6 +194,13 @@ if setup:
     wait("program removed", lambda: not Path(exe).exists() and not (menu / "BeeHerd.lnk").exists() and not (menu / "Startup" / "BeeHerd.lnk").exists(), 120)
     assert not alive(port), "uninstall left BeeHerd running"
     assert (home / "state.json").exists(), "uninstall must keep the hive"
+
+if dmg or appimage:
+    step("remove: delete the app; the hive stays")
+    subprocess.run(["rm", "-rf", str(app_dir) if dmg else exe], check=True)
+    if appimage:
+        entry.unlink()
+    assert (home / "state.json").exists()
 
 web.shutdown()
 print("app flow ok")

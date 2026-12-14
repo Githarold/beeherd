@@ -21,7 +21,7 @@ patch for fixes only).
 2. Run `deploy/release.sh X.Y.Z` from a clean, current `main`, logged in with `gh`. It sets the version in the five
    files (`beeherd.py`, `pyproject.toml`, `gemini-extension.json`, both `plugin.json`), turns `## Unreleased` into
    `## X.Y.Z (date)`, runs the tests, commits and pushes, runs `build-binaries` and waits, checks every file against
-   `SHA256SUMS`, tags `vX.Y.Z`, creates the release titled **BeeHerd vX.Y.Z** with the binaries, `BeeHerd-Setup.exe`
+   `SHA256SUMS`, tags `vX.Y.Z`, creates the release titled **BeeHerd vX.Y.Z** with the binaries, `BeeHerd-Setup.exe`, the `.dmg`s, the AppImages
    and `SHA256SUMS`, and updates the Homebrew tap (`Githarold/homebrew-beeherd`). It stops at the first problem.
 3. The release starts the `test-install` workflow (install.sh, Homebrew, the PowerShell line against the new release).
    Check that it passes.

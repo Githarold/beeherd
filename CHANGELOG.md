@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Added: a macOS app, `BeeHerd-macos-<arch>.dmg`: drag BeeHerd.app to Applications and open it. It starts BeeHerd in the
+  background, opens the browser signed in and stays in the menu bar (Open BeeHerd, Quit; no Dock icon). Updates from the
+  banner replace the program inside the app and its version in Finder. Standard library only (ctypes on the Objective-C
+  runtime). Not signed or notarized: the README says how to open it the first time.
+- Added: a Linux AppImage, `BeeHerd-linux-<arch>.AppImage`: make it executable and double-click it. It does the same as
+  `beeherd app` and adds BeeHerd to the desktop's app list. Updates replace the AppImage file.
+- CI: the app flow (install, first run, sign-in link, update, Quit, removal) runs through the `.dmg` on macOS, with the
+  menu bar icon opened by `open`, and through the AppImage on Linux.
+
 - Changed: the installed Windows app opens no console window at all. Setup's `BeeHerd.exe` is the release binary set to
   the GUI subsystem; an update keeps it so. Typed in a terminal, it writes to that terminal (the prompt may come back
   before its output).

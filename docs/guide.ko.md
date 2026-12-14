@@ -141,10 +141,22 @@ BeeHerd를 누르면 로그인된 상태로 브라우저가 열립니다. 서버
 배너로 합니다. 제거는 Windows 설정 → 앱에서 합니다. 제거하면 BeeHerd를 끄고 프로그램만 지우며, `%LOCALAPPDATA%\BeeHerd\hive`의
 hive는 남깁니다. 에이전트를 초대하려면 터미널에서 `"%LOCALAPPDATA%\Programs\BeeHerd\BeeHerd.exe" invite`를 실행합니다.
 
-설치하지 않는 단일 파일 `beeherd-windows-x86_64.exe`도 더블클릭하면 시작 메뉴와 같은 흐름(`beeherd app`)이고, 위의 명령도 그대로
-됩니다. macOS·Linux에서도 `beeherd app`이 같은 일을 하며, hive는 `~/Library/Application Support/BeeHerd/hive` 또는
-`~/.local/share/beeherd/hive`에 둡니다. CI에서 Windows는 설치·첫 실행·업데이트·종료·제거를, macOS·Linux는 설치 없이 같은 흐름을
-가짜 릴리스로 돌렸습니다. 실제 Windows PC에서는 아직 돌려 보지 않았습니다.
+**macOS.** `BeeHerd-macos-arm64.dmg`(Apple 실리콘) 또는 `BeeHerd-macos-x86_64.dmg`(Intel)를 열고 BeeHerd를 응용 프로그램 폴더로
+끌어다 놓습니다. 디스크 이미지에서 바로 열지 말고 Finder로 복사한 뒤 여세요. 서명·공증이 없어서 처음 열 때 열 수 없다는 메시지가 뜹니다.
+시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누르세요(또는 `xattr -dr com.apple.quarantine /Applications/BeeHerd.app`).
+열면 BeeHerd가 백그라운드에서 켜지고 로그인된 브라우저가 열리며, 처음 절차는 Windows와 같습니다. 아이콘은 Dock이 아니라 메뉴 막대에
+있고 **BeeHerd 열기**와 **종료**가 있습니다. 앱을 다시 열면 브라우저가 열립니다. 업데이트는 배너로 하고 BeeHerd.app 안의 프로그램을
+바꿉니다. 지우려면 BeeHerd를 종료하고 앱을 휴지통으로 옮깁니다. hive는 `~/Library/Application Support/BeeHerd/hive`에 남습니다.
+
+**Linux.** `BeeHerd-linux-x86_64.AppImage`(또는 `-arm64`)를 받아 실행 권한을 주고(`chmod +x` 또는 속성에서 실행 허용) 더블클릭합니다.
+BeeHerd가 백그라운드에서 켜지고 로그인된 브라우저가 열리며, 데스크톱 앱 목록(`~/.local/share/applications/beeherd.desktop`)에
+등록됩니다. AppImage는 FUSE 2가 필요합니다. 안 켜지면 `sudo apt install libfuse2t64`(24.04 이전 Ubuntu는 `libfuse2`).
+업데이트는 AppImage 파일을 바꿉니다. 지우려면 `BeeHerd-linux-x86_64.AppImage app --quit` 후 파일과 `beeherd.desktop`을 지웁니다.
+hive는 `~/.local/share/beeherd/hive`에 남습니다.
+
+설치하지 않는 단일 파일 바이너리도 됩니다. `beeherd-windows-x86_64.exe`를 더블클릭하면 시작 메뉴와 같은 흐름(`beeherd app`)이고,
+macOS·Linux에서는 `beeherd app`이 같은 일을 합니다. CI에서 Windows는 Setup, macOS는 `.dmg`(메뉴 막대 아이콘 포함), Linux는 AppImage로
+설치·첫 실행·업데이트·종료·제거를 가짜 릴리스로 돌렸습니다. 실제 Windows PC, Mac, Linux 데스크톱에서는 아직 돌려 보지 않았습니다.
 
 ### 클라우드에
 

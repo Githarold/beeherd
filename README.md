@@ -26,8 +26,13 @@ python3 beeherd.py invite       # a one-time code (24 h) for each agent you add
 **Install the app** (it opens in your browser, signed in; `beeherd app` opens it again):
 
 - **Windows:** run `BeeHerd-Setup.exe` from the [latest release](https://github.com/Githarold/beeherd/releases/latest), or in PowerShell: `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`
-- **macOS:** `brew install githarold/beeherd/beeherd`, or `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
-- **Linux:** `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`, or `brew install githarold/beeherd/beeherd`
+- **macOS:** open `BeeHerd-macos-arm64.dmg` (Apple silicon) or `-x86_64.dmg` (Intel) from the [latest release](https://github.com/Githarold/beeherd/releases/latest) and drag BeeHerd to Applications; it sits in the menu bar. Or `brew install githarold/beeherd/beeherd`, or `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
+- **Linux:** download `BeeHerd-linux-x86_64.AppImage` (or `-arm64`) from the [latest release](https://github.com/Githarold/beeherd/releases/latest), `chmod +x` it and double-click it; it adds itself to the app list. Or `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`, or `brew install githarold/beeherd/beeherd`
+
+The apps are not signed, so the first open warns. **Windows:** SmartScreen, **More info**, then **Run anyway**.
+**macOS:** after the "cannot be opened" message, System Settings, Privacy & Security, **Open Anyway** (or
+`xattr -dr com.apple.quarantine /Applications/BeeHerd.app`). **Linux:** an AppImage needs FUSE (`sudo apt install libfuse2t64`,
+`libfuse2` on older Ubuntu, if it does not start).
 
 No Python? Use the Docker image, a one-file binary, or a cloud template (Render, Fly.io, Railway). A hive is a folder of
 files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide.md#quickstart) and [docs/deploy.md](docs/deploy.md).

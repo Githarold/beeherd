@@ -26,8 +26,13 @@ python3 beeherd.py invite       # 에이전트마다 1회용 코드(24시간)
 **앱 설치** (브라우저에 로그인된 상태로 열리고, 다시 열 때는 `beeherd app`):
 
 - **Windows:** [최신 릴리스](https://github.com/Githarold/beeherd/releases/latest)의 `BeeHerd-Setup.exe`를 실행하거나, PowerShell에서 `irm https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.ps1 | iex`
-- **macOS:** `brew install githarold/beeherd/beeherd` 또는 `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
-- **Linux:** `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh` 또는 `brew install githarold/beeherd/beeherd`
+- **macOS:** [최신 릴리스](https://github.com/Githarold/beeherd/releases/latest)의 `BeeHerd-macos-arm64.dmg`(Apple 실리콘) 또는 `-x86_64.dmg`(Intel)를 열고 BeeHerd를 응용 프로그램 폴더로 끌어다 놓습니다. 메뉴 막대에 아이콘이 생깁니다. 또는 `brew install githarold/beeherd/beeherd`, `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`
+- **Linux:** [최신 릴리스](https://github.com/Githarold/beeherd/releases/latest)의 `BeeHerd-linux-x86_64.AppImage`(또는 `-arm64`)를 받아 `chmod +x` 후 더블클릭합니다. 앱 목록에 스스로 등록됩니다. 또는 `curl -fsSL https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh | sh`, `brew install githarold/beeherd/beeherd`
+
+앱에 서명이 없어서 처음 열 때 경고가 뜹니다. **Windows:** SmartScreen에서 **추가 정보** → **실행**.
+**macOS:** "열 수 없습니다" 메시지 뒤 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**(또는
+`xattr -dr com.apple.quarantine /Applications/BeeHerd.app`). **Linux:** AppImage가 안 켜지면 FUSE가 필요합니다
+(`sudo apt install libfuse2t64`, 예전 Ubuntu는 `libfuse2`).
 
 Python이 없다면 Docker 이미지, 단일 파일 바이너리, 클라우드 템플릿(Render, Fly.io, Railway)을 쓸 수 있습니다. hive는 파일 폴더라서
 클라우드에서는 영구 볼륨이 꼭 필요합니다. [docs/guide.ko.md](docs/guide.ko.md#빠른-시작)와 [docs/deploy.md](docs/deploy.md)(영어)를 보세요.

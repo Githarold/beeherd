@@ -79,9 +79,27 @@ jobs:
             "/DIcon=$(cygpath -w "$RUNNER_TEMP/beeherd.ico")" "/O$(cygpath -w "$PWD/dist")" "$(cygpath -w deploy/windows/beeherd.iss)"
           ls -l dist
           ls "$(dirname "$iscc")/Languages" | grep -qi '^korean.isl$' && echo "installer languages: English, Korean" || echo "installer languages: English only (no Korean.isl in this Inno Setup)"
-      - name: App flow (first run, sign-in link, update, quit; on Windows through Setup and uninstall)
+      - name: macOS disk image (BeeHerd.app in BeeHerd-macos-<arch>.dmg)
+        if: runner.os == 'macOS'
         shell: bash
-        run: python deploy/test-app.py dist/${{ matrix.name }} dist99/${{ matrix.name }} ${{ runner.os == 'Windows' && 'dist/BeeHerd-Setup.exe' || '' }}
+        run: |
+          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd.py', encoding='utf-8').read(), re.M)[1])")
+          deploy/macos/make-dmg.sh dist/${{ matrix.name }} "$ver" dist
+      - name: Linux AppImage (BeeHerd-linux-<arch>.AppImage, and the 99.0.0 one the update downloads)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ -e /dev/fuse ] && command -v fusermount3 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq fuse3 >/dev/null; }
+          deploy/linux/make-appimage.sh dist/${{ matrix.name }} dist
+          deploy/linux/make-appimage.sh dist99/${{ matrix.name }} dist99
+      - name: App flow (first run, sign-in link, update, quit; through the installer or package and its removal)
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            Windows) python deploy/test-app.py dist/${{ matrix.name }} dist99/${{ matrix.name }} dist/BeeHerd-Setup.exe ;;
+            macOS) python deploy/test-app.py dist/${{ matrix.name }} dist99/${{ matrix.name }} dist/BeeHerd-macos-*.dmg ;;
+            Linux) a=$(cd dist && ls BeeHerd-linux-*.AppImage); python deploy/test-app.py dist/${{ matrix.name }} "dist99/$a" "dist/$a" ;;
+          esac
       - name: PowerShell one-line install (deploy/install.ps1 against the Setup just built; a bad checksum installs nothing)
         if: runner.os == 'Windows'
         shell: powershell
@@ -110,11 +128,14 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.name }}
           if-no-files-found: error
+      - name: Name of the app package (Setup, .dmg or AppImage)
+        id: pkg
+        shell: bash
+        run: echo "name=$(cd dist && ls BeeHerd-*)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
         with:
-          name: BeeHerd-Setup.exe
-          path: dist/BeeHerd-Setup.exe
+          name: ${{ steps.pkg.outputs.name }}
+          path: dist/${{ steps.pkg.outputs.name }}
           if-no-files-found: error
 
   checksums:
@@ -127,7 +148,7 @@ jobs:
           path: assets
           merge-multiple: true
       - name: SHA256SUMS
-        run: cd assets && sha256sum beeherd-* BeeHerd-Setup.exe 2>/dev/null | tee SHA256SUMS
+        run: cd assets && sha256sum beeherd-* BeeHerd-* | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: SHA256SUMS
