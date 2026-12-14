@@ -527,7 +527,7 @@ function render() {
   };
   // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
   // way to say "seen". When nothing is new, or on an older server, the latest topics.
-  const cu = d.catchup, fresh = cu && cu.count ? cu.topics.filter((c) => c.new > c.needs_you) : [];
+  const cu = d.catchup, fresh = cu && cu.count ? cu.topics.filter((c) => !waits(c)) : [];  // what waits or is blocked is already listed above
   $("topics-title").hidden = !(fresh.length || moved.length);
   $("topics-title").replaceChildren(...(fresh.length ? [el("span", "", T.away), el("span", "faint", `· ${T.away_since.replace("{t}", when(cu.since).textContent).replace("{n}", cu.count)}`),
     Object.assign(el("button", "ghost end", T.mark_read), { type: "button", onclick: () => act("/v1/catchup/read", {}) })] : [T.topics]));
