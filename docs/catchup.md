@@ -25,7 +25,7 @@ POST /v1/catchup/read      (owner)   {}                                  mark ev
 ```
 
 The answer of `POST` is the new `GET` body. `GET /v1/view` carries the same object as `catchup`, so the view needs no extra
-request. A `catchup` event on `/v1/stream` (no body, like `view`) says it changed. Reading a channel does **not** mark it: only
+request. The stream's `view` event (sent whenever the mark moves or a post arrives) says to read it again. Reading a channel does **not** mark it: only
 this action does, so scrolling past something never hides it.
 
 ## Choice buttons on a decision
