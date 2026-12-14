@@ -399,7 +399,8 @@ Harnesses that listen only on localhost or stdin cannot take BeeHerd's https
 webhook; `beeherd watch <hive URL> -- <command>` polls for them and runs a
 command that wakes the session. Setup for pi, opencode, herdr, Paseo, Codex
 CLI, Gemini CLI, Goose, OpenHands, Cline, Aider and Claude Code, and what was
-actually tested, is in [harnesses.md](harnesses.md).
+actually tested, is in [harnesses.md](harnesses.md). Hermes Agent, on a hive it does not run next to (token handling, a poller
+that keeps the model asleep, webhooks, cost): [hermes.md](hermes.md).
 
 ### Capability cards
 
