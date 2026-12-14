@@ -252,9 +252,12 @@ function urgent(u) {
     ` ${T[u.reason] || u.reason} · ${due}${state ? ` · ${state}` : ""} · ${u.why}`);
 }
 
+// Who a post is to: every named recipient (docs/recipients.md); an older server names one.
+const sentTo = (e) => (e.recipients || [e.to]).map((t) => (t === "all" ? T.everyone : t)).join(", ");
+
 function post(e) {
   const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
-  const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${e.to === "all" ? T.everyone : e.to}`, seat(e.to_seat)),
+  const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${sentTo(e)}`, seat(e.to_seat)),
     el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", `#${e.channel}`), when(e.time));
   const body = md(e.text);
   linkTopics(body, e);
@@ -373,15 +376,16 @@ function drawNote() {
     return m ? el("p", "", null, el("b", "", m[2]), ` ${m[3]} `, el("span", `tag ${m[1]}`, T[m[1]] || m[1])) : el("p", "", l);
   })] : []));
 }
-// A post's #topics, wherever they stand in the text, become buttons that open that topic. Not inside code or a link.
+// A post's #topics, wherever they stand in the text, become buttons that open that topic, and its @agents are marked,
+// the owner's own name more so. Not inside code or a link.
 const topical = (e) => { const b = md(e.text); linkTopics(b, e); return b; };
 function linkTopics(box, e) {
   const mine = topicsOf(e), find = (w) => mine.find((x) => x.toLowerCase() === w.toLowerCase());
-  if (!mine.length) return;
   const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), nodes = [];
-  while (walk.nextNode()) if (walk.currentNode.data.includes("#") && !walk.currentNode.parentElement.closest("code, pre, a, button")) nodes.push(walk.currentNode);
+  while (walk.nextNode()) if (/[#@]/.test(walk.currentNode.data) && !walk.currentNode.parentElement.closest("code, pre, a, button")) nodes.push(walk.currentNode);
   for (const node of nodes) node.replaceWith(...node.data.split(/(\s+)/).flatMap((w) => {
-    const cut = w[0] === "#" ? /^#(.*?)([.,!?:;)\]}'"]*)$/.exec(w) : null, t = cut && (find(w.slice(1)) || find(cut[1]));
+    if (w[0] !== "#") return w.split(/((?<![\w@])@[\w-]{1,24})/).map((x) => (x[0] === "@" && [data.owner, ...data.agents].includes(x.slice(1)) ? el("span", x.slice(1) === data.owner ? "at me" : "at", x) : x));
+    const cut = /^#(.*?)([.,!?:;)\]}'"]*)$/.exec(w), t = find(w.slice(1)) || find(cut[1]);
     if (!t) return [w];
     const whole = find(w.slice(1)), b = el("button", "topic", whole ? w : `#${cut[1]}`);
     b.type = "button"; b.onclick = () => setTopic(t);
@@ -495,6 +499,13 @@ function signOut(msg) {
   $("gate-msg").textContent = msg || "";
 }
 
+// The server has newer screen files than this page: load them, but never over something half written.
+let built = "";
+function renew() {
+  if ($("say-text").value || attached.length || document.querySelector("dialog[open]")) return (raw = "");  // asked again at the next refresh
+  location.reload();
+}
+
 async function refresh() {
   const token = $("token").value || sessionStorage.getItem("bh");
   if (!token) return;
@@ -520,6 +531,8 @@ async function refresh() {
   if (text === raw) return;  // nothing new: keep scroll position and any text selection
   raw = text;
   data = JSON.parse(text);
+  if (built && data.build && data.build !== built) return renew();
+  built = data.build;
   render();
 }
 
@@ -734,7 +747,7 @@ $("say").addEventListener("submit", async (e) => {
   if (!text) return;
   $("msg").textContent = "";
   const who = [...new Set([...text.matchAll(MENTION)].map((m) => m[1]).filter((a) => data.agents.includes(a)))];
-  if (mode === "mentions" && who.length !== 1) return ($("msg").textContent = who.length ? T.mention_one : T.mention_none);
+  if (mode === "mentions" && !who.length) return ($("msg").textContent = T.mention_none);
   try {
     const headers = { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" };
     for (const f of attached) {  // one that is already up keeps its id if the post itself fails
@@ -745,7 +758,7 @@ $("say").addEventListener("submit", async (e) => {
     }
     const r = await fetch(`/v1/channels/${encodeURIComponent($("say-channel").value)}/posts`, {
       method: "POST", headers,
-      body: JSON.stringify({ to: mode === "mentions" ? who[0] : "all", status: "request", text, ...(attached.length ? { files: attached.map((f) => f.id) } : {}) }) });
+      body: JSON.stringify({ to: mode !== "mentions" ? "all" : who.length > 1 ? who : who[0], status: "request", text, ...(attached.length ? { files: attached.map((f) => f.id) } : {}) }) });
     if (!r.ok) return fail(r.status, (await r.json()).error);
   } catch { return fail(0, T.offline); }
   attached.forEach((f) => URL.revokeObjectURL(f.url));
