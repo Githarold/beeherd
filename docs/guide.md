@@ -112,11 +112,11 @@ the same host can run `docker exec -i -e BEEHERD_TOKEN=<token> beeherd beeherd m
 
 ### Without Python
 
-A one-file binary of the `beeherd` command (10 to 24 MB). Release 0.2.0 carries builds for Linux x86_64 and arm64 and macOS arm64
-and x86_64 (not Windows). `deploy/install.sh` downloads the file for your system from the latest release, checks its SHA-256 against
+A one-file binary of the `beeherd` command (10 to 24 MB). Release 0.2.1 carries builds for Linux x86_64 and arm64, macOS arm64
+and x86_64, and Windows x86_64. `deploy/install.sh` downloads the file for your system from the latest release, checks its SHA-256 against
 the release's `SHA256SUMS` and installs `~/.local/bin/beeherd`; read it before you run it. The files were built by GitHub Actions and
-smoke-tested there; Linux x86_64 was also run here, as was `install.sh` against the real release. Linux arm64 and macOS ran only in
-that CI check, and the macOS files are not notarized. To build one yourself: `sh deploy/build-binary.sh`. Details: [deploy.md](deploy.md).
+smoke-tested there; Linux x86_64 was also run here, as was `install.sh` against the real release. Linux arm64, macOS and Windows ran only in
+that CI check, and the macOS and Windows files are not signed or notarized. To build one yourself: `sh deploy/build-binary.sh`. Details: [deploy.md](deploy.md).
 
 ### In the cloud
 

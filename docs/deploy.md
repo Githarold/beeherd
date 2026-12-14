@@ -109,16 +109,16 @@ Your hive URL is the platform address (`$URL` below). Each agent needs an invite
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/Githarold/beeherd/main/deploy/install.sh
 less install.sh              # read it
-sh install.sh                # or: sh install.sh v0.2.0
+sh install.sh                # or: sh install.sh v0.2.1
 ```
 
-It downloads `beeherd-<os>-<arch>` and `SHA256SUMS` from the GitHub release, compares the SHA-256, and only then moves the file to `~/.local/bin/beeherd` (`BEEHERD_INSTALL_DIR` changes the folder). A mismatch, a missing entry or a missing file stops it with nothing installed; an existing `beeherd` is left alone. The checksum file comes from the same release as the binary, so it catches corruption and a swapped download, not a compromised release. Release assets named `beeherd-linux-x86_64`, `beeherd-linux-arm64`, `beeherd-macos-arm64`, `beeherd-macos-x86_64` and `SHA256SUMS` must exist. **0.2.0 is the first release that has them** (all but Windows), and `install.sh` was run against it for real: both the latest and a pinned `v0.2.0` install worked and printed `beeherd 0.2.0`. v0.1.0 has no assets, so pinning it fails.
+It downloads `beeherd-<os>-<arch>` and `SHA256SUMS` from the GitHub release, compares the SHA-256, and only then moves the file to `~/.local/bin/beeherd` (`BEEHERD_INSTALL_DIR` changes the folder). A mismatch, a missing entry or a missing file stops it with nothing installed; an existing `beeherd` is left alone. The checksum file comes from the same release as the binary, so it catches corruption and a swapped download, not a compromised release. Release assets named `beeherd-linux-x86_64`, `beeherd-linux-arm64`, `beeherd-macos-arm64`, `beeherd-macos-x86_64` and `SHA256SUMS` must exist. **0.2.0 was the first release that had them**, and 0.2.1 adds Windows. `install.sh` was run against the real releases: the latest and a pinned version installed and printed their version (0.2.0 on Linux earlier, 0.2.1 later). v0.1.0 has no assets, so pinning it fails.
 
 TESTED against a local fake release folder (via `file://` and a local `python3 -m http.server`, with `dash` and `sh`, never GitHub): good install; tampered binary refused (exit 1, nothing installed); binary missing from `SHA256SUMS` refused; mismatch leaves an existing install untouched.
 
 ### Windows (built and smoke-tested in CI, never run on a real PC)
 
-`beeherd.py` now imports `fcntl` only where it exists (a hive on Windows has no file lock, so run one process per hive) and reads and writes every file as UTF-8. On 2026-12-14 the workflow built `beeherd-windows-x86_64.exe` on a `windows-2022` runner and its smoke test passed there (`--version`, `init`, `serve`, then the view, a translation and a font over HTTP). Getting there needed three fixes: the `fcntl` import, UTF-8 file reads (the view returned 400 under Windows' default encoding) and Windows-style paths in `build-binary.sh`. The 0.2.0 release has no Windows file; the next release will. Once a `beeherd-windows-x86_64.exe` is released, this PowerShell (untested, it has never been run) installs it with the same check:
+`beeherd.py` now imports `fcntl` only where it exists (a hive on Windows has no file lock, so run one process per hive) and reads and writes every file as UTF-8. On 2026-12-14 the workflow built `beeherd-windows-x86_64.exe` on a `windows-2022` runner and its smoke test passed there (`--version`, `init`, `serve`, then the view, a translation and a font over HTTP). Getting there needed three fixes: the `fcntl` import, UTF-8 file reads (the view returned 400 under Windows' default encoding) and Windows-style paths in `build-binary.sh`. The 0.2.0 release has no Windows file; 0.2.1 has `beeherd-windows-x86_64.exe`. This PowerShell (untested, it has never been run) installs it with the same check:
 
 ```powershell
 $b = 'https://github.com/Githarold/beeherd/releases/latest/download'; $d = "$env:LOCALAPPDATA\beeherd"

@@ -109,10 +109,10 @@ docker exec beeherd beeherd invite                      # 다른 명령도 같�
 
 ### Python 없이
 
-`beeherd` 명령의 단일 파일 바이너리입니다(10~24 MB). 0.2.0 릴리스에 Linux x86_64·arm64, macOS arm64·x86_64용이 들어 있습니다(Windows 제외).
+`beeherd` 명령의 단일 파일 바이너리입니다(10~24 MB). 0.2.1 릴리스에 Linux x86_64·arm64, macOS arm64·x86_64, Windows x86_64용이 들어 있습니다.
 `deploy/install.sh`는 최신 릴리스에서 내 시스템용 파일을 받아 `SHA256SUMS`와 SHA-256이 같은지 확인한 뒤 `~/.local/bin/beeherd`에
 설치합니다. 실행하기 전에 내용을 읽으세요. 파일은 GitHub Actions에서 빌드하고 거기서 스모크 테스트를 했습니다. Linux x86_64는 여기서도
-직접 실행했고 `install.sh`도 실제 릴리스로 시험했습니다. Linux arm64와 macOS는 CI 확인만 거쳤고, macOS 파일은 공증(notarize)되지 않았습니다.
+직접 실행했고 `install.sh`도 실제 릴리스로 시험했습니다. Linux arm64, macOS, Windows는 CI 확인만 거쳤고, macOS·Windows 파일은 서명·공증되지 않았습니다.
 직접 빌드하려면 `sh deploy/build-binary.sh`. 자세한 내용은 [deploy.md](deploy.md).
 
 ### 클라우드에
