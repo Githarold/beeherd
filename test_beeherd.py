@@ -1733,6 +1733,168 @@ def test_live_view_files():
         assert set(_re.findall(r"\bT\.([a-z_]+)", (app / f).read_text(encoding="utf-8"))) <= set(langs[0]), f
 
 
+# ---- pwa ----
+def test_pwa_static():
+    import re
+    h, owner = fresh()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        get = lambda p: urllib.request.urlopen(base + p)
+        with get("/manifest.webmanifest") as r:
+            m, ct = json.loads(r.read()), r.headers["content-type"]
+        assert ct.startswith("application/manifest+json") and m["display"] == "standalone" and m["start_url"] == "/" and m["short_name"] == "BeeHerd"
+        css = Path(bh.__file__).parent.joinpath("view.css").read_text(encoding="utf-8")
+        assert f"--bg: {m['background_color']};" in css and f"--bg: {m['theme_color']};" in css  # colours come from view.css, none invented
+        for i in m["icons"]:
+            with get(i["src"]) as r:
+                data = r.read()
+            assert r.headers["content-type"] == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n"
+            assert int.from_bytes(data[16:20], "big") == int(i["sizes"].split("x")[0])
+        with get("/icons/apple-touch-icon.png") as r:
+            assert r.read(4) == b"\x89PNG"
+        with get("/sw.js") as r:
+            sw = r.read().decode()
+            assert r.headers["service-worker-allowed"] == "/" and r.headers["cache-control"] == "no-store" and r.headers["content-type"].startswith("text/javascript")
+        shell = re.search(r"const SHELL = \[(.*?)\];", sw, re.S)[1]
+        assert "/v1" not in shell and "token" not in shell  # only static files are ever cached
+        csp = get("/").headers["content-security-policy"]
+        assert all(x in csp for x in ("worker-src 'self'", "manifest-src 'self'", "img-src 'self'")) and "default-src 'none'" in csp
+        page = get("/").read().decode()
+        assert 'rel="manifest"' in page and 'rel="apple-touch-icon"' in page and "viewport-fit=cover" in page and 'name="theme-color"' in page
+        assert get("/pwa.js").status == 200
+        with open(Path(bh.__file__).parent / "i18n" / "en.json", encoding="utf-8") as a, open(Path(bh.__file__).parent / "i18n" / "ko.json", encoding="utf-8") as b:
+            en, ko = json.load(a), json.load(b)
+        assert set(en) == set(ko) and all(k in en for k in ("install", "ios_hint", "notify_on", "notify_off", "push_one", "push_many", "push_generic"))
+    finally:
+        srv.shutdown()
+
+
+def test_vapid_signer():
+    import base64, hashlib, re, secrets
+    # RFC 6979 A.2.5 (P-256, SHA-256, message "sample"): public key and the signature for the specified k
+    d = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721
+    assert bh.vapid_public(d).hex() == "04" + "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6" + "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+    sig = bh.es256(d, b"sample", k=0xA6E3C57DD01ABE90086538398355DD4C3B17AA873382B0F24D6129493D8AAD60)
+    assert sig.hex() == ("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716" "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")
+    assert bh._ec_mul(bh._N, bh._G) is None  # the group order really is n
+
+    def verify(pub, msg, sig):  # textbook ECDSA verification, apart from the signer
+        r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+        q = (int.from_bytes(pub[1:33], "big"), int.from_bytes(pub[33:], "big"))
+        w, z = pow(s, -1, bh._N), int.from_bytes(hashlib.sha256(msg).digest(), "big")
+        pt = bh._ec_add(bh._ec_mul(z * w % bh._N, bh._G), bh._ec_mul(r * w % bh._N, q))
+        return 0 < r < bh._N and 0 < s < bh._N and pt is not None and pt[0] % bh._N == r
+    key = secrets.randbelow(bh._N - 1) + 1
+    s1, s2 = bh.es256(key, b"hello"), bh.es256(key, b"hello")
+    assert s1 != s2 and verify(bh.vapid_public(key), b"hello", s1) and verify(bh.vapid_public(key), b"hello", s2)
+    assert not verify(bh.vapid_public(key), b"hellO", s1)
+    h = bh.vapid_headers(key, "https://push.example.net:8443/send/abc", now=1000)
+    jwt, k = re.fullmatch(r"vapid t=(\S+), k=(\S+)", h["authorization"]).groups()
+    head, claims, sig64 = jwt.split(".")
+    dec = lambda x: base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
+    assert json.loads(dec(head)) == {"typ": "JWT", "alg": "ES256"} and dec(k) == bh.vapid_public(key) and len(dec(sig64)) == 64
+    c = json.loads(dec(claims))
+    assert c["aud"] == "https://push.example.net:8443" and 1000 < c["exp"] <= 1000 + 24 * 3600 and c["sub"].startswith(("https:", "mailto:"))
+    assert verify(dec(k), f"{head}.{claims}".encode(), dec(sig64))
+    try:  # an independent implementation, when the environment happens to have one
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, utils
+    except ImportError:
+        return
+    pk = ec.EllipticCurvePrivateNumbers(key, ec.EllipticCurvePublicNumbers(*[int.from_bytes(bh.vapid_public(key)[i:i + 32], "big") for i in (1, 33)], ec.SECP256R1())).private_key()
+    assert pk.public_key().public_bytes(__import__("cryptography.hazmat.primitives.serialization", fromlist=["x"]).Encoding.X962,
+                                        __import__("cryptography.hazmat.primitives.serialization", fromlist=["x"]).PublicFormat.UncompressedPoint) == bh.vapid_public(key)
+    raw = dec(sig64)
+    pk.public_key().verify(utils.encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")), f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+
+
+def test_push_api():
+    import base64, os
+    h, owner = fresh()
+    mode = lambda: oct(os.stat(h.home / "vapid.json").st_mode & 0o777)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, token=None):
+        req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+        req.add_header("authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+    try:
+        tok = agent(h, "duet")
+        assert call("GET", "/v1/push/key", token=tok)[0] == 403 and call("POST", "/v1/push/subscribe", {"endpoint": "https://8.8.8.8/x"}, tok)[0] == 403
+        assert not (h.home / "vapid.json").exists()  # made on first use, not before
+        s, b = call("GET", "/v1/push/key", token=owner)
+        key = base64.urlsafe_b64decode(b["key"] + "==")
+        assert s == 200 and len(key) == 65 and key[0] == 4 and mode() == "0o600"
+        assert call("GET", "/v1/push/key", token=owner)[1] == b  # stable
+        assert hex(h.vapid_key())[2:] not in json.dumps(h.state()) and b["key"] != hex(h.vapid_key())[2:]  # the private key is only in vapid.json
+        ep = "https://8.8.8.8/push/abc"
+        for bad in ("http://8.8.8.8/x", "https://127.0.0.1/x", "https://user:pw@8.8.8.8/x", "ftp://8.8.8.8/x", "https://10.0.0.5/x", "", None, 7, "https://8.8.8.8/" + "a" * 3000):
+            assert call("POST", "/v1/push/subscribe", {"endpoint": bad, "keys": {}}, owner)[0] == 400, bad
+        assert call("POST", "/v1/push/subscribe", {"endpoint": ep, "keys": {"p256dh": "k", "auth": "a", "x": "y"}}, owner)[0] == 201
+        assert h.state()["push"][ep]["keys"] == {"p256dh": "k", "auth": "a"}
+        assert call("POST", "/v1/push/subscribe", {"endpoint": ep}, owner)[0] == 201 and len(h.state()["push"]) == 1  # again: the same one
+        for i in range(bh.PUSH_MAX - 1):
+            assert call("POST", "/v1/push/subscribe", {"endpoint": f"https://8.8.8.8/p/{i}"}, owner)[0] == 201
+        assert call("POST", "/v1/push/subscribe", {"endpoint": "https://8.8.8.8/one-too-many"}, owner)[0] == 409
+        assert call("POST", "/v1/push/subscribe", {"endpoint": ep}, owner)[0] == 201  # a known one is still taken at the cap
+        assert call("DELETE", "/v1/push/subscribe", {"endpoint": ep}, owner)[0] == 200 and ep not in h.state()["push"]
+        assert call("DELETE", "/v1/push/subscribe", {"endpoint": ep}, owner)[0] == 200  # idempotent
+    finally:
+        srv.shutdown()
+    try:  # the endpoint is a URL a browser chose: the webhook rules hold at send time too
+        bh.post_push("https://127.0.0.1/x", {})
+        assert False
+    except bh.Err as e:
+        assert e.status == 400
+
+
+def test_push_on_owner_post():
+    import time
+    h, _ = fresh(); owner = "owner"
+    agent(h, "duet"); agent(h, "muse")
+    sent, timers = [], []
+    gone = "https://8.8.8.8/gone"
+    def deliver(url, headers):
+        sent.append((url, headers))
+        return 410 if url == gone else 201
+    h.push_deliver, h.push_gap = deliver, 0.3
+    real = h.push_wake
+    h.push_wake = lambda: timers.append(real()) or timers[-1]
+    wait = lambda: [t.join(5) for t in timers if t]
+    h.post("duet", "general", owner, "progress", "to the owner, no push yet: nobody is subscribed")
+    assert timers == [] and sent == []  # no subscribers: not even a timer
+    h.push_subscribe("https://8.8.8.8/a"); h.push_subscribe(gone)
+    h.post("duet", "general", "all", "progress", "chatter")
+    h.post("duet", "general", "muse", "request", "to another agent")
+    h.post(owner, "general", "all", "request", "the owner's own post")
+    assert timers == []  # none of these needs the owner
+    t0 = time.monotonic()
+    h.post("duet", "general", owner, "request", "#t this one is for you")
+    assert time.monotonic() - t0 < 0.2  # never waits on the push service
+    wait()
+    assert [u for u, _ in sent] == ["https://8.8.8.8/a", gone] and gone not in h.state()["push"]  # 410: dropped
+    assert sent[0][1]["authorization"].startswith("vapid t=") and "k=" in sent[0][1]["authorization"] and sent[0][1]["ttl"]
+    first = time.monotonic()
+    h.post("duet", "general", "all", "needs-decision", "#t decide")
+    h.post("muse", "general", owner, "request", "#t and another")
+    h.post("duet", "general", owner, "request", "#t and a third")
+    wait()
+    assert [u for u, _ in sent[2:]] == ["https://8.8.8.8/a"] and time.monotonic() - first >= 0.25  # three posts, one push, after the gap
+    h.push_gap = 0
+    n = len(sent)
+    h.post("muse", "general", "all", "progress", "#u urgent one", urgent={"reason": "failure-recovery", "blocked_on": "disk"} | {"why": "full"})
+    wait()
+    assert len(sent) == n + 1  # urgent counts as needing the owner
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

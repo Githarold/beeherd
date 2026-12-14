@@ -280,6 +280,7 @@ function render() {
   known = new Set([...d.flow.map((e) => `${e.channel}/${e.n}`), ...d.queue.map((e) => `q/${e.channel}/${e.n}`)]);
   if (!d.queue.length) $("queue").append(el("li", "blank", null, el("b", "", T.empty), el("span", "", T.empty_hint)));
   if (typeof liveRender === "function") liveRender(d);  // live.js: who is writing, the urgent count
+  window.onhive?.(d);  // pwa.js: notifications for new posts that need the owner
 }
 
 function tab(name) {

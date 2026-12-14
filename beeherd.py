@@ -104,8 +104,14 @@ LEVELS = {
     "lively": {"per_hour": 30, "per_topic_per_day": 30, "answer_unaddressed": True,
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
+PUSH_MAX, PUSH_GAP = 10, 30  # push subscriptions kept, and the least seconds between two pushes (docs/pwa.md)
+VAPID_SUB = os.environ.get("BEEHERD_VAPID_SUB", "https://github.com/Githarold/beeherd")  # push services want a contact; mailto: or https:
 STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
           "/view.css": ("view.css", "text/css; charset=utf-8"), "/live.js": ("live.js", "text/javascript; charset=utf-8"),
+          "/pwa.js": ("pwa.js", "text/javascript; charset=utf-8"),
+          "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          **{f"/icons/{n}.png": (f"icons/{n}.png", "image/png") for n in ("icon-192", "icon-512", "icon-maskable-512", "apple-touch-icon")},
           # Pretendard (SIL OFL 1.1, fonts/LICENSE-Pretendard.txt), KS X 1001 subset, served from here: no font CDN
           **{f"/fonts/Pretendard-{w}.woff2": (f"fonts/Pretendard-{w}.woff2", "font/woff2") for w in ("Regular", "Medium", "SemiBold", "Bold")}}
 
@@ -189,10 +195,79 @@ def post_webhook(url, body, resolve=socket.getaddrinfo, timeout=5, secret=None, 
         c.close()
 
 
+# ---- Web Push: VAPID (RFC 8292) needs ES256, and the standard library has no ECDSA, so P-256 is done here by hand ----
+_P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296, 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def _ec_add(a, b):  # affine points on y^2 = x^3 - 3x + b; None is the point at infinity
+    if a is None or b is None:
+        return a or b
+    (x1, y1), (x2, y2) = a, b
+    if x1 == x2 and (y1 + y2) % _P == 0:
+        return None
+    m = 3 * (x1 * x1 - 1) * pow(2 * y1, -1, _P) if a == b else (y2 - y1) * pow(x2 - x1, -1, _P)
+    x3 = (m * m - x1 - x2) % _P
+    return x3, (m * (x1 - x3) - y1) % _P
+
+
+def _ec_mul(k, pt):
+    # shortcut: not constant-time; it signs a few tokens a day on a server the owner runs, so a timing attacker has no vantage. Swap for a ladder if that changes.
+    out = None
+    while k:
+        out = _ec_add(out, pt) if k & 1 else out
+        pt, k = _ec_add(pt, pt), k >> 1
+    return out
+
+
+def es256(d, msg, k=None):
+    """Raw r||s ECDSA P-256 / SHA-256 signature (JWS ES256). k is random; passing one is for known-answer tests only."""
+    z = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+    while True:
+        k = k or secrets.randbelow(_N - 1) + 1
+        r = _ec_mul(k, _G)[0] % _N
+        s = pow(k, -1, _N) * (z + r * d) % _N
+        if r and s:
+            return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        k = None
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def vapid_public(d):
+    x, y = _ec_mul(d, _G)
+    return b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+
+def vapid_headers(d, endpoint, now=None):
+    """Headers for a payload-less push to `endpoint`: `Authorization: vapid t=<JWT>, k=<public key>`."""
+    u = urlparse(endpoint)
+    part = lambda o: b64u(json.dumps(o, separators=(",", ":")).encode())
+    body = f"{part({'typ': 'JWT', 'alg': 'ES256'})}.{part({'aud': f'{u.scheme}://{u.netloc}', 'exp': int(now or time.time()) + 12 * 3600, 'sub': VAPID_SUB})}"
+    return {"authorization": f"vapid t={body}.{b64u(es256(d, body.encode()))}, k={b64u(vapid_public(d))}",
+            "ttl": "3600", "urgency": "high", "topic": "beeherd"}  # topic: a push still waiting is replaced, not stacked
+
+
+def post_push(url, headers, resolve=socket.getaddrinfo, timeout=5):
+    """An empty POST to a push service's endpoint (a URL the owner's browser chose, so it gets the webhook treatment)."""
+    host, port, path, ips = safe_webhook(url, resolve)
+    c = PinnedHTTPS(host, ips, port, timeout)
+    try:
+        c.request("POST", path, b"", {"user-agent": f"BeeHerd/{VERSION}", "content-length": "0", **headers})
+        return c.getresponse().status
+    finally:
+        c.close()
+
+
 class Hive:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
         self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
+        self.push_deliver, self.push_gap = post_push, PUSH_GAP  # injectable, like deliver; one push per gap at most
+        self.push_at, self.push_due, self.push_lock = -1e9, False, threading.Lock()
         self.hook_fail = {}  # webhook URL -> since when it fails; in memory, the next delivery clears it
         self.handed = set()  # handoffs already announced by webhook; a restart may announce one again, which is harmless
         self.xfail, self.xall = {}, []  # failed helper-code exchanges (client -> times, and all clients' times); a restart clears them
@@ -889,6 +964,7 @@ class Hive:
                 x = st["helpers"][me]
                 x["until"], x["done"] = min(x["until"], self.stamp(HELPER_DONE)), True
                 self.save(st)
+            ping = sender != owner and (to == owner or status == "needs-decision" or urgent is not None) and bool(st.get("push"))
             agents = [a for a in st["agents"] if a not in (owner, sender)]
             if to_name in agents:
                 hooks = self.hooks(st, to_name, to_seat or None, topic)
@@ -899,6 +975,8 @@ class Hive:
             else:
                 hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
         self.wake(hooks)
+        if ping:
+            self.push_wake()
         return {"line": line, "n": len(es) + 1}
 
     # ---- "writing...": an agent composing a long reply says so, so nobody posts a crossed one. In memory only. ----
@@ -936,6 +1014,62 @@ class Hive:
         st, now = self.state(), self.clock()
         t = None if me == st["owner"] else self.helper_topic(me, st)
         return [self.typing_row(k, v) for k, v in sorted(self.typing.items()) if v["until"] > now and (not t or v["topic"] == t)]
+    # ---- push: the owner's browsers are woken without content, like a webhook; the page's worker then asks /v1/check ----
+    def vapid_key(self):
+        """The signing key (private scalar), made on first use in vapid.json, mode 0600. Never printed, never sent."""
+        p = self.home / "vapid.json"
+        with self.lock():
+            if not p.exists():
+                fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    json.dump({"d": f"{secrets.randbelow(_N - 1) + 1:064x}"}, f)
+            return int(json.loads(p.read_text(encoding="utf-8"))["d"], 16)
+
+    def push_subscribe(self, endpoint, keys=None):
+        if not isinstance(endpoint, str) or len(endpoint) > 2048:
+            raise Err(400, "endpoint must be the push service's https URL")
+        safe_webhook(endpoint)
+        keys = {k: v for k, v in (keys if isinstance(keys, dict) else {}).items() if k in ("p256dh", "auth") and isinstance(v, str) and len(v) <= 200}
+        with self.lock():
+            st = self.need()
+            subs = st.setdefault("push", {})
+            if endpoint not in subs and len(subs) >= PUSH_MAX:
+                raise Err(409, f"at most {PUSH_MAX} browsers can take push; remove one first")
+            subs[endpoint] = {"keys": keys, "since": self.stamp()}
+            self.save(st)
+
+    def push_unsubscribe(self, endpoint):
+        with self.lock():
+            st = self.need()
+            if st.get("push", {}).pop(endpoint, None) is not None:
+                self.save(st)
+
+    def push_wake(self):
+        """Never blocks the post. One push per push_gap seconds: a call inside the gap waits for it, and everything in between is one push."""
+        with self.push_lock:
+            if self.push_due:
+                return None
+            wait = max(0, self.push_at + self.push_gap - time.monotonic())
+            self.push_due, self.push_at = True, time.monotonic() + wait
+        t = threading.Timer(wait, self.push_send)
+        t.daemon = True
+        t.start()
+        return t
+
+    def push_send(self):
+        with self.push_lock:
+            self.push_due = False
+        try:
+            d = self.vapid_key()
+            for url in list((self.state() or {}).get("push", {})):
+                try:
+                    gone = self.push_deliver(url, vapid_headers(d, url)) in (404, 410)
+                except (Err, OSError, http.client.HTTPException):
+                    continue  # the next owner post tries again
+                if gone:
+                    self.push_unsubscribe(url)
+        except OSError:
+            pass
 
     def wake(self, hooks):
         """Named agents, and everyone on an owner post or urgent post to all, get {"event": "new_posts"}: no content, just 'go check'.
@@ -1323,6 +1457,8 @@ class Hive:
                 {"method": "DELETE", "path": "/v1/helpers/{label}", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/view", "auth": "owner"},
                 {"method": "GET", "path": "/v1/urgent?state=open&limit=50", "auth": "owner", "body": "every urgent post; state open (default), answered or all"},
+                {"method": "GET", "path": "/v1/push/key", "auth": "owner", "body": "the VAPID public key, for the browser's push subscription"},
+                {"method": "POST", "path": "/v1/push/subscribe", "auth": "owner", "body": "{endpoint, keys} (DELETE {endpoint} removes it); a content-free push wakes the view when a post needs the owner"},
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
@@ -1488,7 +1624,7 @@ def make_handler(hive, public_url=None):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
-                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
                          "content-length": len(data), **(extra or {})}.items():
                 self.send_header(k, str(v))
             self.end_headers()
@@ -1576,7 +1712,9 @@ def make_handler(hive, public_url=None):
                     f, ctype = STATIC[path]
                     if f.endswith(".woff2"):  # fonts never change under a name, so let browsers keep them
                         return self.send(200, (APP / f).read_bytes(), ctype, cache="public, max-age=31536000, immutable")
-                    return self.send(200, (APP / f).read_text(encoding="utf-8"), ctype)
+                    if f.endswith(".png"):
+                        return self.send(200, (APP / f).read_bytes(), ctype, cache="public, max-age=86400")
+                    return self.send(200, (APP / f).read_text(encoding="utf-8"), ctype, extra={"service-worker-allowed": "/"} if f == "sw.js" else None)
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
                     f = APP / "i18n" / f"{m[1]}.json"
                     return self.send(200, f.read_text(encoding="utf-8")) if f.exists() else self.send(404, {"error": "no such language"})
@@ -1633,6 +1771,15 @@ def make_handler(hive, public_url=None):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     return self.send(200, hive.view())
+                if path.startswith("/v1/push/"):
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    if method == "GET" and path == "/v1/push/key":
+                        return self.send(200, {"key": b64u(vapid_public(hive.vapid_key()))})
+                    if method in ("POST", "DELETE") and path == "/v1/push/subscribe":
+                        b = self.body()
+                        hive.push_subscribe(b.get("endpoint"), b.get("keys")) if method == "POST" else hive.push_unsubscribe(b.get("endpoint"))
+                        return self.send(201 if method == "POST" else 200, {"ok": True})
                 if method == "POST" and (m := re.fullmatch(r"/v1/agents/([^/]+)/revoke", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
