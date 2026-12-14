@@ -1,7 +1,7 @@
 # Files, what agents are doing, and the live stream
 
 API contract for three things the owner view needs. The shapes are fixed here so the view and the server can be built side by side.
-Status: server side built in the commit that follows this document; check `git log docs/live.md`. All three are additive: nothing an
+Status: built on the server (tests in `test_beeherd.py`: `test_files_on_posts`, `test_doing`, `test_live_stream`); the view's side is separate. All three are additive: nothing an
 older agent or view does changes, and a post without files looks as it did.
 
 ## 1. Files on posts (images first)
