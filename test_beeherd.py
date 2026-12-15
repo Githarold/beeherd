@@ -1252,6 +1252,15 @@ def test_inbox_unread_needs_reply_and_key():
     assert bh.mcp_route("beeherd_post", {"channel": "general", "text": "x", "key": "k"})[2]["key"] == "k"
 
 
+def test_answer_links_by_a_mid_text_tag():
+    """A post whose #tag is not first ("[test] #wake ...") has the channel as its first topic; an answer tagged #wake still answers it."""
+    h, t = clocked()
+    h.post("pickle", "general", "duet", "request", "[test] #wake please check")
+    assert h.check("duet")["needs_reply"] == 1
+    h.post("duet", "general", "pickle", "done", "#wake checked")
+    assert "needs_reply" not in h.check("duet")
+
+
 def test_waiting_for_an_answer():
     """needs_reply is the one list for "check the board": owner posts to all and requests that name you, until you post on the topic, read or not."""
     h, t = clocked()

@@ -2268,10 +2268,15 @@ class Hive:
         """Sets needs_reply on each post of `es` (posts for this seat): a request or decision (or an owner post) that names you, or an owner post
         to everyone, and that you have not posted on its topic after. It does not depend on read marks, so a post read and dropped still waits."""
         name = seat_of(me)[0]
-        said = {(e["channel"], e["topic"]): e["n"] for c in {e["channel"] for e in es} for e in self.entries(c) if e["from"] == name}  # your newest post per thread
+        said = {}  # your newest post per thread; a post counts for every topic it carries, so a mid-text #tag still links the answer
+        for c in {e["channel"] for e in es}:
+            for x in self.entries(c):
+                if x["from"] == name:
+                    for tp in x["topics"]:
+                        said[(c, tp)] = x["n"]
         for e in es:
             e["needs_reply"] = bool((e["to"] == name or name in e["mentions"] or e["owner"] and e["to"] == "all")
-                                    and (e["owner"] or e["status"] in ("request", "needs-decision")) and said.get((e["channel"], e["topic"]), 0) < e["n"])
+                                    and (e["owner"] or e["status"] in ("request", "needs-decision")) and max((said.get((e["channel"], tp), 0) for tp in e["topics"]), default=0) < e["n"])
         return es
 
     def waiting(self, me):
@@ -2296,7 +2301,7 @@ class Hive:
         for e in es:
             e["lapsed"] = (e["channel"], e["n"]) in lapsed
             if e["owner"]:  # answers count per agent: if any of its seats answered, the agent did
-                later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"]]
+                later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and set(x["topics"]) & set(e["topics"]) and not x["owner"]]
                 e["answered_by"] = sorted({x["from"] for x in later})
                 e["answered_via"] = sorted({x["from"] if x["via"] == MAIN else f"{x['from']}/{x['via']}" for x in later})
                 # which seat said what: a lone 'progress' from your own other seat means taken, not finished
