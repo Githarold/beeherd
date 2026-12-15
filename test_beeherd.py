@@ -130,7 +130,9 @@ def test_app():
     assert call("GET", "/v1/inbox?unread=1", token=tok)[0] == 200
     s3, b3 = call("GET", "/v1/calls", token=tok)  # the owner sees what a seat really asked, newest first, no token in it
     assert s3 == 200 and any(x.endswith("GET /v1/inbox?unread=1") for v in b3["calls"].values() for x in v) and tok not in json.dumps(b3)
+    before = json.dumps(h.reads, default=str)
     assert call("GET", "/v1/inbox?needs_reply=1", token=tok)[0] == 200
+    assert json.dumps(h.reads, default=str) == before  # the waiting list marks nothing read: a following unread=1 still shows the rest
     s4, b4 = call("POST", "/v1/posts", {"to": "all", "status": "request", "text": "#k found its room"}, tok)  # no channel: #k lives in general
     assert s4 == 201 and b4["channel"] == "general" and b4["n"] == 2, b4
     h.channel("ideas")
