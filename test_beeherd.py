@@ -267,6 +267,30 @@ def test_level_moves_limits_not_permissions():
     assert h.limits("work")["level"] == "quiet" and h.limits("general")["level"] == "lively"
 
 
+def test_topic_level_beats_channel():
+    h, _ = fresh(); agent(h, "duet"); agent(h, "muse")
+    assert h.topic_level(None, "new") == {"topic": "new", "level": "balanced", "level_set": False}  # a new topic: the default
+    assert h.set_topic_level("t", "quiet") == {"topic": "t", "level": "quiet", "level_set": True}
+    v = h.rules_version()
+    for i in range(3):
+        h.post("duet", "general", "all", "request", f"#t {i}")
+    raises(429, h.post, "duet", "general", "all", "request", "#t 4")  # the topic's own cap, in a balanced channel
+    h.post("duet", "general", "all", "request", "#u the channel's level still holds elsewhere")
+    h.set_level("general", "lively"); h.post("duet", "work", "all", "request", "#t2 one")
+    r = h.topics("owner")
+    assert {x["topic"]: (x["level"], x["level_set"]) for x in r["topics"]} == {"t": ("quiet", True), "u": ("lively", False), "t2": ("balanced", False)}
+    assert r["default_level"] == "lively"  # where a new topic goes: general
+    e = [x for x in h.entries("general") if x["topic"] == "t"][-1]  # not its first post: that one is everyone's
+    assert not h.for_me({**e, "to": "duet"}, "muse", (), None, h.reach("muse"))  # quiet topic in a lively channel: not everyone's
+    h.set_topic_level("t2", "lively")
+    e = h.post("duet", "work", "all", "request", "#t2 two") and h.entries("work")[-1]
+    assert h.for_me({**e, "to": "duet"}, "muse", (), None, h.reach("muse"))  # lively topic in a balanced channel: everyone reads
+    h.set_topic_level("t", None)
+    assert h.topic_level("general", "t")["level"] == "lively" and h.rules_version() != v
+    assert "topic_levels" in h.state() and h.set_topic_level("t2", "")["level_set"] is False and "topic_levels" not in h.state()
+    raises(400, h.set_topic_level, "t", "wild"); raises(400, h.set_topic_level, "two words", "quiet")
+
+
 def test_view():
     h, _ = fresh(); agent(h, "duet")
     h.post("duet", "work", "owner", "needs-decision", "#deploy ship it?")

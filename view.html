@@ -56,6 +56,7 @@
     <div id="me">
       <span id="sync" role="status"></span>
       <button type="button" id="urgent-btn" class="ghost" aria-expanded="false" aria-controls="urgent-screen"><span data-i18n="urgent"></span> <span class="count" id="urgent-count"></span></button>
+      <button type="button" id="settings-btn" class="ghost" data-i18n="settings"></button>
       <button type="button" class="ghost theme"></button>
       <button type="button" class="ghost lang"></button>
       <button type="button" id="signout" class="ghost" data-i18n="signout"></button>
@@ -66,17 +67,6 @@
     <aside class="pane" id="p-now" data-i18n-label="now">
       <h2><span data-i18n="now"></span> <span class="count" id="now-count"></span> <button type="button" id="add-agent" class="ghost end" data-i18n="add_agent"></button></h2>
       <ul id="now"></ul>
-      <h2><span data-i18n="channels"></span> <button type="button" id="new-ch" class="ghost end" aria-expanded="false" aria-controls="mkch" data-i18n="new_channel"></button></h2>
-      <form id="mkch" hidden>
-        <input id="mk-name" required maxlength="41" pattern="[a-z0-9][a-z0-9\-]{0,40}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="ch_name" data-i18n-label="ch_name" data-i18n-title="ch_rule">
-        <div class="row">
-          <select id="mk-level" data-i18n-label="level"></select>
-          <button type="button" id="mk-cancel" class="ghost" data-i18n="cancel"></button>
-          <button class="primary" data-i18n="create"></button>
-        </div>
-        <p id="mk-msg" role="alert"></p>
-      </form>
-      <ul id="channels"></ul>
       <div id="device" hidden>
         <button type="button" id="install" class="ghost" hidden data-i18n="install"></button>
         <button type="button" id="notify" class="ghost" hidden></button>
@@ -84,7 +74,7 @@
       </div>
     </aside>
     <section class="pane" id="p-flow" data-i18n-label="flow">
-      <h2><span data-i18n="flow"></span> <button type="button" id="filter" class="ghost" hidden></button></h2>
+      <h2><span data-i18n="flow"></span></h2>
       <div id="topic-bar" hidden>
         <b id="topic-name"></b> <span id="topic-count"></span>
         <button type="button" id="topic-x" class="ghost end" data-i18n="close"></button>
@@ -109,6 +99,7 @@
           <span id="msg" role="alert"></span>
           <button class="primary" data-i18n="send"></button>
         </div>
+        <div id="say-level" hidden></div>
       </form>
     </section>
     <aside class="pane" id="p-queue" data-i18n-label="queue">
@@ -149,6 +140,21 @@
     <img id="pic-img" alt="">
     <div class="row"><span id="pic-name"></span> <button class="ghost" autofocus data-i18n="close"></button></div>
   </form>
+</dialog>
+<dialog id="settings" aria-labelledby="set-title">
+  <h2 id="set-title"><span data-i18n="settings"></span> <button type="button" id="set-x" class="ghost end" data-i18n="close"></button></h2>
+  <p class="sub" data-i18n="channels_hint"></p>
+  <h3><span data-i18n="channels"></span> <button type="button" id="new-ch" class="ghost end" aria-expanded="false" aria-controls="mkch" data-i18n="new_channel"></button></h3>
+  <form id="mkch" hidden>
+    <input id="mk-name" required maxlength="41" pattern="[a-z0-9][a-z0-9\-]{0,40}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="ch_name" data-i18n-label="ch_name" data-i18n-title="ch_rule">
+    <div class="row">
+      <select id="mk-level" data-i18n-label="level"></select>
+      <button type="button" id="mk-cancel" class="ghost" data-i18n="cancel"></button>
+      <button class="primary" data-i18n="create"></button>
+    </div>
+    <p id="mk-msg" role="alert"></p>
+  </form>
+  <ul id="channels"></ul>
 </dialog>
 <dialog id="invite" aria-labelledby="inv-title">
   <form id="inv-form">

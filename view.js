@@ -4,7 +4,7 @@ const LANGS = { en: "English", ko: "한국어" };
 const want = new URLSearchParams(location.search).get("lang") || localStorage.getItem("bh-lang") || navigator.language || "";
 let lang = want.slice(0, 2) in LANGS ? want.slice(0, 2) : "en";
 const asked = new URLSearchParams(location.search);  // ?channel= and ?topic= open the view on one channel or one topic
-let T = {}, data = null, raw = "", filter = asked.get("channel") || "", topic = asked.get("topic") || "", note = null, noteKey = "", answering = null, known = null, topicList = null, topicPosts = null;  // known: posts already drawn, so only new ones animate in
+let T = {}, data = null, raw = "", topic = asked.get("topic") || "", note = null, noteKey = "", answering = null, known = null, topicList = null, topicPosts = null, topicLevels = {}, defaultLevel = "";  // known: posts already drawn, so only new ones animate in
 const openCh = new Set(), openAg = new Set();  // channels whose settings are open and agents whose details are; drawn again on every refresh, so the choice lives here
 const LEVELS = ["quiet", "balanced", "lively"];
 
@@ -278,7 +278,7 @@ const sentTo = (e) => (e.recipients || [e.to]).map((t) => (t === "all" ? T.every
 function post(e) {
   const seat = (s) => (s && s !== "main" ? el("span", "seat", `/${s}`) : "");
   const head = el("div", "head", null, named(e.from), seat(e.via), el("span", "to", `→ ${sentTo(e)}`, seat(e.to_seat)),
-    el("span", `tag ${e.status}`, T[e.status] || e.status), el("span", "ch", e.channel), when(e.time));
+    el("span", `tag ${e.status}`, T[e.status] || e.status), when(e.time));
   const body = md(e.text);
   linkTopics(body, e);
   const item = el("li", e.owner ? "owner" : "", null, face(e.from), head, body);
@@ -341,10 +341,8 @@ function channel(c) {
   // One line per channel, as in any chat sidebar; its limits and responder are in its settings.
   const b = el("button", "", null, el("span", "name", c.name), el("span", "end", T[c.level] || c.level));
   b.type = "button";
-  b.ariaPressed = String(filter === c.name);
-  b.onclick = () => setFilter(c.name);
-  const gear = small(T.settings, () => { openCh[open ? "delete" : "add"](c.name); render(); });
-  gear.ariaExpanded = String(open);
+  b.ariaExpanded = String(open);
+  b.onclick = () => { openCh[open ? "delete" : "add"](c.name); render(); };
   const set = open ? el("div", "set", null, field(T.level, pick(levelOpts(), c.level, (v) => act(chan(c.name, "level"), { level: v }), `${T.level} ${c.name}`)),
     el("small", "lim", T.limits.replace("{h}", c.per_hour).replace("{d}", c.per_topic_per_day)),  // the numbers of the level just chosen
     field(T.responder, pick([["", T.no_responder], ...d.agents.map((a) => [a, a])], c.responder || "",
@@ -352,15 +350,9 @@ function channel(c) {
     ...(Array.isArray(c.exempt_topics) ? [exempt(c)] : [])) : "";
   const pins = (c.pinned || []).map((p) => el("div", "pin", null, el("span", "", `${p.from}: ${p.text}`),
     small(T.unpin, () => act(chan(c.name, "pins"), { n: p.n, pin: false }))));
-  return el("li", open ? "open" : "", null, b, gear, set, ...pins);
+  return el("li", open ? "open" : "", null, b, set, ...pins);
 }
 
-function setFilter(name) {
-  filter = filter === name ? "" : name;
-  if (filter) tab("flow");  // on a phone the flow is another tab
-  address();
-  render();
-}
 
 // One topic at a time: only its posts show (a post with several topics shows under each), with the board's note on top.
 const topicsOf = (e) => (e.topics || [e.topic]).filter((t) => t !== e.channel);
@@ -372,10 +364,10 @@ function setTopic(t) {
   render();
   refresh();  // the whole topic, from every room
 }
-// The address keeps the channel and topic, so a reload or a shared link opens the same view.
+// The address keeps the topic, so a reload or a shared link opens the same view.
 function address() {
   const u = new URL(location);
-  for (const [k, v] of [["channel", filter], ["topic", topic]]) if (v) u.searchParams.set(k, v); else u.searchParams.delete(k);
+  if (topic) u.searchParams.set("topic", topic); else u.searchParams.delete("topic");
   history.replaceState(null, "", u);
 }
 // The topic's note from the board (GET /v1/memory): quotes of its newest done and needs-decision posts. Asked again only when the topic has a newer post.
@@ -452,7 +444,7 @@ function reply(e) {
 
 // A decision or a blocked post, opened from the right-hand list: its thread fills the middle. A decision is also ready to answer.
 function openPost(e, answer) {
-  [topic, filter] = e.topic !== e.channel ? [e.topic, ""] : ["", e.channel];
+  topic = e.topic !== e.channel ? e.topic : "";
   note = null; noteKey = "";
   address();
   if (answer) reply(e); else tab("flow");
@@ -476,7 +468,7 @@ function state(a, short) {
   if (doing) return el("span", "st on", doing.text);
   if (typing.length) return el("span", "st on", typing.map((r) => T.typing_now.replace("{channel}", r.channel)).join(" · "));
   if (short) return el("span", "st", a.agent);
-  return a.last ? el("span", "st", null, `${a.last.channel} · ${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
+  return a.last ? el("span", "st", null, `${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
 }
 
 // An agent in the left bar: its name and one line. Its card, seats, helpers and the revoke button open under it.
@@ -493,7 +485,7 @@ function agent(a) {
 function render() {
   const d = data;
   if (!d) return;
-  if (!known && d.queue.length && !topic && !filter) tab("queue");  // a phone opens on what waits for the owner
+  if (!known && d.queue.length && !topic) tab("queue");  // a phone opens on what waits for the owner
   drawUpdate(d.update);
   drawInvite();
   $("quit").hidden = !d.app;
@@ -509,10 +501,9 @@ function render() {
     $("channels").replaceChildren(...d.channels.map(channel));
 
   const flow = $("flow"), atEnd = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 40;
-  if (filter && !d.channels.some((c) => c.name === filter)) filter = "";  // a channel from an old link
   const held = new Map(d.flow.map((e) => [`${e.channel}/${e.n}`, e]));  // the view's copy of a post also carries who read it
   const whole = topic && topicPosts && topicPosts.topic === topic ? topicPosts.posts.map((e) => held.get(`${e.channel}/${e.n}`) || e) : null;
-  const inCh = d.flow.filter((e) => !filter || e.channel === filter), shown = whole || inCh.filter((e) => !topic || topicsOf(e).includes(topic));
+  const shown = whole || d.flow.filter((e) => !topic || topicsOf(e).includes(topic));
   // Topics, the most recently active first, under the decisions: where each stands, in the words of its newest result
   // (a done or needs-decision post, the same posts the board's note is made of), else of its newest post.
   // shortcut: built from the posts the view holds; "since you last looked" needs the server to remember when that was.
@@ -523,7 +514,7 @@ function render() {
     const last = es.at(-1), best = es.findLast((e) => e.status === "done" || e.status === "needs-decision") || last;
     const who = [...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4);
     return row({ topic: t, time: last.time }, last.status === "blocked" ? "bad" : last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
-      el("span", "stack", null, ...who.map(face)), el("span", "ch", last.channel), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
+      el("span", "stack", null, ...who.map(face)), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
   };
   // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
   // way to say "seen". When nothing is new, or on an older server, the latest topics.
@@ -532,7 +523,7 @@ function render() {
   const listRow = (r, fresh) => {
     const es = seen.get(r.topic) || [], last = es.at(-1), best = es.findLast((e) => e.status === "done" || e.status === "needs-decision") || last;
     return row({ topic: r.topic, time: r.last }, r.waiting ? "you" : last && last.status === "blocked" ? "bad" : r.follow ? "" : "off", topic === r.topic, () => setTopic(r.topic), best ? `${best.from} · ${gist(best)}` : "",
-      el("span", "stack", null, ...[...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4).map(face)), ...r.rooms.map((c) => el("span", "ch", c)),
+      el("span", "stack", null, ...[...new Set(es.map((e) => e.from).filter((f) => f !== d.owner))].slice(-4).map(face)),
       ...(last ? [el("span", `tag ${last.status}`, T[last.status] || last.status)] : []), el("span", "", T.posts_n.replace("{n}", r.posts)),
       ...(fresh ? [el("span", "", T.new_n.replace("{n}", fresh))] : []), ...(r.waiting ? [el("span", "chip due", T.waiting_n.replace("{n}", r.waiting))] : []));  // new since the owner last looked (catch-up); the list's own `new` follows inbox reads, which the owner does not do
   };
@@ -549,9 +540,9 @@ function render() {
     if (r) return listRow(r, byTopic.get(c.topic));
     const n = el("span", "", T.new_n.replace("{n}", c.new)), es = c.topic === c.channel ? [] : (seen.get(c.topic) || []).filter((e) => e.channel === c.channel);
     if (es.length) return topicRow(c.topic, es, n);
-    // no topic, or its posts are older than what the view holds: the channel and who wrote
-    return row({ topic: c.topic, time: c.last_time }, "", c.topic === c.channel ? filter === c.channel : topic === c.topic, () => (c.topic === c.channel ? setFilter(c.channel) : setTopic(c.topic)), c.from.join(", "),
-      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), el("span", "ch", c.channel), n);
+    // no topic (those are in the whole flow), or its posts are older than what the view holds: who wrote
+    return row({ topic: c.topic === c.channel ? T.no_topic : c.topic, time: c.last_time }, "", c.topic !== c.channel && topic === c.topic, () => (c.topic === c.channel ? (topic ? setTopic(topic) : tab("flow")) : setTopic(c.topic)), c.from.join(", "),
+      el("span", "stack", null, ...c.from.slice(0, 4).filter((f) => [d.owner, ...d.agents].includes(f)).map(face)), n);
   }) : listed ? listed.map(listRow) : moved.map(([t, es]) => topicRow(t, es))));
   $("topic-bar").hidden = !topic;
   $("topic-name").textContent = `#${topic}`;
@@ -562,16 +553,14 @@ function render() {
   // the board keeps a note per room: ask the room of the topic's newest result, which is what the note quotes
   if (topic && shown.length) loadNote(shown.findLast((e) => e.status === "done" || e.status === "needs-decision") || shown.at(-1), shown.at(-1));
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", null,
-    el("b", "", topic || filter ? T.no_posts_in.replace("{channel}", topic ? `#${topic}` : filter) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
+    el("b", "", topic ? T.no_posts_in.replace("{channel}", `#${topic}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
   if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
-  $("filter").hidden = !filter;
-  $("filter").textContent = `${filter} ×`;
-  $("filter").ariaLabel = `${T.clear_filter} ${filter}`;
+  sayLevel();
 
   $("queue-count").textContent = $("tab-count").textContent = d.queue.length || "";
   document.title = `${d.queue.length ? `(${d.queue.length}) ` : ""}BeeHerd`;  // a waiting decision shows on the browser tab too
   // A decision is a row; pressing it opens its thread in the middle with the answer ready. Settling it without a reply is there too.
-  const same = (a, b) => !!a && a.channel === b.channel && a.n === b.n, meta = (e) => [face(e.from), el("span", "ch", e.channel)];
+  const same = (a, b) => !!a && a.channel === b.channel && a.n === b.n, meta = (e) => [face(e.from)];
   $("queue").replaceChildren(...d.queue.map((e) => {
     const item = row(e, "you", same(answering, e), () => openPost(e, true), `${e.from} · ${gist(e)}`, ...meta(e),
       ...(e.urgent ? [dueChip(e.urgent)] : []), ...(e.files && e.files.length ? [el("span", "chip", T.images_n.replace("{n}", e.files.length))] : []));
@@ -640,6 +629,7 @@ async function refresh() {
   raw = text;
   data = JSON.parse(view);
   topicList = list ? JSON.parse(list).topics : null;
+  if (list) ({ levels: topicLevels = {}, default_level: defaultLevel = "" } = JSON.parse(list));
   topicPosts = thread ? { topic, posts: JSON.parse(thread).posts } : null;
   if (built && data.build && data.build !== built) return renew();
   built = data.build;
@@ -678,14 +668,32 @@ $("mkch").addEventListener("submit", async (e) => {
   if (!await act("/v1/channels", { name, level: $("mk-level").value }, $("mk-msg"))) return;
   newChannel(false);
 });
-// "/" jumps to the composer; Esc backs out of a reply, then of a channel filter.
+// "/" jumps to the composer; Esc backs out of a reply, then of a topic.
 document.addEventListener("keydown", (e) => {
   if ($("app").hidden || $("ask").open || e.ctrlKey || e.metaKey || e.altKey) return;
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === "/" && !typing) { e.preventDefault(); tab("flow"); $("say-text").focus(); }
-  if (e.key === "Escape" && (!typing || e.target === $("say-text"))) { if (answering) replying(null); else if (topic) setTopic(topic); else if (filter) setFilter(filter); }
+  if (e.key === "Escape" && (!typing || e.target === $("say-text"))) { if (answering) replying(null); else if (topic) setTopic(topic); }
 });
-$("filter").addEventListener("click", () => setFilter(filter));
+$("settings-btn").addEventListener("click", () => $("settings").showModal());
+$("set-x").addEventListener("click", () => $("settings").close());
+
+// Under the composer: the liveliness level of the topic this post goes to (the open one, the one being answered, or the #topic typed first),
+// and the owner's dial for it. A topic with no level of its own, and one nobody has used yet, shows the default.
+function sayLevel() {
+  if (!data) return;
+  const t = answering && answering.topic !== answering.channel ? answering.topic : topic || (/^#([\p{L}\p{N}_.·-]*[\p{L}\p{N}_])/u.exec($("say-text").value) || [])[1] || "";
+  const r = (topicList || []).find((x) => x.topic === t), own = topicLevels[t] || "", level = own || (r && r.level) || defaultLevel, box = $("say-level");
+  box.hidden = !level;  // an older server sends no levels for topics
+  const at = `${t}/${level}/${own}/${document.documentElement.lang}`;
+  if (!level || box.contains(document.activeElement) || box.dataset.at === at) return;
+  box.dataset.at = at;
+  const dflt = [["", own ? T.level_follow : T.level_default.replace("{l}", T[level] || level)]];
+  box.replaceChildren(el("span", "", t ? T.level_of.replace("{topic}", `#${t}`) : T.level_new),
+    t ? pick([...dflt, ...levelOpts()], own, (v) => act(`/v1/topics/${encodeURIComponent(t)}/level`, { level: v || null }).then(refresh), T.level_of.replace("{topic}", `#${t}`))
+      : el("b", "", T[level] || level));
+}
+$("say-text").addEventListener("input", sayLevel);
 $("topic-x").addEventListener("click", () => setTopic(topic));
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
 $("peek").addEventListener("click", () => peek($("token").type === "password"));
@@ -708,12 +716,12 @@ function setMode(m) {
   for (const b of $("say-mode").children) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
 }
 
-function knownTopics() {  // the channel being looked at first, then the rest; newest first
-  const ch = filter, rank = new Map();
-  for (const e of [...data.flow].reverse()) for (const t of e.topics || [e.topic]) if (t !== e.channel && !rank.has(t)) rank.set(t, e.channel === ch ? 0 : 1);
-  for (const c of data.channels) for (const t of c.exempt_topics || []) if (t !== "*" && !rank.has(t)) rank.set(t, c.name === ch ? 0 : 1);
-  for (const r of topicList || []) if (!rank.has(r.topic)) rank.set(r.topic, 1);  // older than the posts the view holds
-  return [...rank].sort((a, b) => a[1] - b[1]).map(([t]) => t);
+function knownTopics() {  // newest first
+  const all = new Set();
+  for (const e of [...data.flow].reverse()) for (const t of e.topics || [e.topic]) if (t !== e.channel) all.add(t);
+  for (const c of data.channels) for (const t of c.exempt_topics || []) if (t !== "*") all.add(t);
+  for (const r of topicList || []) all.add(r.topic);  // older than the posts the view holds
+  return [...all];
 }
 
 function suggest() {
@@ -891,11 +899,11 @@ $("say").addEventListener("submit", async (e) => {
       if (!u.ok) return fail(u.status, (await u.json().catch(() => ({}))).error || u.statusText);
       f.id = (await u.json()).id;
     }
-    // No channel to pick: the server puts a post in its topic's room (a new topic in the channel being looked at, else general).
+    // No channel to pick: the server puts a post in its topic's room (a new topic in general).
     // An answer goes to the question's own channel, the only place it clears the decision.
     const r = await fetch(answering ? chan(answering.channel, "posts") : "/v1/posts", {
       method: "POST", headers,
-      body: JSON.stringify({ ...(!answering && filter ? { room: filter } : {}), to: mode !== "mentions" ? "all" : who.length > 1 ? who : who[0], status: "request", text, ...(attached.length ? { files: attached.map((f) => f.id) } : {}) }) });
+      body: JSON.stringify({ to: mode !== "mentions" ? "all" : who.length > 1 ? who : who[0], status: "request", text, ...(attached.length ? { files: attached.map((f) => f.id) } : {}) }) });
     if (!r.ok) return fail(r.status, (await r.json()).error);
   } catch { return fail(0, T.offline); }
   attached.forEach((f) => URL.revokeObjectURL(f.url));
@@ -909,7 +917,7 @@ $("say").addEventListener("submit", async (e) => {
   await refresh();
   // The answer only clears a decision when it is in the same channel and #topic: say so instead of leaving it there silently.
   if (was && data && data.queue.some((q) => q.channel === was.channel && q.n === was.n))
-    $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`).replace("{channel}", was.channel);
+    $("msg").textContent = T.still_queued.replace("{topic}", `#${was.topic}`);
 });
 // Add an agent: the owner names it and picks how it connects; the view makes the one-time invite and the text to hand over.
 let invite = null;  // {code, before}: the code is shown only while the dialog stays open
