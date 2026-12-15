@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: `report_due` in `/v1/check` (rules revision 17). The reporter of a thread the owner started, once it has handed the question to other agents, is told to report when every agent it asked has answered or 20 minutes after it asked, without waiting for another post; `beeherd watch` runs at once for it, even past `--max-per-hour`. `/v1/check` also carries `posted` (the seat's post count), and a watch run after which it did not change (nothing posted, a keeper look) no longer uses the hourly cap. A thread used to stall when the answers came in after the reporter's cap was spent.
 - Fixed: a partial read no longer marks everything read. `GET /v1/inbox?unread=1` with more unread than `limit` returns the oldest `limit` and leaves the rest unread (it used to return the newest and mark all), and a channel read narrowed by `topic`/`to`/`from`/`status` or cut by `limit` marks only up to the first unread post it left out (a `?topic=x` read used to mark every other topic in the channel read).
 - Fixed: "answered" follows the thread everywhere, as `needs_reply` already did: an owner post's `answered_by`, the view's read marks and stale flag, and the hand-on to the next agent now count an answer in another room on the same `#topic`, and for a post with no `#topic` any later post in its room; urgent and blocked posts in a room count posts on any topic they carry. Inbox `answers` entries carry their `channel`.
 - Fixed: the one-reporter check also covers a post whose `#topic` comes after other words ("[x] #topic done"), which used to slip past it.

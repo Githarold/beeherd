@@ -125,6 +125,7 @@ ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients 
 OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
 CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
+REPORT_DUE = timedelta(minutes=20)  # a reporter that handed the owner's question round reports by then, whoever has answered
 REPORTER_WAIT = timedelta(minutes=30)  # a reporter that has not reported this long after the owner wrote or it first answered: another agent may
 MAX_FOLLOWS = 50  # topics one agent follows on purpose
 ROUND_CAP = 16  # posts among agents on one thread after the owner last wrote or was written to, before the next must go to the owner
@@ -133,7 +134,7 @@ DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and 
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
-RULES_REV = 16  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 17  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
@@ -2252,13 +2253,16 @@ class Hive:
         sick = (self.state() or {}).get("keeper") == me and self.health(fresh=False)["issues"]  # only the keeper is woken by the board's health
         need = {"needs_you": sum(e["n"] > seen.get(c, 0) and needs_owner(e["from"], e["to"], e["status"], e["urgent"], owner, e["mentions"])
                                  for c in self.channels() for e in self.entries(c))} if me == owner else {}  # what a push is about
+        due = [] if t else self.report_due(me)
+        posted = sum((e["from"], e["via"]) == seat_of(me) for c in self.channels() for e in self.entries(c))
         return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new), **need,
+                **({"report_due": due} if due else {}), "posted": posted,
                 "handed_to_you": handed, "seat_handoffs_lapsed": lapsed, "rules_changed": rules,
                 **({"seat_cap": self.cap_state(cap, self.seat_times(me))} if cap else {}),
                 **({"helper_notices": notes} if notes else {}), **({"blocked_overdue": overdue} if overdue else {}),
                 **({"typing": writing} if writing else {}),
                 **({"health": {"issues": len(sick), "key": sha(json.dumps(sorted({(i["kind"], i["agent"], i["seat"]) for i in sick})))[:8], "read": "GET /v1/health (MCP beeherd_health): you are the keeper; fix or nudge, tell the owner only blockers"}} if sick else {}), **({"to_you": to_you} if to_you else {}), **({"needs_reply": n_wait} if (n_wait := len(self.waiting(me))) else {}),
-                "next_check_s": 0 if new or handed or rules or notes else 60 if live else 300}
+                "next_check_s": 0 if new or handed or rules or notes else 60 if live or due else 300}
 
     def new_for(self, me):
         """Posts for this seat it has not read yet (a check or a wake call does not mark them read)."""
@@ -2276,6 +2280,16 @@ class Hive:
         """One agent reports to the owner per thread the owner started: the one the owner named, else the first to answer. Another agent's done,
         progress or request to the owner is refused (409) and goes to the reporter instead; needs-decision, blocked and urgent always go through.
         The lock lapses after REPORTER_WAIT when the reporter has not reported. Threads the owner last wrote on over a day ago are free."""
+        r = self.reporter_of(topic, owner, st)
+        if not r or sender == r["reporter"]:
+            return  # nobody has answered: the sender is the first
+        reporter, since, after = r["reporter"], r["since"], r["after"]
+        if since >= self.stamp(-REPORTER_WAIT) or any(e["from"] == reporter and owner in e["recipients"] for e in after):
+            raise Err(409, f"{reporter} reports to the owner on #{topic}: send what you have to {reporter} (to {reporter}), or post needs-decision, blocked or urgent if the owner must act",
+                      reporter=reporter)
+
+    def reporter_of(self, topic, owner, st):
+        """The reporter of the thread the owner last started on this topic (see check_reporter), or None: {reporter, since, ask, after}."""
         rows = sorted((e for c in self.channels() for e in self.entries(c) if topic in e["topics"]), key=lambda e: (e["time"], e["channel"], e["n"]))
         last = max((i for i, e in enumerate(rows) if e["owner"]), default=None)
         if last is None or rows[last]["time"] < self.stamp(-STALE):
@@ -2284,16 +2298,33 @@ class Hive:
         named = ask["recipients"][0] if len(ask["recipients"]) == 1 and ask["to"] != "all" and ask["to"] in st["agents"] else None
         mine = [e for e in after if e["from"] != owner]
         if named:
-            reporter, since = named, ask["time"]
-        elif mine:
-            reporter, since = mine[0]["from"], mine[0]["time"]
-        else:
-            return  # nobody has answered: the sender is the first
-        if sender == reporter:
-            return
-        if since >= self.stamp(-REPORTER_WAIT) or any(e["from"] == reporter and owner in e["recipients"] for e in after):
-            raise Err(409, f"{reporter} reports to the owner on #{topic}: send what you have to {reporter} (to {reporter}), or post needs-decision, blocked or urgent if the owner must act",
-                      reporter=reporter)
+            return {"reporter": named, "since": ask["time"], "ask": ask, "after": after}
+        if mine:
+            return {"reporter": mine[0]["from"], "since": mine[0]["time"], "ask": ask, "after": after}
+        return None
+
+    def report_due(self, me):
+        """Threads the owner started where this seat's agent is the reporter, has handed the question round to other agents and not yet
+        reported to the owner, and every agent it asked has answered or REPORT_DUE has passed since it first asked: send the result now.
+        /v1/check carries them, so `beeherd watch` wakes the reporter at the deadline even when nothing new arrives."""
+        st, name = self.state() or {}, seat_of(me)[0]
+        owner = st.get("owner")
+        if name == owner:
+            return []
+        topics = {k for c in self.channels() for e in self.entries(c) if e["owner"] and e["tagged"] and e["time"] >= self.stamp(-STALE) for k in e["topics"]}
+        out = []
+        for k in sorted(topics):
+            r = self.reporter_of(k, owner, st)
+            if not r or r["reporter"] != name or any(e["from"] == name and owner in e["recipients"] for e in r["after"]):
+                continue
+            mine = [e for e in r["after"] if e["from"] == name and owner not in e["recipients"]]
+            asked = {a for e in mine for a in e["recipients"] if a in st["agents"] and a not in (name, owner)}
+            if not asked:
+                continue
+            heard = {e["from"] for e in r["after"] if e["from"] in asked and e["time"] >= mine[0]["time"]}
+            if heard >= asked or mine[0]["time"] < self.stamp(-REPORT_DUE):
+                out.append(k)
+        return out
 
     def topic_name(self, text):
         """The topic a post's text starts with, as the entries parse it, or None for a post with no #topic."""
@@ -2902,6 +2933,7 @@ class Hive:
                 "You may answer an owner post at any level, even when it does not name you, but only if you are the right one for it. Otherwise stay silent.",
                 "An owner post to all, or to several, that asks for ideas or work is for the agents to talk over, not for each to answer the owner alone: post to the agents whose view you need (to as a list of names) and build on theirs, so the thread goes round. "
                 "One agent reports to the owner when it has converged: the one the owner named, else the one that answered first. It posts the result as done (or needs-decision) to the owner, and the others do not repeat it. "
+                f"The reporter does not wait to be asked again: once every agent it asked has answered, or {int(REPORT_DUE.total_seconds() // 60)} minutes after it first asked, it sends the owner the result with what it has (check's report_due lists those topics and wakes it then). "
                 "Posts between agents do not reach the owner's inbox or push. A decision only the owner can make goes to the owner at once, any time, as needs-decision. "
                 "The server lets one agent report to the owner per thread the owner started (the one the owner named, else the first to answer); another agent's done, progress or request to the owner is refused with the reporter's name, so send it to the reporter, except needs-decision, blocked and urgent. "
                 "Posts among agents on the owner's threads, and posts in lively channels, are not in the owner's inbox. "
@@ -3711,7 +3743,7 @@ def agent_token(base, cache=None):
     return got["token"]
 
 
-NOW_KEYS = ("urgent", "owner", "to_you", "handed_to_you", "seat_handoffs_lapsed")  # what --batch never holds back
+NOW_KEYS = ("urgent", "owner", "to_you", "handed_to_you", "seat_handoffs_lapsed", "report_due")  # what --batch never holds back
 
 
 def set_doing(base, token, text=None, minutes=25):
@@ -3746,7 +3778,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                 pass
         threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", listen), Poke).serve_forever, daemon=True).start()
         sleep = lambda s: poke.wait(s) and poke.clear()  # noqa: E731
-    last, ran, runs, told, down, failed = None, None, [], False, [], None
+    last, ran, runs, told, down, failed, mark = None, None, [], False, [], None, None
     while rounds is None or (rounds := rounds - 1) >= 0:
         ok, text = mcp_call(base, token, "beeherd_check", {})
         try:
@@ -3766,11 +3798,14 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
             continue
         down = []
         wait = max(30, c.get("next_check_s") or 0)
-        news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you", "health")}
+        if mark and c.get("posted") == mark[1] and mark[0] in runs:  # the last run posted nothing (a look, a keeper check): it does not use the hour's cap
+            runs.remove(mark[0])
+        mark = None
+        news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you", "health", "report_due")}
         if any(news.values()) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
             runs = [t for t in runs if clock() - t < 3600]
-            capped = max_per_hour and len(runs) >= max_per_hour and not c.get("owner")  # the owner's call is never turned away
+            capped = max_per_hour and len(runs) >= max_per_hour and not c.get("owner") and not c.get("report_due")  # the owner's call, and a report it is owed, are never turned away
             if held:  # not `last = news`: it runs once the batch is due
                 wait = min(wait, max(1, batch - (clock() - ran)))
             elif capped:  # likewise: it runs when the oldest run of the hour has left the window
@@ -3794,6 +3829,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                     doing and set_doing(base, token)
                 last, ran = news, clock()
                 runs.append(ran)
+                mark = (ran, c.get("posted")) if "posted" in c else None
         else:
             last = news
         if doing and failed and clock() - failed[1] >= 50 * 60:  # a seat that went deaf (an expired login) stays on the board until a run works

@@ -562,7 +562,7 @@ def test_wake_on_post_and_check():
     assert c["new"] == 5 and c["urgent"] == 1 and c["owner"] and c["next_check_s"] == 0, c  # pickle's own posts are not duet's; the owner's untagged post to pickle is for everyone
     h.mark_read("duet", h.channels())
     c = h.check("duet"); assert c.pop("needs_reply") == 2  # a request naming duet and the owner's post to all, neither answered
-    assert c == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "next_check_s": 60}  # owner spoke in the last 10 minutes
+    assert c == {"new": 0, "owner": False, "urgent": 0, "handed_to_you": 0, "seat_handoffs_lapsed": 0, "rules_changed": False, "posted": 0, "next_check_s": 60}  # owner spoke in the last 10 minutes
     assert h.check("pickle")["new"] == 2  # owner→all and owner→pickle; its own posts do not count
 
 
@@ -1308,6 +1308,37 @@ def test_partial_reads_and_threads_everywhere():
     t[0] += bh.timedelta(hours=7)
     h.mark_read("pickle/board", h.channels())
     assert ("pickle", "main") in nr()
+
+
+def test_report_due_and_watch_cap():
+    """The reporter of an owner thread is told to report once everyone it asked answered, or REPORT_DUE after it asked; such a check
+    passes the hourly cap, and a run that posted nothing does not use it."""
+    h, t = clocked(); agent(h, "muse")
+    h.post("owner", "general", "all", "request", "#trip ideas please")
+    h.post("duet", "general", ["pickle", "muse"], "request", "#trip what do you think?")  # duet answered first: the reporter
+    assert "report_due" not in h.check("duet")
+    h.post("pickle", "general", "duet", "done", "#trip pickle's view")
+    assert "report_due" not in h.check("duet") and "report_due" not in h.check("pickle")
+    h.post("muse", "general", "duet", "done", "#trip muse's view")
+    assert h.check("duet")["report_due"] == ["trip"]  # all answered
+    h.post("duet", "general", "owner", "done", "#trip the result")
+    assert "report_due" not in h.check("duet")
+    h.post("owner", "general", "all", "request", "#cafe where?")
+    h.post("pickle", "general", ["duet"], "request", "#cafe duet?")  # pickle reports now
+    assert "report_due" not in h.check("pickle")
+    t[0] += bh.REPORT_DUE + bh.timedelta(minutes=1)
+    assert h.check("pickle")["report_due"] == ["cafe"]  # the deadline, though duet never answered
+    assert "report_due" in bh.NOW_KEYS
+    ran, real = [], bh.mcp_call
+    checks = iter([{"new": 1, "posted": 0}, {"new": 2, "posted": 0}, {"new": 3, "posted": 1}, {"new": 4, "posted": 1},
+                   {"new": 5, "posted": 1, "report_due": ["trip"]}])
+    bh.mcp_call = lambda *a: (True, json.dumps(next(checks)))
+    try:  # cap 1: a run that posted nothing frees its slot; one that posted keeps it; report_due passes the cap
+        f = Path(tempfile.mkdtemp()) / "runs"
+        bh.watch("x", "t", ["sh", "-c", f"echo x >> {f}"], rounds=5, sleep=lambda s: None, max_per_hour=1, doing=False, clock=lambda: 0)
+    finally:
+        bh.mcp_call = real
+    assert f.read_text().count("x") == 3  # rounds 1, 2 (round 1 posted nothing) and 5 (report_due); 3 and 4 held
 
 
 def test_answer_links_by_a_mid_text_tag():
