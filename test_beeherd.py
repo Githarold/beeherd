@@ -712,7 +712,7 @@ def test_seat_answers_lapse_tiers():
     h.post("owner", "work", "all", "request", "#q build it?")
     h.post("duet", "work", "owner", "progress", "#q taking it")
     a = h.inbox("duet/dev")[0]["answers"]
-    assert a == [{"agent": "duet", "seat": "main", "status": "progress", "n": 2}]
+    assert a == [{"agent": "duet", "seat": "main", "status": "progress", "n": 2, "channel": "work"}]
     # a handoff to one seat lapses to every seat (the one that handed it too) if that seat does not take it in a cycle
     h.post("duet", "work", "duet/dev", "request", "#q build it")
     assert 3 not in [x["n"] for x in h.inbox("duet")] and h.lapsed() == {}
@@ -1203,6 +1203,14 @@ def test_watch_failure_and_lively():
         bh.mcp_call, bh.set_doing = real
     assert shown == [("working on BeeHerd posts", 25), ("last wake failed (exit 3)", 60), ("working on BeeHerd posts", 25),
                      ("last wake failed (timeout)", 60), ("working on BeeHerd posts", 25), (None, 25)], shown
+    shown.clear(); tick = [0]  # a failed run stays shown past the hour while nothing new comes (an expired login wakes nobody)
+    bh.mcp_call = lambda *a: (True, json.dumps({"new": 1, "next_check_s": 30}))
+    bh.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
+    try:
+        bh.watch("x", "t", ["sh", "-c", "exit 3"], rounds=4, sleep=lambda s: tick.__setitem__(0, tick[0] + 3000), clock=lambda: tick[0])
+    finally:
+        bh.mcp_call, bh.set_doing = real
+    assert shown == [("working on BeeHerd posts", 25), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60)], shown
     h, t = clocked(); agent(h, "hermes")
     h.post("owner", "ideas", "pickle", "request", "#a for pickle only")  # ideas does not exist yet: the owner opens it
     h.set_level("ideas", "lively")
@@ -1252,6 +1260,54 @@ def test_inbox_unread_needs_reply_and_key():
     raises(400, lambda: h.post("duet", "general", "pickle", "done", "#b x", key="bad key!"))
     assert bh.mcp_route("beeherd_inbox", {"unread": True})[1] == "/v1/inbox?limit=50&unread=1"
     assert bh.mcp_route("beeherd_post", {"channel": "general", "text": "x", "key": "k"})[2]["key"] == "k"
+
+
+def test_partial_reads_and_threads_everywhere():
+    """A read that shows only part (unread with a limit, a channel read filtered by topic) leaves the rest unread; an untagged owner post's
+    thread is its room, and answers in any room count for answered_by, read marks and hand-ons; the reporter sees every topic a post carries."""
+    h, t = clocked()
+    for i in range(5):
+        h.post("pickle", "general", "duet", "progress", f"#p{i} note {i}")
+    first = h.inbox("duet", limit=2, unread=True)
+    assert [e["text"] for e in first] == ["#p0 note 0", "#p1 note 1"]  # oldest first: pages forward
+    h.mark_read("duet", h.channels(), {(e["channel"], e["n"]) for e in first})
+    assert [e["text"] for e in h.inbox("duet", limit=2, unread=True)] == ["#p2 note 2", "#p3 note 3"] and h.check("duet")["new"] == 3
+    h.mark_read("duet", ["general"], {("general", 5)})  # a filtered read that showed only #p4: #p2, #p3 stay unread
+    assert h.check("duet")["new"] == 3
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    tok = agent(h, "muse")
+    h.post("pickle", "work", "muse", "progress", "#x one"); h.post("pickle", "work", "muse", "progress", "#y two")
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/channels/work/posts?topic=x", headers={"Authorization": f"Bearer {tok}"})
+    assert [e["text"] for e in json.load(urllib.request.urlopen(req))["posts"]] == ["#x one"]
+    assert [e["text"] for e in h.new_for("muse") if e["channel"] == "work"] == ["#y two"]  # #y was not shown, so it is not read
+    srv.shutdown()
+    # an untagged owner post is answered by any later agent post in its room, tagged or not, and by its topic's answer in another room
+    h.post("owner", "ideas", "all", "request", "anyone free?")
+    t[0] += bh.timedelta(hours=3)
+    h.post("duet", "ideas", "owner", "progress", "#plan me")
+    o = next(e for e in h.inbox("pickle") if e["text"] == "anyone free?")
+    assert o["answered_by"] == ["duet"] and not h.handoffs()
+    assert {r["agent"]: r["state"] for r in h.read_marks(o, ["duet", "pickle"])}["duet"] == "answered"
+    h.post("owner", "ideas", "all", "request", "#trip plan it")
+    t[0] += bh.timedelta(minutes=1)
+    h.post("pickle", "general", "owner", "progress", "#trip on it")  # another room, same topic
+    o = next(e for e in h.inbox("duet") if e["text"] == "#trip plan it")
+    assert o["answered_by"] == ["pickle"] and not h.handoffs()
+    # the reporter: a post carrying #trip second (mid-text) is on the thread
+    raises(409, h.post, "duet", "general", "owner", "done", "[x] #trip done too")
+    # health: a seat whose sibling seat read after its unread posts is not "not reading"; posts handed to the seat itself still count
+    h.join(h.invite("pickle", "board"), "pickle")
+    h.post("duet", "general", "pickle", "progress", "#z hi")
+    h.mark_read("pickle/board", h.channels())
+    t[0] += bh.timedelta(hours=7)
+    h.mark_read("pickle/board", h.channels())
+    nr = lambda: {(i["agent"], i["seat"]) for i in h.health()["issues"] if i["kind"] == "not_reading"}
+    assert ("pickle", "main") not in nr(), nr()
+    h.post("duet", "general", "pickle/main", "request", "#z for main only")
+    t[0] += bh.timedelta(hours=7)
+    h.mark_read("pickle/board", h.channels())
+    assert ("pickle", "main") in nr()
 
 
 def test_answer_links_by_a_mid_text_tag():
