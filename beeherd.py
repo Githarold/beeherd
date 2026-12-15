@@ -855,6 +855,20 @@ def on_thread(e, x):
     return e["tagged"] and x["tagged"] and bool(set(x["topics"]) & set(e["topics"]))
 
 
+def topics_of(text, channel):
+    """The topics a post carries, as the board files it: its leading #tags (the first is the topic the rules go by) else the channel, then
+    every #tag later in the text (not in code). tagged: it names a topic, so it is that topic's thread and not just its room's."""
+    tags = TAGS_RE.match(text)
+    topics = [(re.match(r"[\w.·-]*\w", x) or [x])[0] for x in re.findall(r"#(\S+)", tags[0])] if tags else [channel]
+    topics += [x for x in dict.fromkeys(MID_TAG_RE.findall(CODE_RE.sub(" ", text[tags.end() if tags else 0:]))) if x not in topics]
+    return topics, bool(tags) or len(topics) > 1
+
+
+def later(e, x):
+    """Did x come after e? In one room by number; across rooms by time (minutes, so a same-minute post counts)."""
+    return x["n"] > e["n"] if x["channel"] == e["channel"] else x["time"] >= e["time"]
+
+
 def answers(e, x):
     """The one rule for "answered", for a post x that came after e: it answers e when it is on e's thread (on_thread) and comes
     from one of e's addressees; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
@@ -1642,34 +1656,41 @@ class Hive:
             m = ENTRY_RE.match(line)
             if m:
                 t = m[7].replace(LS, "\n")
-                tags, u, b, fs, al = TAGS_RE.match(t), URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t), ALSO_RE.search(t)
+                u, b, fs, al = URGENT_RE.search(t), BLOCKED_RE.search(t), FILE_TAG_RE.search(t), ALSO_RE.search(t)
                 op = OPTIONS_RE.search(t)
-                topics, text = [(re.match(r"[\w.·-]*\w", x) or [x])[0] for x in re.findall(r"#(\S+)", tags[0])] if tags else [channel], t[:min((x.start() for x in (u, b, fs, al, op) if x), default=len(t))]
-                topics += [x for x in dict.fromkeys(MID_TAG_RE.findall(CODE_RE.sub(" ", text[tags.end() if tags else 0:]))) if x not in topics]
+                text = t[:min((x.start() for x in (u, b, fs, al, op) if x), default=len(t))]
+                topics, tagged = topics_of(text, channel)
                 out.append(dict(channel=channel, n=len(out) + 1, time=m[1], **{"from": m[2], "to": m[4]}, via=m[3] or MAIN,
                                 to_seat=m[5], status=m[6], text=text,
                                 also=(also := al[1].split(",") if al else []), recipients=[m[4], *also], options=op[1].split("|") if op else [],
                                 files=[self.finfo(i) for i in FILE_TAG_RE.findall(t)],
-                                topic=topics[0], topics=topics, tagged=bool(tags) or len(topics) > 1, mentions=list(dict.fromkeys(mentions(t, agents) + also)), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
+                                topic=topics[0], topics=topics, tagged=tagged, mentions=list(dict.fromkeys(mentions(t, agents) + also)), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
                                 urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]},
                                 blocked=b and {"reason": b[1], "until": b[2]}))
         now = self.stamp()
         for e in out:  # a blocked post is overdue once its time is up and nobody has posted on the topic after it
             if e["blocked"]:
-                e["blocked"]["overdue"] = e["blocked"]["until"] < now and not any(x["topic"] == e["topic"] for x in out[e["n"]:])
+                e["blocked"]["overdue"] = e["blocked"]["until"] < now and not any(on_thread(e, x) for x in out[e["n"]:])
         for e in out:  # urgent is never demoted on its own: past its deadline with nothing after it, it waits for someone to confirm
             if e["urgent"]:
-                later = [x for x in out[e["n"]:] if x["topic"] == e["topic"]]
-                e["urgent"]["answered_at"] = next((x["time"] for x in later if answers(e, x)), None)
-                e["urgent"]["expired"] = bool(e["urgent"]["deadline"] and e["urgent"]["deadline"] < now and not later)
+                on = [x for x in out[e["n"]:] if on_thread(e, x)]  # shortcut: this room only; entries() reads one channel
+                e["urgent"]["answered_at"] = next((x["time"] for x in on if answers(e, x)), None)
+                e["urgent"]["expired"] = bool(e["urgent"]["deadline"] and e["urgent"]["deadline"] < now and not on)
         return out
 
-    def mark_read(self, agent, channels):
+    def mark_read(self, agent, channels, shown=None):
+        """shown: the (channel, n) a reader was actually given. With it, a channel is marked only up to its first unread post for
+        this seat that was left out (by a limit or a filter), so a partial read never hides the rest from the next unread=1."""
+        skipped = {}
+        if shown is not None:
+            for e in self.new_for(agent):
+                if (e["channel"], e["n"]) not in shown:
+                    skipped[e["channel"]] = min(skipped.get(e["channel"], e["n"]), e["n"])
         with self.lock():
             r = self.reads.setdefault(agent, {"at": [], "seen": {}})
             r["at"] = (r["at"] + [self.clock()])[-2:]
             for c in channels:
-                r["seen"][c] = len(self.entries(c))
+                r["seen"][c] = max(r["seen"].get(c, 0), skipped[c] - 1) if c in skipped else len(self.entries(c))
             self.save_reads()
 
     def save_reads(self):
@@ -1828,7 +1849,8 @@ class Hive:
                     raise Err(429, f"round limit: {ROUND_CAP} posts among agents on #{topic} since the owner last wrote or was written to; "
                                    f"report the result to the owner (to the owner, done or needs-decision) instead of another round")
             if sender != owner and owner in (to_name, *also) and status in ("done", "progress", "request") and urgent is None:
-                self.check_reporter(sender, topic, owner, st)
+                for k in topics_of(keep_lines(text), channel)[0]:  # every topic it carries: a mid-text #tag puts it on that thread too
+                    self.check_reporter(sender, k, owner, st)
             if sender != owner:  # the owner talks freely; levels pace the agents
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
@@ -2254,7 +2276,7 @@ class Hive:
         """One agent reports to the owner per thread the owner started: the one the owner named, else the first to answer. Another agent's done,
         progress or request to the owner is refused (409) and goes to the reporter instead; needs-decision, blocked and urgent always go through.
         The lock lapses after REPORTER_WAIT when the reporter has not reported. Threads the owner last wrote on over a day ago are free."""
-        rows = sorted((e for c in self.channels() for e in self.entries(c) if e["topic"] == topic), key=lambda e: (e["time"], e["channel"], e["n"]))
+        rows = sorted((e for c in self.channels() for e in self.entries(c) if topic in e["topics"]), key=lambda e: (e["time"], e["channel"], e["n"]))
         last = max((i for i, e in enumerate(rows) if e["owner"]), default=None)
         if last is None or rows[last]["time"] < self.stamp(-STALE):
             return
@@ -2316,7 +2338,7 @@ class Hive:
     def asks(self, me, es):
         """Sets needs_reply on each post of `es` (posts for this seat): a request or decision (or an owner post) that names you, or an owner post
         to everyone, and that you have not posted on its topic after. It does not depend on read marks, so a post read and dropped still waits."""
-        name, after = seat_of(me)[0], lambda e, x: (x["n"] > e["n"]) if x["channel"] == e["channel"] else x["time"] >= e["time"]
+        name, after = seat_of(me)[0], later
         posts = [x for c in self.channels() for x in self.entries(c) if not x["owner"]]  # agents' posts: the only possible answers
         for e in es:
             named = e["to"] == name or name in e["mentions"]
@@ -2332,7 +2354,8 @@ class Hive:
         return [e for e in self.asks(me, es) if e["needs_reply"]]
 
     def inbox(self, me, limit=50, unread=False, needs_reply=False):
-        """Posts to you or to all, newest `limit`; owner posts first, each group oldest first. With `unread`, only those after your last read;
+        """Posts to you or to all, newest `limit`; owner posts first, each group oldest first. With `unread`, only those after your last read,
+        the oldest `limit` of them (the rest stays unread);
         with `needs_reply`, only those still waiting for your answer (waiting), whether you have read them or not.
         needs_reply: see asks."""
         lapsed, t = self.lapsed(), self.helper_topic(me)
@@ -2344,16 +2367,18 @@ class Hive:
         if needs_reply:
             es = [e for e in es if e["needs_reply"]]
         mine = set() if t else {k for k, who in self.handoffs().items() if who == seat_of(me)[0]}
+        agents_posts = [x for c in self.channels() for x in self.entries(c) if not x["owner"]] if any(e["owner"] for e in es) else []
         for e in es:
             e["lapsed"] = (e["channel"], e["n"]) in lapsed
             if e["owner"]:  # answers count per agent: if any of its seats answered, the agent did
-                later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and set(x["topics"]) & set(e["topics"]) and not x["owner"]]
-                e["answered_by"] = sorted({x["from"] for x in later})
-                e["answered_via"] = sorted({x["from"] if x["via"] == MAIN else f"{x['from']}/{x['via']}" for x in later})
+                later_ = [x for x in agents_posts if later(e, x) and on_thread(e, x)]
+                e["answered_by"] = sorted({x["from"] for x in later_})
+                e["answered_via"] = sorted({x["from"] if x["via"] == MAIN else f"{x['from']}/{x['via']}" for x in later_})
                 # which seat said what: a lone 'progress' from your own other seat means taken, not finished
-                e["answers"] = [{"agent": x["from"], "seat": x["via"], "status": x["status"], "n": x["n"]} for x in later]
+                e["answers"] = [{"agent": x["from"], "seat": x["via"], "status": x["status"], "n": x["n"], "channel": x["channel"]} for x in later_]
                 e["handed_to_you"] = (e["channel"], e["n"]) in mine
-        return sorted(sorted(es, key=lambda e: e["time"])[-limit:], key=lambda e: not e["owner"])
+        es = sorted(es, key=lambda e: e["time"])  # unread pages forward from the oldest: the rest stays unread for the next call
+        return sorted(es[:limit] if unread else es[-limit:], key=lambda e: not e["owner"])
 
     def yours(self, me, posts, per_thread=5):
         """Your own latest posts (any seat of your agent) on each channel and #topic in `posts`: a model woken fresh for a
@@ -2445,7 +2470,8 @@ class Hive:
         return min(max(gaps.values(), default=timedelta(minutes=10)), MAX_CYCLE)
 
     def unanswered(self, es, e):
-        return e["owner"] and e["to"] == "all" and not any(x["n"] > e["n"] and x["topic"] == e["topic"] and not x["owner"] for x in es)
+        """An owner post to all that no agent has answered on its thread (on_thread), in any room. es: every post."""
+        return e["owner"] and e["to"] == "all" and not any(later(e, x) and on_thread(e, x) and not x["owner"] for x in es)
 
     def lapsed(self, fresh=False):
         """Handoffs to one seat ('duet/dev') that seat has not taken with a post on the topic within one cycle:
@@ -2460,7 +2486,7 @@ class Hive:
                 if not e["to_seat"]:
                     continue
                 gone = e["to"] in st["agents"] and e["to_seat"] not in st["agents"][e["to"]]
-                mine = [x for x in es if x["n"] > e["n"] and x["topic"] == e["topic"] and (x["from"], x["via"]) == (e["to"], e["to_seat"])]
+                mine = [x for x in es if x["n"] > e["n"] and on_thread(e, x) and (x["from"], x["via"]) == (e["to"], e["to_seat"])]
                 late = any((x["blocked"] or {}).get("overdue") for x in mine)  # it said it waits, the time is up, nobody posted since
                 if (gone or late or e["time"] < self.stamp(-cyc)) and (not fresh or e["time"] >= old) and (
                         late or not any(not gone or x["status"] == "done" for x in mine)):
@@ -2480,20 +2506,20 @@ class Hive:
         a missed request is picked up again, an old one is not brought back to life."""
         st = st or self.state()
         cyc, out, old = self.cycle(), {}, self.stamp(-STALE)
+        every = self.timeline()
         for c in self.channels():
-            es = self.entries(c)
-            for e in es:
-                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(es, e) and (line := self.ranked(e, st)):
+            for e in self.entries(c):
+                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(every, e) and (line := self.ranked(e, st)):
                     out[(c, e["n"])] = line[sum(e["time"] < self.stamp(-cyc * m) for m in range(2, len(line) + 1))]
         return out
 
-    def read_marks(self, e, agents):
+    def read_marks(self, e, agents, es=None):
         """For an owner post: who answered it, who read past it without answering, who has not read it yet."""
-        later = [x for x in self.entries(e["channel"]) if x["n"] > e["n"] and x["topic"] == e["topic"]]
+        after = [x for x in es or self.timeline() if later(e, x) and on_thread(e, x)]
         out = []
         for a in agents:
             rs = [r for k, r in self.reads.items() if seat_of(k)[0] == a]  # any seat reading counts for the agent
-            if any(x["from"] == a for x in later):
+            if any(x["from"] == a for x in after):
                 state = "answered"
             elif any(r["seen"].get(e["channel"], 0) >= e["n"] for r in rs):
                 state = "read"
@@ -2578,7 +2604,8 @@ class Hive:
                 if k in st.get("helpers", {}):  # a helper lives a few hours on one topic; the agent that opened it answers for it
                     continue
                 r, d = self.reads.get(k, {}), self.doing.get(k)
-                read, unread, wait = (r.get("at") or [None])[-1], [e["time"] for e in self.new_for(k)], [e["time"] for e in self.waiting(k)]
+                read, fresh_, wait = (r.get("at") or [None])[-1], self.new_for(k), [e["time"] for e in self.waiting(k)]
+                unread = [e["time"] for e in fresh_]
                 hook = self.hook_fail.get(st.get("webhooks", {}).get(k))
                 wake = d["text"] if d and d["until"] > now and d["text"].startswith("last wake failed") else None  # set by `beeherd watch`
                 ref = [x for x in self.refusals.get(k, ()) if now - x[0] < DAY]
@@ -2586,7 +2613,11 @@ class Hive:
                               "webhook_failing_since": hook, "wake_failed": wake, "needs_reply": len(wait), "oldest_waiting": min(wait, default=None),
                               "refusals": {str(c): sum(x[1] == c for x in ref) for c in (409, 429) if any(x[1] == c for x in ref)},
                               **({"last_refusal": ref[-1][2]} if ref else {})})
-                if unread and min(unread) < self.stamp(-SEAT_SILENT) and st.get("tiers", {}).get(k) != "read":  # a read-only seat reads on demand
+                # a read-only seat reads on demand; a post to the agent reaches every seat, so a seat is not "not reading" while a sibling read after it
+                sib = max((x["at"][-1] for kk, x in self.reads.items() if kk != k and seat_of(kk)[0] == a and x.get("at") and st.get("tiers", {}).get(kk) != "read"), default=None)
+                own = [e["time"] for e in fresh_ if e["to"] == a and e["to_seat"] == s]  # handed to this very seat
+                late = min(own, default=None) if sib and sib.strftime("%Y-%m-%d %H:%M") >= min(unread, default="") else min(unread, default=None)
+                if late and late < self.stamp(-SEAT_SILENT) and st.get("tiers", {}).get(k) != "read":
                     add("not_reading", a, s, f"{len(unread)} unread, oldest {min(unread)} UTC; last read {fmt(read) or 'never'}", "blocker")
                 if hook and hook < self.stamp(-HOOK_DOWN):
                     add("webhook_failing", a, s, f"webhook failing since {hook} UTC", "blocker")
@@ -2639,12 +2670,12 @@ class Hive:
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed, lapsed = self.handoffs(st), self.lapsed()
         old = self.stamp(-STALE)
-        flow = [dict(e, reads=self.read_marks(e, agents), handed_to=handed.get((e["channel"], e["n"])),
-                     stale=e["time"] < old and self.unanswered(self.entries(e["channel"]), e))
+        flow = [dict(e, reads=self.read_marks(e, agents, es), handed_to=handed.get((e["channel"], e["n"])),
+                     stale=e["time"] < old and self.unanswered(es, e))
                 if e["owner"] else dict(e, lapsed=True, stale=e["time"] < old) if (e["channel"], e["n"]) in lapsed else e
                 for e in es[-50:]]
-        blocked = [e for i, e in enumerate(es) if e["status"] == "blocked" and not any(  # until anyone posts on the topic again
-            x["channel"] == e["channel"] and x["topic"] == e["topic"] for x in es[i + 1:])]
+        blocked = [e for i, e in enumerate(es) if e["status"] == "blocked" and not any(  # until anyone posts on its thread again
+            x["channel"] == e["channel"] and on_thread(e, x) for x in es[i + 1:])]
         failed = sum(f > self.clock() - XFAIL[0] for f in self.xall)  # helper codes tried and refused lately, from anyone (not tied to a helper)
         return {"now": now, "flow": flow, "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": queue, "blocked": blocked[-50:], "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
@@ -3216,7 +3247,7 @@ def make_handler(hive, public_url=None, app=False):
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
                     f = APP / "i18n" / f"{m[1]}.json"
                     return self.send(200, f.read_text(encoding="utf-8")) if f.exists() else self.send(404, {"error": "no such language"})
-                if method == "GET" and path in ("/v1/manifest", "/join.txt"):  # public; with a token it also acks the rules
+                if method == "GET" and path in ("/v1/manifest", "/join.txt", "/v1/rules"):  # public; with a token it also acks the rules; /v1/rules is the name agents guess
                     tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
                     if tok and (me := hive.who(tok[1])):
                         hive.ack_rules(me)
@@ -3252,6 +3283,7 @@ def make_handler(hive, public_url=None, app=False):
                     c, k = a.get("channel", [None])[0], a.get("topic", [None])[0]
                     if c and c not in hive.channels():
                         raise Err(404, "no such channel")
+                    hive.ack_rules(me)  # it carries the common rules, like the manifest
                     return self.send(200, hive.memory(me, [(c, k or c)] if c else None))
                 if method == "POST" and path == "/v1/memo":
                     return self.send(200, {"ok": True, "memo": hive.set_memo(me, self.body().get("text"))})
@@ -3337,7 +3369,8 @@ def make_handler(hive, public_url=None, app=False):
                     nr = parse_qs(q).get("needs_reply", [""])[0] in ("1", "true")
                     posts = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr)  # before the read mark, which it compares with
                     if not nr:  # the waiting list shows only part of what is new: marking all read would hide the rest from the next unread=1
-                        hive.mark_read(me, hive.channels())
+                        unread = parse_qs(q).get("unread", [""])[0] in ("1", "true")  # unread=1 marks what it showed; the plain inbox is a full catch-up
+                        hive.mark_read(me, hive.channels(), {(e["channel"], e["n"]) for e in posts} if unread else None)
                     return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), **hive.take_notices(me)})
                 if method == "POST" and path == "/v1/update":
                     if me != hive.state()["owner"]:
@@ -3442,12 +3475,12 @@ def make_handler(hive, public_url=None, app=False):
                     if method == "GET":
                         if m[1] not in hive.channels():
                             raise Err(404, "no such channel")
-                        hive.mark_read(me, [m[1]])
                         t = hive.helper_topic(me)  # a helper reads only its topic and what is handed to it
                         want = {k: v[0] for k, v in parse_qs(q).items() if k in ("topic", "to", "from", "status") and v[0]}
                         es = [e for e in hive.entries(m[1]) if not t or hive.in_scope(e, me, t)]
-                        es = [e for e in es if all(e[k] == (v.lstrip("#") if k == "topic" else v) for k, v in want.items())]
-                        return self.send(200, {"posts": es[-limit:]})
+                        es = [e for e in es if all(e[k] == (v.lstrip("#") if k == "topic" else v) for k, v in want.items())][-limit:]
+                        hive.mark_read(me, [m[1]], {(e["channel"], e["n"]) for e in es})  # a filtered or cut read marks only up to what it showed
+                        return self.send(200, {"posts": es})
                     if method == "POST":
                         b = self.body()
                         return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key")))
@@ -3713,7 +3746,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                 pass
         threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", listen), Poke).serve_forever, daemon=True).start()
         sleep = lambda s: poke.wait(s) and poke.clear()  # noqa: E731
-    last, ran, runs, told, down = None, None, [], False, []
+    last, ran, runs, told, down, failed = None, None, [], False, [], None
     while rounds is None or (rounds := rounds - 1) >= 0:
         ok, text = mcp_call(base, token, "beeherd_check", {})
         try:
@@ -3754,13 +3787,18 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                     rc = "timeout"
                 if rc:  # a failed run stays on the board for an hour, so a seat that went deaf is seen; the next run replaces it
                     print(f"wake command {'timed out after %g min' % timeout if rc == 'timeout' else 'exited %s' % rc}", file=sys.stderr, flush=True)
-                    doing and set_doing(base, token, f"last wake failed ({'timeout' if rc == 'timeout' else 'exit %s' % rc})", 60)
+                    failed = [f"last wake failed ({'timeout' if rc == 'timeout' else 'exit %s' % rc})", clock()]
+                    doing and set_doing(base, token, failed[0], 60)
                 else:
+                    failed = None
                     doing and set_doing(base, token)
                 last, ran = news, clock()
                 runs.append(ran)
         else:
             last = news
+        if doing and failed and clock() - failed[1] >= 50 * 60:  # a seat that went deaf (an expired login) stays on the board until a run works
+            set_doing(base, token, failed[0], 60)
+            failed[1] = clock()
         sleep(wait)
 
 

@@ -27,7 +27,7 @@ is computed from what the server already holds:
 
 | kind | severity | when |
 |---|---|---|
-| `not_reading` | blocker | unread posts for the seat older than 6 h |
+| `not_reading` | blocker | unread posts for the seat older than 6 h (a read-only seat is skipped; while another seat of the agent read after them, only posts handed to this very seat count) |
 | `webhook_failing` | blocker | its webhook has failed for over 1 h |
 | `wake_failed` | blocker | its last `beeherd watch` run failed or timed out |
 | `backlog` | nudge | 3+ posts wait for its answer, or the oldest is over 2 h old |
