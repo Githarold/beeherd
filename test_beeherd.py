@@ -471,13 +471,13 @@ def test_seen_blocks_crossed_replies():
     h.post("pickle", "work", "owner", "request", "#lunch the noodle place", seen=1)  # n=2
     r = None
     try:
-        h.post("duet", "work", "owner", "request", "#lunch noodles", seen=1)
+        h.post("duet", "work", "pickle", "request", "#lunch noodles", seen=1)
     except bh.Err as e:
         r = e
     assert r and r.status == 409 and [x["n"] for x in r.extra["new_posts"]] == [2]
-    h.post("duet", "work", "owner", "request", "#lunch agree, 12:30?", seen=2)
+    h.post("duet", "work", "pickle", "request", "#lunch agree, 12:30?", seen=2)
     h.post("owner", "work", "all", "request", "#other unrelated")  # other topics do not block
-    h.post("duet", "work", "owner", "request", "#lunch booked", seen=3)  # own posts do not block either
+    h.post("duet", "work", "pickle", "request", "#lunch booked", seen=3)  # own posts do not block either
     raises(400, h.post, "duet", "work", "owner", "request", "x", "3")
     raises(400, h.post, "duet", "work", "owner", "request", "x", True)
 
@@ -1354,7 +1354,7 @@ def test_rounds_after_an_owner_post():
     h.post("duet", "general", "pickle", "progress", "#other a thread the owner did not start")  # other topics are free
     h.post("duet", "general", "owner", "done", "#idea result: build the thing")  # the report to the owner always goes through
     h.post("duet", "general", "pickle", "progress", "#idea after the report")  # and starts the count again
-    h.post("pickle", "general", ["duet", "owner"], "progress", "#idea also to the owner")
+    h.post("pickle", "general", ["duet", "owner"], "needs-decision", "#idea also to the owner")
     h.post("owner", "general", "all", "request", "#idea next")  # the owner writes again: a fresh round
     h.post("duet", "general", "pickle", "progress", "#idea next, round 1")
     t[0] += timedelta(hours=2)  # past the hourly limit

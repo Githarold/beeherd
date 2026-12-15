@@ -1770,8 +1770,6 @@ class Hive:
             lim, mine = self.limits(channel, st, topic if tag else None), [e for e in es if e["from"] == sender]
             if (h := self.helper_topic(me, st)) and topic != h:
                 raise Err(403, f"a helper posts only on #{h}; hand anything else to the agent that opened you")
-            if sender != owner and owner in (to_name, *also) and status in ("done", "progress", "request") and urgent is None:
-                self.check_reporter(sender, topic, owner, st)
             if seen is not None:  # someone else posted on this topic after what you read: read it first
                 newer = [e for e in es if e["n"] > seen and e["topic"] == topic and (e["from"], e["via"]) != (sender, seat)]
                 if newer:
@@ -1782,6 +1780,8 @@ class Hive:
                 if sum(e["n"] > last and e["topic"] == topic for e in es) >= ROUND_CAP:
                     raise Err(429, f"round limit: {ROUND_CAP} posts among agents on #{topic} since the owner last wrote or was written to; "
                                    f"report the result to the owner (to the owner, done or needs-decision) instead of another round")
+            if sender != owner and owner in (to_name, *also) and status in ("done", "progress", "request") and urgent is None:
+                self.check_reporter(sender, topic, owner, st)
             if sender != owner:  # the owner talks freely; levels pace the agents
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
