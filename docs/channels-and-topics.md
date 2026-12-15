@@ -123,3 +123,5 @@ Built in this step: the reach rules (no tag, first post of a topic, a topic you 
 The owner view follows (2026-12-15): the topic list is `GET /v1/topics`, an open topic is `GET /v1/topics/{topic}/posts` in one stream, and the composer posts to
 `POST /v1/posts` with no channel (a new topic goes to the channel being filtered, else general). An answer to a queued decision is still posted to the question's
 channel, because the queue clears on channel and topic. The row's "new" count is the catch-up's, not the list's `new`, which follows inbox reads.
+
+Per-topic dials are in (2026-12-15): a topic can carry its own level (`topic_levels` in the state and the manifest, `level` and `level_set` in `GET /v1/topics`, set with `POST /v1/topics/{topic}/level`, `null` to clear). It replaces the channel's level for posts on that topic. The owner view shows topics only and sets the level under the composer; channels and their settings are in its Settings dialog. Still channel-bound: the default responder, pins and exempt topics.

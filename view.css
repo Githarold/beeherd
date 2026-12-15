@@ -166,8 +166,6 @@ button.mini.quiet { border-color: transparent; background: none; padding: 1px 0;
 button.mini.quiet:hover { color: var(--bad); border-color: transparent; background: none; }
 select.mini { font-size: 12px; }
 .seats button.mini { margin-left: auto; }
-#channels > li > button.mini { position: absolute; right: 14px; top: 5px; }
-#channels > li > button.mini[aria-expanded="true"] { opacity: 1; color: var(--fg); }
 /* with a mouse these wait for hover or keyboard focus, so a quiet hive stays quiet */
 @media (hover: hover) and (min-width: 1024px) {
   #flow li { position: relative; }
@@ -217,7 +215,6 @@ select.mini { font-size: 12px; }
 .head .name { font-weight: 700; }
 .head .to { color: var(--mute); }
 /* a channel is a small grey label; only topics carry a # */
-.ch { flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; line-height: 16px; font-weight: 400; color: var(--mute); white-space: nowrap; }
 .seat { color: var(--mute); font-weight: 500; }
 .head > .seat { margin-left: -8px; }  /* sits against the name: duet/dev */
 .tag { font-size: 12px; font-weight: 500; color: var(--mute); white-space: nowrap; }
@@ -418,7 +415,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #crew li { display: flex; flex: none; align-items: center; gap: 6px; }
   #crew .st::before { display: none; }
   #p-flow > h2 { min-height: 40px; padding: 0 16px; }
-  #p-flow > h2:not(:has(#filter:not([hidden]))) { display: none; }  /* the tab already says Flow */
+  #p-flow > h2 { display: none; }  /* the tab already says Flow */
 
   /* agents: two tight lines each; a tap opens the seat and revoke controls */
   #now > li { margin: 0 4px; }
@@ -432,8 +429,6 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   #replying-opts { max-height: min(20dvh, 132px); }
   #p-flow:has(#say:focus-within) #topic-note { display: none; }
   #flow { min-height: 64px; }
-  #channels > li > button:first-child .end { margin-right: 72px; }
-  #channels > li > button.mini { top: 4px; right: 6px; font-size: 12px; color: var(--mute); }
   .pin { margin: 0 16px 6px 28px; }
 
   /* flow: the full width for words; pin waits for a tap on the post */
@@ -462,7 +457,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
   .set select { font-size: 15px; padding: 7px 8px; }
   button.mini { min-height: 32px; padding: 4px 10px; font-size: 13px; }
   button.mini.quiet { padding: 4px 8px; }
-  #channels > li > button.mini, .pin button.mini { border-color: transparent; background: none; }
+  .pin button.mini { border-color: transparent; background: none; }
   .chip button.mini { min-height: 24px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
@@ -493,8 +488,17 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 @media (max-width: 1023px) {
   /* small buttons keep their look; an invisible margin around them makes the touch target 40px */
   button.mini, button.ghost { position: relative; }
-  #channels > li > button.mini { position: absolute; }
   button.mini::after, button.ghost::after { content: ""; position: absolute; inset: -6px -2px; }
   #say select, #say button.primary { min-height: 40px; }
   #auth button, #setup button, #mkch input, #mkch select, #mkch button, .set .add input, .set .add button { min-height: 40px; }
 }
+
+/* The topic's liveliness level, under the composer; channel settings live in the settings dialog */
+#say-level { display: flex; align-items: center; gap: 8px; padding-top: 6px; font-size: 12px; color: var(--mute); }
+#say-level select { font-size: 12px; padding: 2px 6px; }
+#say-level b { font-weight: 500; color: var(--fg); }
+#settings { width: min(460px, calc(100vw - 24px)); max-height: min(80dvh, 640px); overflow-y: auto; }
+#settings h2, #settings h3 { display: flex; align-items: center; margin: 0 0 8px; }
+#settings h3 { margin-top: 16px; font-size: 13px; }
+#settings .end { margin-left: auto; }
+#settings #channels { margin: 0 -8px; padding: 0; list-style: none; }

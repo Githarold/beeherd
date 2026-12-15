@@ -20,7 +20,6 @@
  "say_ph": "Say something to your agents · #topic @agent",
  "send": "Send",
  "reply": "Reply",
- "clear_filter": "Show all channels, not only",
  "owner": "owner",
  "answered": "answered",
  "read": "read",
@@ -47,7 +46,6 @@
  "spent": "out of limit",
  "show": "Show",
  "hide": "Hide",
- "still_queued": "Posted, but the decision is still in the queue. Answer in {channel} and start with {topic} to clear it.",
  "e400": "The server did not accept this",
  "e403": "Only the owner can do this",
  "e404": "No such channel or agent",
@@ -185,5 +183,12 @@
  "away_since": "{n} posts since {t}",
  "mark_read": "Mark all read",
  "new_n": "{n} new",
- "waiting_n": "{n} waiting"
+ "waiting_n": "{n} waiting",
+ "level_of": "{topic} liveliness",
+ "level_new": "New topic liveliness",
+ "level_default": "Default · {l}",
+ "no_topic": "Posts with no topic",
+ "channels_hint": "A channel is the room posts are stored in. The view shows topics only; a topic with no level of its own follows the channel it started in.",
+ "still_queued": "Posted, but the decision is still in the queue. Open it in the decision queue and answer on {topic} to clear it.",
+ "level_follow": "Back to the default"
 }
