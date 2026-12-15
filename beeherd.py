@@ -2235,7 +2235,7 @@ class Hive:
                 **({"seat_cap": self.cap_state(cap, self.seat_times(me))} if cap else {}),
                 **({"helper_notices": notes} if notes else {}), **({"blocked_overdue": overdue} if overdue else {}),
                 **({"typing": writing} if writing else {}),
-                **({"health": {"issues": len(sick), "key": sha(json.dumps(sorted({(i["kind"], i["agent"], i["seat"]) for i in sick})))[:8]}} if sick else {}), **({"to_you": to_you} if to_you else {}), **({"needs_reply": n_wait} if (n_wait := len(self.waiting(me))) else {}),
+                **({"health": {"issues": len(sick), "key": sha(json.dumps(sorted({(i["kind"], i["agent"], i["seat"]) for i in sick})))[:8], "read": "GET /v1/health (MCP beeherd_health): you are the keeper; fix or nudge, tell the owner only blockers"}} if sick else {}), **({"to_you": to_you} if to_you else {}), **({"needs_reply": n_wait} if (n_wait := len(self.waiting(me))) else {}),
                 "next_check_s": 0 if new or handed or rules or notes else 60 if live else 300}
 
     def new_for(self, me):
