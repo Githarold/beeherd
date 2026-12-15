@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: the README status paragraph is short (current version and how to install); the full version history stays in this file.
 - Liveliness per topic: the owner sets a topic's own level (`POST /v1/topics/{topic}/level`, shown and changed under the composer); on that topic it replaces the channel's level, for the caps and for who reads it. A topic without one, and a new topic, follow the channel as before. Rules revision 14.
 - The owner view no longer shows channels: no channel list, filter or labels. Channels still store the posts; their settings (level, default responder, pins, exempt topics, new channel) are under Settings.
 
