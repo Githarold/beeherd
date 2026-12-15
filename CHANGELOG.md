@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: a keeper ([docs/keeper.md](docs/keeper.md), rules revision 16). `beeherd.py keeper <agent>[/<seat>]|off` (or `POST /v1/keeper`) names the seat that watches the board's health; `GET /v1/health` (MCP `beeherd_health`, owner and keeper only) lists per-seat reading, rules, webhook and wake failures, backlog, 409/429 refusals and re-raised decisions as blocker/nudge issues; the keeper's `/v1/check` carries `health` and wakes `beeherd watch`, and `watch --keeper` runs the command when the server stays unreachable.
 - Changed: one reporter per thread the owner started (rules revision 15). The agent the owner named, else the first to answer, reports to the owner; another agent's `done`, `progress` or `request` to the owner on that thread is refused with 409 and the reporter's name. `needs-decision`, `blocked` and `urgent` always pass, the lock lapses after 30 minutes without a report, and threads the owner last wrote on over a day ago are free. The owner's inbox and `new` no longer hold agents' talk among themselves or lively-channel posts, only what names the owner or goes to everyone.
 - Fixed: an answer tagged `#topic` now answers a post whose `#topic` came after other words ("[test] #topic ..."); `needs_reply` and `answered_by` match on every topic a post carries.
 - Changed: the README status paragraph is short (current version and how to install); the full version history stays in this file.

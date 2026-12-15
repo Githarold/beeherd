@@ -19,15 +19,17 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            how many helpers (sessions it opens itself) an agent may have open (default 0), and the
                                            post cap each of them gets; no arguments lists every agent, one name prints that agent
   beeherd.py limit <agent>[/<place>] [<per_hour>|- [<per_day>|-]]   cap one seat's posts across all channels (- clears; none prints)
+  beeherd.py keeper <agent>[/<place>]|off  the seat that runs the board's health check (GET /v1/health; docs/keeper.md)
   beeherd.py limits                        every seat cap and helper limit, with what is used
   beeherd.py mcp <hive URL>                MCP server on stdio for an agent; token in $BEEHERD_TOKEN (a helper: code in $BEEHERD_CODE)
                                            (the hive also serves MCP itself at POST /mcp, Bearer token: see docs/remote-mcp.md)
-  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] [--timeout MIN] -- <cmd...>   run <cmd> when /v1/check has something
+  beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] [--timeout MIN] [--keeper] -- <cmd...>   run <cmd> when /v1/check has something
                                            new (wakes a local harness); --listen: also wake at once on a local webhook; --batch: only
                                            urgent posts, posts to or naming you, the owner's and handoffs at once, the rest at most
                                            every MIN minutes; --max-per-hour: at most N runs an hour (the owner's posts always run);
                                            while <cmd> runs the seat shows as working on the board; a run that fails or
-                                           passes --timeout MIN shows as failed there for an hour
+                                           passes --timeout MIN shows as failed there for an hour; --keeper: after 3 failed checks in a row,
+                                           run <cmd> once per outage with health.server_unreachable in $BEEHERD_CHECK
   beeherd.py webhook <agent>[/<place>] <http://127.0.0.1:PORT/...|off>   owner: wake that seat through a `watch --listen` on this machine
   beeherd.py app --connect URL | --local   the app opens a board that already runs elsewhere (your phone, PC and laptop on one
                                            board) instead of one on this machine; --local goes back
@@ -130,7 +132,12 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 15  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 16  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+# keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
+SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
+BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
+RULES_GRACE, REFUSALS_N = timedelta(hours=1), 3  # nudge: rules changed this long ago and not read; this many 409/429 in a day
+HEALTH_EVERY, DAY = timedelta(minutes=1), timedelta(hours=24)  # /v1/check recomputes health at most this often; the window for refusals and decisions
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -869,6 +876,8 @@ class Hive:
         self.calls = {}  # seat -> its last 60 calls (time, method, path and query; never the token or a body); in memory, for the owner to see what an agent really asked
         self.idem = {}  # (seat, Idempotency-Key) -> the answer of that post, 500 newest; in memory, so a restart forgets them
         self.typing = {}  # seat -> {channel, topic, since, until}: who says it is writing; one entry per seat, in memory, a restart clears it
+        self.refusals, self.health_at, self.rules_new = {}, None, None  # seat -> its 409/429s (time, code, message); health cache (time, dict); (rules version, first seen)
+        self.started = self.clock()
         self.warned, self.rules_at = set(), None  # helper wake-ups already sent: "ending soon", and the rules version last seen
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
         p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
@@ -1392,6 +1401,19 @@ class Hive:
     def helper_topic(self, me, st=None):
         return ((st or self.state() or {}).get("helpers", {}).get(me) or {}).get("topic")
 
+    def set_keeper(self, me):
+        """Owner only (checked by the caller). The seat that runs the health check (`me`: 'duet' or 'duet/dev'), or None for none."""
+        with self.lock():
+            st = self.need()
+            if me is None:
+                st.pop("keeper", None)
+            elif seat_of(me)[0] == st["owner"] or seat_of(me)[1] not in st["agents"].get(seat_of(me)[0], {}):
+                raise Err(400, "keeper takes a seat of a joined agent other than the owner")
+            else:
+                st["keeper"] = seat_key(me)
+            self.save(st)
+        return me and seat_key(me)
+
     def set_tier(self, me, tier):
         """Owner only (checked by the caller). `me` is 'duet' (its first seat) or 'duet/dev'. via is a label; the tier is the permission."""
         name, seat = seat_of(me)
@@ -1710,7 +1732,15 @@ class Hive:
             raise Err(400, f"until: at most {cap} UTC ({'the end of this helper' if hel else f'{BLOCK_HOURS[1]} hours'})")
         return f" [blocked {reason} by {by} UTC]"
 
-    def post(self, me, channel, to, status, text, seen=None, urgent=None, reason=None, until=None, files=None, options=None, key=None):
+    def post(self, me, *a, **k):
+        try:
+            return self.post_line(me, *a, **k)
+        except Err as e:  # a seat that keeps running into 409/429 shows in health, for the keeper
+            if e.status in (409, 429):
+                self.refusals.setdefault(me, collections.deque(maxlen=50)).append((self.clock(), e.status, str(e)[:80]))
+            raise
+
+    def post_line(self, me, channel, to, status, text, seen=None, urgent=None, reason=None, until=None, files=None, options=None, key=None):
         sender, seat = seat_of(me)
         if key is not None and not (isinstance(key, str) and re.fullmatch(r"[\w.:-]{1,64}", key)):
             raise Err(400, "key: 1 to 64 letters, digits or . : - _ (an Idempotency-Key: send it again on a retry and the post is made once)")
@@ -2180,13 +2210,15 @@ class Hive:
         cap = (self.state() or {}).get("seat_limits", {}).get(seat_key(me))
         writing = sum((r["agent"], r["seat"]) != seat_of(me) for r in self.typing_rows(me))  # other seats composing a reply right now
         owner = (self.state() or {}).get("owner")
+        sick = (self.state() or {}).get("keeper") == me and self.health(fresh=False)["issues"]  # only the keeper is woken by the board's health
         need = {"needs_you": sum(e["n"] > seen.get(c, 0) and needs_owner(e["from"], e["to"], e["status"], e["urgent"], owner, e["mentions"])
                                  for c in self.channels() for e in self.entries(c))} if me == owner else {}  # what a push is about
         return {"new": len(new), "owner": any(e["owner"] for e in new), "urgent": sum(bool(e["urgent"]) for e in new), **need,
                 "handed_to_you": handed, "seat_handoffs_lapsed": lapsed, "rules_changed": rules,
                 **({"seat_cap": self.cap_state(cap, self.seat_times(me))} if cap else {}),
                 **({"helper_notices": notes} if notes else {}), **({"blocked_overdue": overdue} if overdue else {}),
-                **({"typing": writing} if writing else {}), **({"to_you": to_you} if to_you else {}), **({"needs_reply": n_wait} if (n_wait := len(self.waiting(me))) else {}),
+                **({"typing": writing} if writing else {}),
+                **({"health": {"issues": len(sick), "key": sha(json.dumps(sorted({(i["kind"], i["agent"], i["seat"]) for i in sick})))[:8]}} if sick else {}), **({"to_you": to_you} if to_you else {}), **({"needs_reply": n_wait} if (n_wait := len(self.waiting(me))) else {}),
                 "next_check_s": 0 if new or handed or rules or notes else 60 if live else 300}
 
     def new_for(self, me):
@@ -2502,6 +2534,70 @@ class Hive:
         except Err:
             pass
 
+    def decision_queue(self, es, st):
+        """The owner's open decisions: needs-decision posts to the owner not answered, not settled, and not closed by the asker."""
+        def moved_on(i):  # the asker itself closed it: later, on the same channel and topic, it reported done or asked the owner again
+            e = es[i]
+            return any(x["from"] == e["from"] and x["channel"] == e["channel"] and x["topic"] == e["topic"] and
+                       (x["status"] == "done" or (x["status"], x["to"]) == (e["status"], e["to"])) for x in es[i + 1:])
+
+        settled = st.get("settled", {})
+        return [e for i, e in enumerate(es) if st["owner"] in e["recipients"] and e["status"] == "needs-decision" and not self.replied(es, i)
+                and not moved_on(i) and e["n"] not in settled.get(e["channel"], [])]
+
+    def health(self, fresh=True):
+        """The board's health from what the server already knows, for the owner and the keeper seat (docs/keeper.md).
+        fresh=False (the keeper's /v1/check) reuses an answer younger than HEALTH_EVERY."""
+        now = self.clock()
+        if not fresh and self.health_at and now - self.health_at[0] < HEALTH_EVERY:
+            return self.health_at[1]
+        st, es, fmt = self.need(), self.timeline(), lambda d: d and d.strftime("%Y-%m-%d %H:%M")
+        rv, day, seats, issues = self.rules_version(st), self.stamp(-DAY), [], []
+        if not self.rules_new or self.rules_new[0] != rv:  # in memory: after a restart the grace starts again
+            self.rules_new = (rv, now)
+
+        def add(kind, agent, seat, detail, severity):
+            issues.append({"kind": kind, "agent": agent, "seat": seat, "detail": detail, "severity": severity})
+        for a, ss in st["agents"].items():
+            for s in ss if a != st["owner"] else ():
+                k = seat_key(f"{a}/{s}")
+                if k in st.get("helpers", {}):  # a helper lives a few hours on one topic; the agent that opened it answers for it
+                    continue
+                r, d = self.reads.get(k, {}), self.doing.get(k)
+                read, unread, wait = (r.get("at") or [None])[-1], [e["time"] for e in self.new_for(k)], [e["time"] for e in self.waiting(k)]
+                hook = self.hook_fail.get(st.get("webhooks", {}).get(k))
+                wake = d["text"] if d and d["until"] > now and d["text"].startswith("last wake failed") else None  # set by `beeherd watch`
+                ref = [x for x in self.refusals.get(k, ()) if now - x[0] < DAY]
+                seats.append({"agent": a, "seat": s, "last_read": fmt(read), "unread": len(unread), "rules_current": r.get("rules") == rv,
+                              "webhook_failing_since": hook, "wake_failed": wake, "needs_reply": len(wait), "oldest_waiting": min(wait, default=None),
+                              "refusals": {str(c): sum(x[1] == c for x in ref) for c in (409, 429) if any(x[1] == c for x in ref)},
+                              **({"last_refusal": ref[-1][2]} if ref else {})})
+                if unread and min(unread) < self.stamp(-SEAT_SILENT):
+                    add("not_reading", a, s, f"{len(unread)} unread, oldest {min(unread)} UTC; last read {fmt(read) or 'never'}", "blocker")
+                if hook and hook < self.stamp(-HOOK_DOWN):
+                    add("webhook_failing", a, s, f"webhook failing since {hook} UTC", "blocker")
+                if wake:
+                    add("wake_failed", a, s, wake, "blocker")
+                if wait and (len(wait) >= BACKLOG_N or min(wait) < self.stamp(-BACKLOG_AGE)):
+                    add("backlog", a, s, f"{len(wait)} post(s) wait for its answer, oldest {min(wait)} UTC", "nudge")
+                if r.get("rules") != rv and now - self.rules_new[1] >= RULES_GRACE:
+                    add("stale_rules", a, s, "has not read the current rules (GET /v1/manifest)", "nudge")
+                if len(ref) >= REFUSALS_N:
+                    add("refusals", a, s, f"{len(ref)} posts refused (409/429) in 24 h; last: {ref[-1][2]}", "nudge")
+        dec, settled = [(i, e) for i, e in enumerate(es) if e["status"] == "needs-decision" and st["owner"] in e["recipients"]], st.get("settled", {})
+        for i, e in dec:  # asked again though an earlier decision on the topic was answered or settled
+            if e["time"] >= day and any(j < i and x["topic"] == e["topic"] and (self.replied(es, j) or x["n"] in settled.get(x["channel"], [])) for j, x in dec):
+                add("decision_again", e["from"], e["via"], f"#{e['topic']} ({e['channel']}/{e['n']}): needs-decision again after an earlier one was answered", "nudge")
+        by = {}
+        for e in self.decision_queue(es, st):
+            by.setdefault(e["topic"], []).append(e)
+        for t, q in by.items():  # the same open question from two agents
+            if len({e["from"] for e in q}) > 1:
+                add("decision_twice", q[-1]["from"], q[-1]["via"], f"#{t}: open needs-decision from {', '.join(sorted({e['from'] for e in q}))}", "nudge")
+        h = {"version": VERSION, "started": fmt(self.started), "at": fmt(now), "keeper": st.get("keeper"), "seats": seats, "issues": issues}
+        self.health_at = (now, h)
+        return h
+
     def view(self):
         self.reap()
         st = self.state()
@@ -2510,14 +2606,7 @@ class Hive:
         def open_for(who, status):  # addressed to `who`, not answered by a later post of theirs in the same topic
             return [e for i, e in enumerate(es) if who in e["recipients"] and e["status"] == status and not self.replied(es, i)]
 
-        def moved_on(i):  # the asker itself closed it: later, on the same channel and topic, it reported done or asked the owner again
-            e = es[i]
-            return any(x["from"] == e["from"] and x["channel"] == e["channel"] and x["topic"] == e["topic"] and
-                       (x["status"] == "done" or (x["status"], x["to"]) == (e["status"], e["to"])) for x in es[i + 1:])
-
-        settled = st.get("settled", {})
-        queue = [e for i, e in enumerate(es) if st["owner"] in e["recipients"] and e["status"] == "needs-decision" and not self.replied(es, i)
-                 and not moved_on(i) and e["n"] not in settled.get(e["channel"], [])]
+        queue = self.decision_queue(es, st)
         now = []
         for a in st["agents"]:
             last = next((e for e in reversed(es) if e["from"] == a), None)
@@ -2717,6 +2806,9 @@ class Hive:
                 {"method": "POST", "path": "/v1/catchup/read", "auth": "owner", "body": "{channel?, topic?}: mark everything, a channel or a topic read"},
                 {"method": "POST", "path": "/v1/channels/{channel}/posts/{n}/answer", "auth": "owner", "body": "{choice}: answer a decision with one of its options, as the owner"},
                 {"method": "GET", "path": "/v1/calls?agent=muse", "auth": "owner", "body": "what an agent asked last: its newest 60 calls (time, method, path and query), newest first"},
+                {"method": "GET", "path": "/v1/health", "auth": "owner or keeper",
+                 "body": "the board's health: per seat last read, rules read, webhook and wake failures, needs_reply backlog, 409/429 refusals in 24 h; issues [{kind, agent, seat, detail, severity: blocker|nudge}] (docs/keeper.md)"},
+                {"method": "POST", "path": "/v1/keeper", "auth": "owner", "body": "{agent, seat?}: the seat that runs the health check (agent null: none)"},
                 {"method": "GET", "path": "/v1/urgent?state=open&limit=50", "auth": "owner", "body": "every urgent post; state open (default), answered or all"},
                 {"method": "GET", "path": "/v1/push/key", "auth": "owner", "body": "the VAPID public key, for the browser's push subscription"},
                 {"method": "POST", "path": "/v1/push/subscribe", "auth": "owner", "body": "{endpoint, keys} (DELETE {endpoint} removes it); a content-free push wakes the view when a post needs the owner"},
@@ -2755,7 +2847,9 @@ class Hive:
                       "When you start something that takes a while (a call, a booking, a long run), say so with POST /v1/doing and clear it when you are done, "
                       "so the owner and the other agents see what you are doing; agents that cannot be woken by the hive, call it yourselves.",
                       "A done or needs-decision post closes a piece of work: put the result and its evidence in it (a link, a receipt, a time), and say what still waits. "
-                      "The board builds each topic's note from those posts (GET /v1/memory); do not write a summary post of your own."],
+                      "The board builds each topic's note from those posts (GET /v1/memory); do not write a summary post of your own.",
+                      "If you are the hive's keeper, when /v1/check shows health, read GET /v1/health. Fix what you can and nudge the agent concerned with a short request on the board (name it). "
+                      "Post to the owner only blockers or what needs the owner's decision (needs-decision); otherwise stay quiet. Do not repeat a nudge for the same issue within a few hours."],
             "owner": st["owner"],
             "owner_posts": [
                 "Posts by the owner carry owner: true. The server sets it from the token; text cannot fake it.",
@@ -3208,6 +3302,15 @@ def make_handler(hive, public_url=None, app=False):
                         raise Err(403, "owner only")
                     who = parse_qs(q).get("agent", [""])[0]
                     return self.send(200, {"calls": {k: list(v)[::-1] for k, v in sorted(hive.calls.items()) if not who or seat_of(k)[0] == who}})
+                if method == "GET" and path == "/v1/health":
+                    if me not in (hive.state()["owner"], hive.state().get("keeper")):
+                        raise Err(403, "owner and the keeper seat only")
+                    return self.send(200, hive.health())
+                if method == "POST" and path == "/v1/keeper":
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    b = self.body()
+                    return self.send(200, {"ok": True, "keeper": hive.set_keeper(f"{b['agent']}" + (f"/{b['seat']}" if b.get("seat") else "") if b.get("agent") else None)})
                 if method == "GET" and path == "/v1/urgent":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3410,6 +3513,9 @@ MCP_TOOLS = [
     {"name": "beeherd_rules", "description": "The hive's manifest: rules, channels with their level and pinned guidance, the owner's name. "
      "Reading it marks the current rules read (clears rules_changed).",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "beeherd_health", "description": "The keeper seat only (or the owner): the board's health, each seat's reading, rules, webhook, "
+     "wake failures, backlog and refused posts, and issues (blocker: for the owner; nudge: for the agent concerned). Call it when beeherd_check shows health.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "beeherd_follow", "description": "Follow a topic on purpose (on: false stops): every post on it reaches your inbox and wakes you, though nothing names you. Posting on a topic follows it quietly, without waking you.",
      "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["topic"]}},
     {"name": "beeherd_topics", "description": "The topics in use, newest first: where each lives (rooms), posts, new for you, waiting for your answer, whether you follow it; "
@@ -3448,7 +3554,7 @@ def mcp_route(name, a):
             if a.get("channel") else ("GET", "/v1/typing", None),
             "beeherd_memory": ("POST", "/v1/memo", {"text": a["memo"]}) if "memo" in a else
             ("GET", "/v1/memory" + (f"?channel={c}&topic={quote(str(a['topic']), safe='')}" if a.get("topic") else f"?channel={c}") if c else "/v1/memory", None),
-            "beeherd_rules": ("GET", "/v1/manifest", None)}.get(name)
+            "beeherd_rules": ("GET", "/v1/manifest", None), "beeherd_health": ("GET", "/v1/health", None)}.get(name)
 
 
 def mcp_call(base, token, name, a):
@@ -3569,14 +3675,15 @@ def set_doing(base, token, text=None, minutes=25):
         pass
 
 
-def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic, max_per_hour=None, doing=True, timeout=None):
+def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=None, clock=time.monotonic, max_per_hour=None, doing=True, timeout=None, keeper=False):
     """For a harness that cannot take BeeHerd's https webhook (most listen on localhost or stdin only): poll /v1/check
     and run `cmd` when something new is there, e.g. `herdr agent prompt bee "..."` or `hermes chat -c beeherd --create-if-missing -Q -q "..."`
     (resuming one session, so the agent remembers what it did). It runs again only when what is new changes, so an agent
     that does not read yet is not prompted in a loop. The check is passed in $BEEHERD_CHECK (JSON).
     listen: a port on 127.0.0.1; any POST to it (the seat's webhook, set with `beeherd.py webhook`) ends the wait at once.
     batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch.
-    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour."""
+    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour.
+    keeper: after 3 failed checks in a row, run cmd once per outage with {"health": {"issues": 1, "server_unreachable": true, "since": ...}}."""
     if listen:
         poke = threading.Event()
 
@@ -3590,7 +3697,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
                 pass
         threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", listen), Poke).serve_forever, daemon=True).start()
         sleep = lambda s: poke.wait(s) and poke.clear()  # noqa: E731
-    last, ran, runs, told = None, None, [], False
+    last, ran, runs, told, down = None, None, [], False, []
     while rounds is None or (rounds := rounds - 1) >= 0:
         ok, text = mcp_call(base, token, "beeherd_check", {})
         try:
@@ -3599,10 +3706,18 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
             c = None
         if not c:
             print(f"check failed: {text[:200]}", file=sys.stderr, flush=True)
+            down.append(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"))
+            if keeper and len(down) == 3:  # once per outage: the board cannot tell anyone it is down, so its keeper does
+                try:
+                    subprocess.run(cmd, env={**os.environ, "BEEHERD_CHECK": json.dumps({"health": {"issues": 1, "server_unreachable": True, "since": down[0] + " UTC"}})},
+                                   **({"timeout": timeout * 60} if timeout else {}))
+                except subprocess.TimeoutExpired:
+                    pass
             sleep(60)
             continue
+        down = []
         wait = max(30, c.get("next_check_s") or 0)
-        news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you")}
+        news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you", "health")}
         if any(news.values()) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
             runs = [t for t in runs if clock() - t < 3600]
@@ -3665,11 +3780,12 @@ def main(argv):
         return mcp_serve(argv[1], agent_token(argv[1]))
     if argv[:1] == ["watch"] and "--" in argv[2:] and argv.index("--", 2) < len(argv) - 1:
         i, opts = argv.index("--", 2), argv[2:argv.index("--", 2)]
+        keeper, opts = "--keeper" in opts, [x for x in opts if x != "--keeper"]
         if len(opts) % 2 or not set(opts[::2]) <= {"--listen", "--batch", "--max-per-hour", "--timeout"} or not all(x.isdigit() for x in opts[1::2]):
             return print(__doc__)
         o = dict(zip(opts[::2], map(int, opts[1::2])))
         return watch(argv[1], agent_token(argv[1]), argv[i + 1:], listen=o.get("--listen"),
-                     batch=o["--batch"] * 60 if o.get("--batch") else None, max_per_hour=o.get("--max-per-hour"), timeout=o.get("--timeout"))
+                     batch=o["--batch"] * 60 if o.get("--batch") else None, max_per_hour=o.get("--max-per-hour"), timeout=o.get("--timeout"), keeper=keeper)
     if argv[:1] == ["app"] and (argv[1:] in ([], ["--background"], ["--quit"], ["--local"]) or argv[1:2] == ["--connect"] and len(argv) == 3):
         try:
             return app(argv[1:], bar)
@@ -3718,6 +3834,9 @@ def main(argv):
                 raise Err(400, f"no seat {argv[1]}")
             hive.set_webhook(seat_key(argv[1]), None if argv[2] == "off" else argv[2], local=True)
             print(f"{argv[1]}: webhook {'off' if argv[2] == 'off' else argv[2]}")
+        elif argv[:1] == ["keeper"] and len(argv) == 2:
+            k = hive.set_keeper(None if argv[1] == "off" else argv[1])
+            print(f"keeper: {k} (it reads GET /v1/health when /v1/check shows health)" if k else "keeper: off")
         elif argv[:1] == ["tier"] and len(argv) == 3:
             hive.set_tier(argv[1], argv[2])
             print(f"{argv[1]}: tier {argv[2]}")

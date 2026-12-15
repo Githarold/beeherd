@@ -909,7 +909,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -1014,7 +1014,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 15
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 16
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -3095,6 +3095,77 @@ def test_packaging_lists_every_served_file():
             assert (f if "/" not in f else f.split("/")[0]) in text, (f, n)
     for w in ("Regular", "Medium", "SemiBold", "Bold"):
         assert f"Pretendard-{w}.woff2" in texts["pyproject.toml"]
+
+
+def test_keeper_health():
+    """The keeper seat (and the owner) read GET /v1/health; /v1/check carries health only for the keeper; issues come from what the server knows."""
+    import contextlib
+    h, t = clocked()
+    kinds = lambda: {(i["kind"], i["agent"], i["severity"]) for i in h.health()["issues"]}
+    assert h.health()["issues"] == [] and h.health()["version"] == bh.VERSION
+    for i in range(3):  # a backlog: three requests wait for duet's answer
+        h.post("pickle", "general", "duet", "request", f"#q{i} please")
+    assert ("backlog", "duet", "nudge") in kinds() and h.health()["seats"][0]["needs_reply"] == 3
+    t[0] += timedelta(hours=7)  # and nobody has read them for 6 h: only the owner can fix a seat that went deaf
+    assert ("not_reading", "duet", "blocker") in kinds()
+    h.mark_read("duet", h.channels())
+    assert ("not_reading", "duet", "blocker") not in kinds()
+    st = json.loads((h.home / "state.json").read_text()); st["pins"] = {"general": [1]}; (h.home / "state.json").write_text(json.dumps(st))
+    assert ("stale_rules", "duet", "nudge") not in kinds()  # the rules just changed: agents get an hour to read them
+    t[0] += timedelta(hours=2)
+    assert {("stale_rules", "duet", "nudge"), ("stale_rules", "pickle", "nudge")} <= kinds()
+    h.ack_rules("duet")
+    assert ("stale_rules", "duet", "nudge") not in kinds()
+    for _ in range(3):  # refusals: replies that crossed a newer post
+        raises(409, h.post, "duet", "general", "pickle", "progress", "#q0 crossed", 0)
+    assert ("refusals", "duet", "nudge") in kinds() and h.health()["seats"][0]["refusals"] == {"409": 3}
+    t[0] += timedelta(hours=25)
+    assert ("refusals", "duet", "nudge") not in kinds()  # a day later they no longer count
+    h.post("pickle", "general", "owner", "needs-decision", "#buy which one?")
+    h.post("owner", "general", "pickle", "done", "#buy the first")
+    h.post("pickle", "general", "owner", "needs-decision", "#buy which one, really?")  # answered already: raised again
+    assert ("decision_again", "pickle", "nudge") in kinds()
+    h.post("duet", "general", "owner", "needs-decision", "#buy and the colour?")  # two open on one topic from two agents
+    assert ("decision_twice", "duet", "nudge") in kinds()
+    # only the keeper's check carries health, and it is cached for a minute
+    assert "health" not in h.check("duet")
+    h.set_keeper("duet")
+    c = h.check("duet")["health"]
+    assert c["issues"] == len(h.health()["issues"]) and len(c["key"]) == 8 and "health" not in h.check("pickle")
+    raises(400, h.set_keeper, "owner"); raises(400, h.set_keeper, "duet/nope")
+    call, duet = http_api(h), h.join(h.invite(), "kept")  # a fresh seat to call with
+    assert call("GET", "/v1/health", token=duet)[0] == 403
+    h.set_keeper("kept")
+    s, b = call("GET", "/v1/health", token=duet)
+    assert s == 200 and b["keeper"] == "kept" and b["issues"]
+    assert call("POST", "/v1/keeper", {"agent": "pickle"}, duet)[0] == 403
+    # the CLI turns it on and off
+    def cli(*a):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bh.main(list(a))
+        return out.getvalue()
+    old = os.environ.get("BEEHERD_HOME"); os.environ["BEEHERD_HOME"] = str(h.home)
+    try:
+        assert cli("keeper", "pickle").startswith("keeper: pickle") and h.state()["keeper"] == "pickle"
+        assert cli("keeper", "off") == "keeper: off\n" and "keeper" not in h.state()
+    finally:
+        os.environ.pop("BEEHERD_HOME") if old is None else os.environ.__setitem__("BEEHERD_HOME", old)
+    assert call("GET", "/v1/health", token=duet)[0] == 403
+    assert bh.mcp_route("beeherd_health", {}) == ("GET", "/v1/health", None)
+
+
+def test_watch_keeper_server_unreachable():
+    """watch --keeper runs the command once per outage after 3 failed checks; a change in health wakes it like news."""
+    got, checks = [], iter([(False, "down")] * 4 + [(True, json.dumps({"new": 0, "health": {"issues": 2, "key": "abc"}, "next_check_s": 30})), (False, "down")])
+    real = bh.mcp_call
+    bh.mcp_call = lambda *a: next(checks)
+    try:
+        with mock.patch.object(bh.subprocess, "run", lambda cmd, env, **k: got.append(json.loads(env["BEEHERD_CHECK"])) or mock.Mock(returncode=0)):
+            bh.watch("x", "t", ["true"], rounds=6, sleep=lambda s: None, keeper=True, doing=False)
+    finally:
+        bh.mcp_call = real
+    assert got[0]["health"]["server_unreachable"] is True and got[0]["health"]["since"].endswith("UTC") and got[1]["health"]["key"] == "abc" and len(got) == 2, got
 
 
 if __name__ == "__main__":
