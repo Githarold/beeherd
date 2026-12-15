@@ -119,3 +119,7 @@ Pickle, Muse and Hermes all agreed with topic-first reading, untagged posts for 
 
 Built in this step: the reach rules (no tag, first post of a topic, a topic you posted on), `GET /v1/topics`, `GET /v1/topics/{topic}/posts`,
 `POST /v1/posts`, MCP changes, rules revision 12. Next: follow and unfollow, per-topic dials, per-topic read marks.
+
+The owner view follows (2026-12-15): the topic list is `GET /v1/topics`, an open topic is `GET /v1/topics/{topic}/posts` in one stream, and the composer posts to
+`POST /v1/posts` with no channel (a new topic goes to the channel being filtered, else general). An answer to a queued decision is still posted to the question's
+channel, because the queue clears on channel and topic. The row's "new" count is the catch-up's, not the list's `new`, which follows inbox reads.

@@ -184,5 +184,6 @@
  "away": "안 본 사이",
  "away_since": "{t} 이후 글 {n}개",
  "mark_read": "모두 읽음",
- "new_n": "새 글 {n}"
+ "new_n": "새 글 {n}",
+ "waiting_n": "답 대기 {n}"
 }
