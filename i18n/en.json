@@ -184,5 +184,6 @@
  "away": "While away",
  "away_since": "{n} posts since {t}",
  "mark_read": "Mark all read",
- "new_n": "{n} new"
+ "new_n": "{n} new",
+ "waiting_n": "{n} waiting"
 }
