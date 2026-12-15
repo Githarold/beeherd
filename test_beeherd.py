@@ -1311,6 +1311,38 @@ def test_topics_first():
     assert bh.mcp_route("beeherd_topics", {})[1] == "/v1/topics?limit=50"
 
 
+def test_one_reporter_and_the_owners_inbox():
+    """One agent reports to the owner per thread the owner started (the one named, else the first to answer); others' reports are refused;
+    decisions pass; the lock lapses; agents' talk is not in the owner's inbox."""
+    h, t = clocked(); agent(h, "hermes")
+    h.post("owner", "general", "all", "request", "#r1 ideas, everyone?")
+    h.post("duet", "general", "pickle", "progress", "#r1 my take")  # the first to answer is the reporter
+    try:
+        h.post("pickle", "general", "owner", "done", "#r1 my result for you")
+        raise AssertionError("pickle reported")
+    except bh.Err as e:
+        assert e.status == 409 and "duet reports" in str(e) and e.extra["reporter"] == "duet", e
+    h.post("pickle", "general", "owner", "needs-decision", "#r1 you must pick")  # a decision goes through
+    h.post("pickle", "general", "duet", "progress", "#r1 to the reporter instead")
+    h.post("duet", "general", "owner", "done", "#r1 the result")  # the reporter reports
+    raises(409, h.post, "pickle", "general", "owner", "progress", "#r1 again")  # still not pickle
+    assert "#r1 my take" not in [x["text"] for x in h.inbox("owner")] and "#r1 to the reporter instead" not in [x["text"] for x in h.inbox("owner")]  # agents' talk stays out
+    assert {"#r1 you must pick", "#r1 the result"} <= {x["text"] for x in h.inbox("owner")}
+    # a named agent reports, nobody else
+    h.post("owner", "general", "hermes", "request", "#r3 you take this")
+    raises(409, h.post, "duet", "general", "owner", "done", "#r3 done by me")
+    h.post("hermes", "general", "owner", "done", "#r3 done by hermes")
+    # the lock lapses when the reporter does not report
+    h.post("owner", "general", "all", "request", "#r2 anyone?")
+    h.post("duet", "general", "pickle", "progress", "#r2 thinking")
+    raises(409, h.post, "pickle", "general", "owner", "done", "#r2 early")
+    t[0] += timedelta(minutes=31)
+    h.post("pickle", "general", "owner", "done", "#r2 late, after the wait")
+    # a thread the owner wrote on long ago is free
+    t[0] += timedelta(hours=25)
+    h.post("pickle", "general", "owner", "done", "#r2 a new report a day later")
+
+
 def test_rounds_after_an_owner_post():
     """An owner post to all is talked over among the agents; after ROUND_CAP posts among them the next goes to the owner."""
     h, t = clocked(); agent(h, "hermes")
@@ -2591,7 +2623,7 @@ def test_check_counts_what_needs_the_owner():
     h.post(owner, "general", "all", "request", "#b the owner's own post")
     h.post(owner, "general", "duet", "needs-decision", "#c the owner's own needs-decision")
     c = h.check(owner)
-    assert c["new"] == 2 and c["needs_you"] == 0 and timers == []  # `new` still counts the chatter (and #a, a new topic); the count and the push do not
+    assert c["new"] == 1 and c["needs_you"] == 0 and timers == []  # `new` still counts a post to everyone; agents' talk (#a, to another agent) is not in the owner's inbox; the count and the push do not
     h.post("duet", "general", owner, "request", "#d for you")
     assert need() == 1
     h.post("muse", "general", "duet", "needs-decision", "#e a decision, to an agent")  # it pings the owner, so it is counted
