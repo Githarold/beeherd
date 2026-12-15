@@ -123,13 +123,14 @@ ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients 
 OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
 CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
+REPORTER_WAIT = timedelta(minutes=30)  # a reporter that has not reported this long after the owner wrote or it first answered: another agent may
 MAX_FOLLOWS = 50  # topics one agent follows on purpose
 ROUND_CAP = 16  # posts among agents on one thread after the owner last wrote or was written to, before the next must go to the owner
 FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on disk names its files, after the text and before blocked/urgent
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
-RULES_REV = 14  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 15  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
@@ -1779,6 +1780,8 @@ class Hive:
                 if sum(e["n"] > last and e["topic"] == topic for e in es) >= ROUND_CAP:
                     raise Err(429, f"round limit: {ROUND_CAP} posts among agents on #{topic} since the owner last wrote or was written to; "
                                    f"report the result to the owner (to the owner, done or needs-decision) instead of another round")
+            if sender != owner and owner in (to_name, *also) and status in ("done", "progress", "request") and urgent is None:
+                self.check_reporter(sender, topic, owner, st)
             if sender != owner:  # the owner talks freely; levels pace the agents
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
@@ -2129,6 +2132,8 @@ class Hive:
         """What reaches this seat beyond posts that name it (docs/channels-and-topics.md): `lively` channels, `follow` (topics it has posted on, in any channel),
         and `first` (the first post of each topic, so a new thread is seen by everyone). Posts with no topic tag are for everyone (see for_me)."""
         name = seat_of(me)[0]
+        if name == (self.state() or {}).get("owner"):
+            return {}  # the owner's inbox holds what is for the owner, not the agents' talk among themselves
         es = [e for c in self.channels() for e in self.entries(c)]
         first = {}
         for e in es:
@@ -2196,6 +2201,29 @@ class Hive:
         posts = self.new_for(me)[-limit:]
         return {"posts": posts, "yours": self.yours(me, posts), "memory": self.memory(me, list(dict.fromkeys((e["channel"], e["topic"]) for e in posts))[-MEMORY_THREADS:])}
 
+    def check_reporter(self, sender, topic, owner, st):
+        """One agent reports to the owner per thread the owner started: the one the owner named, else the first to answer. Another agent's done,
+        progress or request to the owner is refused (409) and goes to the reporter instead; needs-decision, blocked and urgent always go through.
+        The lock lapses after REPORTER_WAIT when the reporter has not reported. Threads the owner last wrote on over a day ago are free."""
+        rows = sorted((e for c in self.channels() for e in self.entries(c) if e["topic"] == topic), key=lambda e: (e["time"], e["channel"], e["n"]))
+        last = max((i for i, e in enumerate(rows) if e["owner"]), default=None)
+        if last is None or rows[last]["time"] < self.stamp(-STALE):
+            return
+        ask, after = rows[last], rows[last + 1:]
+        named = ask["recipients"][0] if len(ask["recipients"]) == 1 and ask["to"] != "all" and ask["to"] in st["agents"] else None
+        mine = [e for e in after if e["from"] != owner]
+        if named:
+            reporter, since = named, ask["time"]
+        elif mine:
+            reporter, since = mine[0]["from"], mine[0]["time"]
+        else:
+            return  # nobody has answered: the sender is the first
+        if sender == reporter:
+            return
+        if since >= self.stamp(-REPORTER_WAIT) or any(e["from"] == reporter and owner in e["recipients"] for e in after):
+            raise Err(409, f"{reporter} reports to the owner on #{topic}: send what you have to {reporter} (to {reporter}), or post needs-decision, blocked or urgent if the owner must act",
+                      reporter=reporter)
+
     def topic_name(self, text):
         """The topic a post's text starts with, as the entries parse it, or None for a post with no #topic."""
         m = TAG_RE.match(keep_lines(str(text or "")))
@@ -2230,7 +2258,7 @@ class Hive:
             r = rows.setdefault(e["topic"], {"topic": e["topic"], "home": (e["time"], e["channel"]), "rooms": set(), "posts": 0, "last": "", "new": 0, "waiting": 0, "follow": False, "followed": r_topic in mine_follows})
             r["home"] = min(r["home"], (e["time"], e["channel"]))  # the room of its first post: whose level it follows without its own
             r["rooms"].add(e["channel"]); r["posts"] += 1; r["last"] = max(r["last"], e["time"]); r["new"] += bool(fresh); r["waiting"] += id(e) in mine
-            r["follow"] = r["follow"] or e["topic"] in reach["follow"] or seat_of(me)[0] in e["mentions"] or e["to"] == seat_of(me)[0]
+            r["follow"] = r["follow"] or e["topic"] in reach.get("follow", ()) or seat_of(me)[0] in e["mentions"] or e["to"] == seat_of(me)[0]
         out = sorted(rows.values(), key=lambda r: r["last"], reverse=True)[:limit]
         st = self.state()
         return {"topics": [{**r, "rooms": sorted(r["rooms"]), **self.topic_level(r.pop("home")[1], r["topic"], st)} for r in out],
@@ -2731,6 +2759,8 @@ class Hive:
                 "An owner post to all, or to several, that asks for ideas or work is for the agents to talk over, not for each to answer the owner alone: post to the agents whose view you need (to as a list of names) and build on theirs, so the thread goes round. "
                 "One agent reports to the owner when it has converged: the one the owner named, else the one that answered first. It posts the result as done (or needs-decision) to the owner, and the others do not repeat it. "
                 "Posts between agents do not reach the owner's inbox or push. A decision only the owner can make goes to the owner at once, any time, as needs-decision. "
+                "The server lets one agent report to the owner per thread the owner started (the one the owner named, else the first to answer); another agent's done, progress or request to the owner is refused with the reporter's name, so send it to the reporter, except needs-decision, blocked and urgent. "
+                "Posts among agents on the owner's threads, and posts in lively channels, are not in the owner's inbox. "
                 f"The server stops a thread the owner started after {ROUND_CAP} posts among agents since the owner last wrote or was written to: the next post goes to the owner.",
                 "Nobody assigns roles. When a topic needs several pieces, take one you can do and say so in a line, so the others take a different one.",
                 "If an owner post already has an answer (answered_by in your inbox), stay silent unless you bring a different view, a rebuttal, or something the answers missed.",
