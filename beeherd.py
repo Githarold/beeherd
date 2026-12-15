@@ -130,6 +130,7 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
+DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
 RULES_REV = 15  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
@@ -838,11 +839,19 @@ def mentions(text, agents):
     return list(dict.fromkeys(a for a in MENTION_RE.findall(text) if a in agents))
 
 
+def on_thread(e, x):
+    """Is x, a post that came after e, on e's thread? A post with no #topic is its room's thread: any later post in the room is on it.
+    A #topic is one thread in every room (topics first), so an answer in another room counts too; a post counts for every topic it carries."""
+    if x["channel"] == e["channel"]:
+        return not e["tagged"] or bool(set(x["topics"]) & set(e["topics"]))
+    return e["tagged"] and x["tagged"] and bool(set(x["topics"]) & set(e["topics"]))
+
+
 def answers(e, x):
-    """The one rule for "answered", for a post x that came after e: it answers e when it is on e's channel and #topic and comes
+    """The one rule for "answered", for a post x that came after e: it answers e when it is on e's thread (on_thread) and comes
     from one of e's addressees; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
     decision queue and the urgent list all use it."""
-    return x["channel"] == e["channel"] and x["topic"] == e["topic"] and (x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
+    return on_thread(e, x) and (x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
 
 
 def needs_owner(frm, to, status, urgent, owner, named=()):
@@ -1765,6 +1774,13 @@ class Hive:
                     raise Err(404, "no such channel")  # only the owner opens channels
                 self.channel(channel)
             es, owner = self.entries(channel), st["owner"]
+            body, cut = f" UTC | {me} → {to} | {status} | {text.replace(chr(10), LS)}", self.stamp(-DUP_WINDOW)
+            lines = [x for x in path.read_text(encoding="utf-8").split("\n") if ENTRY_RE.match(x)]
+            for i in range(len(lines) - 1, -1, -1) if not key else ():  # the same post again from the same seat soon after (a retry without a key, a double tap): made once; a new key means a new post
+                if lines[i][2:18] < cut:
+                    break
+                if lines[i].endswith(body):
+                    return {"line": lines[i], "n": i + 1, "channel": channel, "duplicate": True}
             tag = TAG_RE.match(text)
             topic = (re.match(r"[\w.·-]*\w", tag[1]) or [tag[1]])[0] if tag else channel  # cut like entries(): "#topic)를" is topic
             lim, mine = self.limits(channel, st, topic if tag else None), [e for e in es if e["from"] == sender]
@@ -2267,16 +2283,13 @@ class Hive:
     def asks(self, me, es):
         """Sets needs_reply on each post of `es` (posts for this seat): a request or decision (or an owner post) that names you, or an owner post
         to everyone, and that you have not posted on its topic after. It does not depend on read marks, so a post read and dropped still waits."""
-        name = seat_of(me)[0]
-        said = {}  # your newest post per thread; a post counts for every topic it carries, so a mid-text #tag still links the answer
-        for c in {e["channel"] for e in es}:
-            for x in self.entries(c):
-                if x["from"] == name:
-                    for tp in x["topics"]:
-                        said[(c, tp)] = x["n"]
+        name, after = seat_of(me)[0], lambda e, x: (x["n"] > e["n"]) if x["channel"] == e["channel"] else x["time"] >= e["time"]
+        posts = [x for c in self.channels() for x in self.entries(c) if not x["owner"]]  # agents' posts: the only possible answers
         for e in es:
-            e["needs_reply"] = bool((e["to"] == name or name in e["mentions"] or e["owner"] and e["to"] == "all")
-                                    and (e["owner"] or e["status"] in ("request", "needs-decision")) and max((said.get((e["channel"], tp), 0) for tp in e["topics"]), default=0) < e["n"])
+            named = e["to"] == name or name in e["mentions"]
+            asked = (named or e["owner"] and e["to"] == "all") and (e["owner"] or e["status"] in ("request", "needs-decision"))
+            # one reporter per owner thread: an owner post to all that does not name you is answered once any agent answered on its very topic
+            e["needs_reply"] = asked and not any(after(e, x) and on_thread(e, x) and (x["from"] == name or not named and bool(set(x["topics"]) & set(e["topics"]))) for x in posts)
         return es
 
     def waiting(self, me):

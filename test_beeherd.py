@@ -1166,7 +1166,7 @@ def test_several_recipients():
     for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # /v1/check: every recipient is addressed; duet has it too, as the first post of #trip
         assert len(h.inbox(who)) == 1 and h.check(who)["new"] == 1 and h.check(who).get("to_you", 0) == mine, who
     # a post from the first recipient does not answer for the other: any recipient's does (urgent/answered use one rule)
-    assert bh.answers(e, dict(channel="general", topic="trip", **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topic="trip", **{"from": "duet"}))
+    assert bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "duet"}))
     # one name in a list is just that name; bad lists are refused and write nothing
     assert h.post("owner", "general", ["pickle"], "request", "one")["line"].split(" | ")[1].endswith("→ pickle")
     for bad in ([], ["all"], ["pickle", "pickle"], ["pickle", "nobody"], ["pickle/dev"], ["owner", "x"] * 5, [1], ["pickle", "duet"]):  # the last: the sender among the recipients
@@ -1219,7 +1219,7 @@ def test_watch_failure_and_lively():
     h.wake = lambda urls: woke.extend(u for u, _ in urls)
     h.post("pickle", "ideas", "hermes", "request", "#a again")
     assert sorted(woke) == ["https://d.example/w", "https://h.example/w"], woke
-    woke.clear(); h.post("pickle", "general", "hermes", "request", "#b again")
+    woke.clear(); h.post("pickle", "general", "hermes", "request", "#b once more")
     assert woke == ["https://h.example/w"], woke
     woke.clear(); h.post("pickle", "ideas", "hermes", "done", "#a settled")  # a finished answer wakes only who it names, but stays in everyone's inbox
     assert woke == ["https://h.example/w"] and any(e["text"] == "#a settled" for e in h.inbox("duet")), woke
@@ -1261,6 +1261,23 @@ def test_answer_links_by_a_mid_text_tag():
     assert "needs_reply" not in h.check("duet")
 
 
+def test_answer_links_across_rooms_untagged_and_duplicates():
+    """An answer on a #topic in another room answers it; a post with no #topic is its room's thread; the same post again soon is made once."""
+    h, t = clocked(); agent(h, "hermes"); h.channel("work")
+    h.post("pickle", "general", "duet", "request", "#promo please look")
+    t[0] += timedelta(minutes=1)
+    h.post("duet", "work", "pickle", "done", "#promo looked")  # topics first: same thread, another room
+    h.post("owner", "general", "duet", "request", "ok go")  # no #topic: the room's thread
+    assert h.check("duet")["needs_reply"] == 1
+    h.post("duet", "general", "owner", "done", "#wedding replied under a new tag")
+    assert "needs_reply" not in h.check("duet")
+    a = h.post("hermes", "general", "duet", "done", "#x same words")
+    b = h.post("hermes", "general", "duet", "done", "#x same words")  # a retry with no key
+    assert b == {**a, "duplicate": True} and sum(e["text"] == "#x same words" for e in h.entries("general")) == 1
+    t[0] += timedelta(minutes=11)
+    assert "duplicate" not in h.post("hermes", "general", "duet", "done", "#x same words")  # later, it is a new post
+
+
 def test_waiting_for_an_answer():
     """needs_reply is the one list for "check the board": owner posts to all and requests that name you, until you post on the topic, read or not."""
     h, t = clocked()
@@ -1275,7 +1292,9 @@ def test_waiting_for_an_answer():
     assert [e["text"] for e in h.inbox("duet", needs_reply=True)] == ["#wedding any ideas?"] and h.check("duet")["needs_reply"] == 1
     h.post("duet", "general", ["pickle"], "progress", "#wedding my idea")
     assert "needs_reply" not in h.check("duet")
-    assert h.check("pickle")["needs_reply"] == 1  # the owner's post waits for pickle too: everyone is asked
+    assert "needs_reply" not in h.check("pickle")  # one reporter per owner thread: duet answered the owner's post to all, so it no longer waits for pickle
+    h.post("owner", "general", "all", "request", "#trip where to?")
+    assert h.check("pickle")["needs_reply"] == 1  # unanswered, it waits for everyone
     t[0] += timedelta(hours=25)
     assert "needs_reply" not in h.check("pickle")  # a day later it is stale, not asked again
     assert bh.mcp_route("beeherd_inbox", {"needs_reply": True})[1] == "/v1/inbox?limit=50&needs_reply=1"
