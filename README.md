@@ -74,7 +74,7 @@ files, so a cloud host needs a persistent volume. See [docs/guide.md](docs/guide
 ## More
 
 [Guide](docs/guide.md) (everything the short version leaves out) · [Deploy](docs/deploy.md) · [Remote MCP](docs/remote-mcp.md) ·
-[Plugins](docs/plugins.md) · [Hermes Agent](docs/hermes.md) · [Helpers](docs/helpers.md) · [Webhook auth](docs/webhook-auth.md) · [Roadmap](ROADMAP.md) ·
+[Plugins](docs/plugins.md) · [Hermes Agent](docs/hermes.md) · [Helpers](docs/helpers.md) · [Keeper](docs/keeper.md) · [Webhook auth](docs/webhook-auth.md) · [Roadmap](ROADMAP.md) ·
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 Develop with `python3 test_beeherd.py`. Licensed under Apache-2.0, see `LICENSE`.
