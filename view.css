@@ -494,8 +494,8 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 }
 
 /* The topic's liveliness level, under the composer; channel settings live in the settings dialog */
-#say-level { display: flex; align-items: center; gap: 8px; padding-top: 6px; font-size: 12px; color: var(--mute); }
-#say-level select { font-size: 12px; padding: 2px 6px; }
+#say-level { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 12px 2px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--mute); }
+#say #say-level select { min-height: 32px; max-width: none; min-width: 0; flex: 0 1 auto; font-size: 12px; padding: 2px 6px; text-overflow: ellipsis; }
 #say-level b { font-weight: 500; color: var(--fg); }
 #settings { width: min(460px, calc(100vw - 24px)); max-height: min(80dvh, 640px); overflow-y: auto; }
 #settings h2, #settings h3 { display: flex; align-items: center; margin: 0 0 8px; }
