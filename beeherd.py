@@ -47,7 +47,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
 Data lives in $BEEHERD_HOME (default ./data; with no ./data, the hive `beeherd app` made, if there is one). Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
-import base64, collections, hashlib, hmac, html, http.client, ipaddress, json, os, platform, plistlib, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import base64, collections, difflib, hashlib, hmac, html, http.client, ipaddress, json, os, platform, plistlib, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -138,6 +138,7 @@ RULES_REV = 16  # bump when the manifest's rules text changes: it is part of rul
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
 RULES_GRACE, REFUSALS_N = timedelta(hours=1), 3  # nudge: rules changed this long ago and not read; this many 409/429 in a day
+SAME_ASK = 0.6  # a decision this alike to an answered one on its topic is the same ask raised again, not a new question
 HEALTH_EVERY, DAY = timedelta(minutes=1), timedelta(hours=24)  # /v1/check recomputes health at most this often; the window for refusals and decisions
 # Autonomy levels: each bundles the limits the server enforces and the behaviour the manifest asks for.
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
@@ -2585,7 +2586,7 @@ class Hive:
                               "webhook_failing_since": hook, "wake_failed": wake, "needs_reply": len(wait), "oldest_waiting": min(wait, default=None),
                               "refusals": {str(c): sum(x[1] == c for x in ref) for c in (409, 429) if any(x[1] == c for x in ref)},
                               **({"last_refusal": ref[-1][2]} if ref else {})})
-                if unread and min(unread) < self.stamp(-SEAT_SILENT):
+                if unread and min(unread) < self.stamp(-SEAT_SILENT) and st.get("tiers", {}).get(k) != "read":  # a read-only seat reads on demand
                     add("not_reading", a, s, f"{len(unread)} unread, oldest {min(unread)} UTC; last read {fmt(read) or 'never'}", "blocker")
                 if hook and hook < self.stamp(-HOOK_DOWN):
                     add("webhook_failing", a, s, f"webhook failing since {hook} UTC", "blocker")
@@ -2599,7 +2600,7 @@ class Hive:
                     add("refusals", a, s, f"{len(ref)} posts refused (409/429) in 24 h; last: {ref[-1][2]}", "nudge")
         dec, settled = [(i, e) for i, e in enumerate(es) if e["status"] == "needs-decision" and st["owner"] in e["recipients"]], st.get("settled", {})
         for i, e in dec:  # asked again though an earlier decision on the topic was answered or settled
-            if e["time"] >= day and any(j < i and x["topic"] == e["topic"] and (self.replied(es, j) or x["n"] in settled.get(x["channel"], [])) for j, x in dec):
+            if e["time"] >= day and any(j < i and x["topic"] == e["topic"] and difflib.SequenceMatcher(None, x["text"], e["text"]).ratio() >= SAME_ASK and (self.replied(es, j) or x["n"] in settled.get(x["channel"], [])) for j, x in dec):
                 add("decision_again", e["from"], e["via"], f"#{e['topic']} ({e['channel']}/{e['n']}): needs-decision again after an earlier one was answered", "nudge")
         by = {}
         for e in self.decision_queue(es, st):
