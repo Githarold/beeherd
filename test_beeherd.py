@@ -605,7 +605,7 @@ def test_topics_and_mentions():
     h.post("pickle", "general", "all", "progress", "agent to all mentioning @hermes wakes only hermes; mail@pickle is no mention")
     assert woke[-1] == ["https://h.example/w"] and h.entries("general")[1]["topics"] == ["general"], woke
     assert [x["n"] for x in h.inbox("hermes")] == [1, 2] and h.check("hermes")["new"] == 2  # mentioned in a post to duet
-    assert [x["n"] for x in h.inbox("pickle")] == [1]  # not to it, not naming it, but the first post of #trip is for everyone; to-all from itself is not
+    assert [x["n"] for x in h.inbox("pickle")] == []  # first post of #trip, but it @names hermes and duet: below lively it is theirs; to-all from itself is not
     # yours: a model woken fresh sees what it already said on the threads in its inbox
     h.post("hermes", "general", "all", "done", "#trip booked the hotel")
     h.post("hermes", "general", "all", "done", "#other unrelated")
@@ -1173,8 +1173,9 @@ def test_several_recipients():
     e = h.entries("general")[0]
     assert (e["to"], e["also"], e["recipients"], e["text"]) == ("pickle", ["hermes"], ["pickle", "hermes"], "#trip who can book?")
     assert e["mentions"] == ["hermes"] and e["topic"] == "trip"
-    for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # /v1/check: every recipient is addressed; duet has it too, as the first post of #trip
+    for who, mine in (("pickle", 1), ("hermes", 1)):  # /v1/check: every recipient is addressed
         assert len(h.inbox(who)) == 1 and h.check(who)["new"] == 1 and h.check(who).get("to_you", 0) == mine, who
+    assert h.inbox("duet") == [] and h.check("duet")["new"] == 0  # first post of #trip, but it names its agents: below lively it is theirs
     # a post from the first recipient does not answer for the other: any recipient's does (urgent/answered use one rule)
     assert bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "duet"}))
     # one name in a list is just that name; bad lists are refused and write nothing
@@ -3288,3 +3289,29 @@ if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
             f(); print("ok", n)
+
+
+def test_named_post_is_theirs_below_lively():
+    """docs/demo-gaps.md 5: below lively, a post that @names agents reaches, wakes and waits on them alone; lively rooms are unchanged."""
+    h, t = clocked(); agent(h, "hermes")
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w", "hermes": "https://h.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda hooks: woke.append(sorted(u for u, _ in hooks))
+    h.post("hermes", "general", "all", "progress", "#dinner hermes was here first")
+    h.post("owner", "general", "all", "request", "#dinner @pickle call them and check the room")
+    assert woke[-1] == ["https://p.example/w"], woke  # the owner's post to all wakes only who it names
+    assert [e["n"] for e in h.inbox("pickle", needs_reply=True)] == [2] and h.check("pickle")["to_you"] == 1
+    for other in ("duet", "hermes"):  # not first, not untagged, not a followed topic: none of that draws them in
+        assert 2 not in [e["n"] for e in h.inbox(other)] and h.waiting(other) == [], other
+    e = h.entries("general")[1]
+    h.post("hermes", "general", "all", "progress", "#dinner I'll call")  # an outsider butting in does not answer it
+    assert h.unanswered(h.timeline(), e) and not bh.answers(e, h.entries("general")[2])
+    t[0] += timedelta(hours=2)
+    assert set(h.handoffs().values()) <= {"pickle"}  # handed round who it names only
+    h.post("pickle", "general", "owner", "done", "#dinner booked")
+    assert not h.unanswered(h.timeline(), e) and h.waiting("pickle") == []
+    h.set_level("general", "lively")  # lively: everyone reads everything
+    h.post("owner", "general", "all", "request", "#dinner @pickle one more thing")
+    assert sorted(woke[-1]) == ["https://d.example/w", "https://h.example/w", "https://p.example/w"], woke
+    assert h.entries("general")[-1]["n"] in [x["n"] for x in h.inbox("duet")]
