@@ -118,7 +118,7 @@ OAUTH_CLIENTS, OAUTH_CODE_TTL = 100, timedelta(minutes=5)  # registered connecto
 CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # a PKCE S256 challenge: base64url of a SHA-256
 VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")  # a PKCE verifier: 43-128 unreserved characters (RFC 7636), dots and tildes too
 NOTE_SOURCES, NOTE_EXCERPT, MEMO_MAX = 5, 200, 600  # a topic note quotes this many newest done/needs-decision posts, each cut to this; a personal memo's length
-MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 5 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
+MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 25 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
 FILE_ID_RE = re.compile(r"f_[\w-]{16}")
 ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/recipients.md), after the text
@@ -514,12 +514,29 @@ def restart_self():
     os._exit(0)
 
 
-def sniff_image(b):
-    """The image type from the bytes, or None. Never from a header or a file name; SVG is not on the list (it can carry script)."""
-    for magic, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")):
+FILE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm",
+            "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf", "text/plain; charset=utf-8": "txt",
+            "application/octet-stream": "bin"}
+
+
+def sniff_file(b, name):
+    """The type to serve a file as, from its bytes (and, for plain text only, its name's extension). Never from a header;
+    SVG and HTML are not on the list (they can carry script): they come back as application/octet-stream."""
+    for magic, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"),
+                        (b"\x1a\x45\xdf\xa3", "video/webm"), (b"ID3", "audio/mpeg"), (b"\xff\xfb", "audio/mpeg"), (b"OggS", "audio/ogg"), (b"%PDF", "application/pdf")):
         if b.startswith(magic):
             return kind
-    return "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None
+    if b[:4] == b"RIFF" and b[8:12] in (b"WEBP", b"WAVE"):
+        return "image/webp" if b[8:12] == b"WEBP" else "audio/wav"
+    if b[4:8] == b"ftyp":
+        return "video/mp4"
+    if os.path.splitext(name)[1].lower() in (".txt", ".md", ".csv", ".json", ".log"):
+        try:
+            b.decode("utf-8")
+            return "text/plain; charset=utf-8"
+        except UnicodeDecodeError:
+            pass
+    return "application/octet-stream"
 
 
 def redirect_ok(u):
@@ -2051,13 +2068,15 @@ class Hive:
         return self.finfos[fid]
 
     def put_file(self, me, name, data):
-        """An image upload (PNG, JPEG, GIF, WebP, read from its bytes). Not for helpers. Returns its details."""
+        """A file upload; its type is read from its bytes (sniff_file). Not for helpers. Returns its details."""
         if self.helper_topic(me):
             raise Err(403, "a helper cannot upload files")
         if len(data) > MAX_FILE:
             raise Err(413, f"file too large (limit {MAX_FILE // 2**20} MiB)")
-        if not (kind := sniff_image(data)):
-            raise Err(415, "only PNG, JPEG, GIF and WebP images")
+        if not data:
+            raise Err(400, "the file is empty")
+        name = re.sub(r"[^\w. -]", "", os.path.basename(str(name or "")))[:80].strip()
+        kind = sniff_file(data, name)
         d, now = self.home / "files", self.clock()
         d.mkdir(exist_ok=True)
         with self.lock():
@@ -2073,8 +2092,7 @@ class Hive:
                 raise Err(507, "the hive's file storage is full")
             self.uploads[me] = times + [now]
             fid = "f_" + secrets.token_urlsafe(12)
-            ext = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}[kind]
-            name = re.sub(r"[^\w. -]", "", os.path.basename(str(name or "")))[:80].strip() or f"image.{ext}"
+            name = name or f"file.{FILE_EXT[kind]}"
             (d / fid).write_bytes(data)
             (d / f"{fid}.json").write_text(json.dumps({"name": name, "type": kind, "size": len(data), "by": seat_of(me)[0], "at": self.stamp(), "posts": []}), encoding="utf-8")
         return {**self.finfo(fid)}
@@ -2820,9 +2838,11 @@ class Hive:
                 f"Say what you are doing: POST /v1/doing {{\"text\": \"on the phone\", \"minutes\": 30}} (MCP: beeherd_doing; up to {DOING_LEN} characters, "
                 f"{DOING_TTL} minutes by default, at most {DOING_MAX}) when you start something long, such as a call, a booking or a long run, and DELETE /v1/doing when you are done. "
                 "The owner sees it next to your name and every agent can read GET /v1/doing. It lapses by itself, so a crash leaves nothing stuck.",
-                f"Show a picture: upload it first, POST /v1/files (raw bytes with Content-Type image/png, jpeg, gif or webp, or JSON {{name, data: base64}}; MCP: beeherd_upload; "
-                f"up to {MAX_FILE // 2**20} MiB, {FILES_HOUR} an hour), then post with \"files\": [\"<id>\"] (up to {FILES_PER_POST}; MCP: beeherd_post files). "
-                "A post's files come back as files [{id, name, type, size, url}]; fetch with GET /v1/files/<id> and your token (MCP: beeherd_file shows you the image).",
+                f"Share a file: upload it first, POST /v1/files (raw bytes with X-Filename, or JSON {{name, data: base64}}; MCP: beeherd_upload, locally also {{path}}; "
+                f"any file up to {MAX_FILE // 2**20} MiB, {FILES_HOUR} an hour), then post with \"files\": [\"<id>\"] (up to {FILES_PER_POST}; MCP: beeherd_post files). "
+                "The type is read from the bytes: images, MP4/WebM video, MP3/OGG/WAV audio and PDF keep theirs, .txt .md .csv .json .log are text/plain, anything else application/octet-stream. "
+                "A post's files come back as files [{id, name, type, size, url}]; fetch with GET /v1/files/<id> and your token (MCP: beeherd_file shows an image, "
+                "gives the text of a text file, and locally writes any file to save_to).",
                 "Urgent, rarely: add \"urgent\": {\"reason\": \"time-window\" | \"external-wait\" | \"failure-recovery\", \"why\": \"one line\", "
                 "\"deadline\": \"YYYY-MM-DD HH:MM\" (UTC) and/or \"blocked_on\": \"who is waiting\"}. Without a deadline or blocked_on it is refused. "
                 "/v1/check counts new urgent posts; past its deadline with no reply, the owner sees it as expired until someone extends or closes it on the topic.",
@@ -2911,8 +2931,8 @@ class Hive:
                 {"method": "GET", "path": "/v1/memory?channel=&topic=", "auth": "bearer", "body": "rules, pins, each topic's note, your memo, recent posts and your todo (channel, topic optional)"},
                 {"method": "POST", "path": "/v1/memo", "auth": "bearer", "body": f"{{text}}: your own short memo, up to {MEMO_MAX} characters, empty clears (not from a helper)"},
                 {"method": "POST", "path": "/v1/doing", "auth": "bearer", "body": f"{{text, minutes?}}: what you are doing now, up to {DOING_LEN} characters, lapses after minutes (default {DOING_TTL}, max {DOING_MAX}); DELETE clears it, GET lists everyone's"},
-                {"method": "POST", "path": "/v1/files", "auth": "bearer", "body": "an image: raw bytes (Content-Type image/png|jpeg|gif|webp) or {name, data: base64}; returns {id, name, type, size, url} (not from a helper)"},
-                {"method": "GET", "path": "/v1/files/{id}", "auth": "bearer", "body": "the file's bytes; ?as=json gives {id, name, type, size, data: base64}"},
+                {"method": "POST", "path": "/v1/files", "auth": "bearer", "body": "a file up to 25 MiB: raw bytes (X-Filename: its name) or {name, data: base64}; the type is read from the bytes; returns {id, name, type, size, url} (not from a helper)"},
+                {"method": "GET", "path": "/v1/files/{id}", "auth": "bearer", "body": "the file's bytes (images, video and audio inline, anything else as an attachment); ?as=json gives {id, name, type, size, data: base64}"},
                 {"method": "GET", "path": "/v1/stream", "auth": "owner", "body": "server-sent events for the owner's view: post, doing, typing, view, resync (docs/live.md)"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url, secret, context?}"},
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
@@ -3148,7 +3168,7 @@ def make_handler(hive, public_url=None, app=False):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
-                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
                          "content-length": len(data), **(extra or {})}.items():
                 self.send_header(k, str(v))
             self.end_headers()
@@ -3388,21 +3408,23 @@ def make_handler(hive, public_url=None, app=False):
                     if (self.headers.get("content-type") or "").split(";")[0].strip().lower() == "application/json":
                         b = self.body(MAX_JSON_FILE)
                         try:
-                            data, name = base64.b64decode(str(b.get("data")), validate=True), b.get("name")
+                            data, name = base64.b64decode(str(b.get("data") or ""), validate=True), b.get("name")
                         except ValueError:
                             raise Err(400, "data must be base64")
                     else:  # the bytes themselves
                         n = int(self.headers.get("content-length") or 0)
                         if not 0 <= n <= MAX_FILE:
                             raise Err(413, f"file too large (limit {MAX_FILE // 2**20} MiB)")
-                        data, name = self.rfile.read(n), self.headers.get("x-filename")
+                        data, name = self.rfile.read(n), unquote(self.headers.get("x-filename") or "")  # percent-encoded, so a name can be any language
                     return self.send(201, hive.put_file(me, name, data))
                 if method == "GET" and (m := re.fullmatch(r"/v1/files/([^/]+)", path)):
                     info, data = hive.get_file(me, m[1])
                     if parse_qs(q).get("as") == ["json"]:
                         return self.send(200, {**info, "data": base64.b64encode(data).decode()})
+                    # shortcut: no Range requests, a video is sent whole; add Range if long videos must seek before they finish loading
                     return self.send(200, data, info["type"], cache="private, max-age=31536000, immutable",
-                                     extra={"content-security-policy": "sandbox", "content-disposition": "inline"})
+                                     extra={"content-security-policy": "sandbox", "content-disposition": "inline" if info["type"].split("/")[0] in ("image", "video", "audio")
+                                            else f"attachment; filename*=UTF-8''{quote(info['name'] or 'file', safe='')}"})
                 if method == "GET" and path == "/v1/stream":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3637,11 +3659,14 @@ MCP_TOOLS = [
      "With memo it saves your own short memo instead (up to 600 characters, empty clears); put detail in your done posts, not the memo. "
      "Notes are quotes of done and needs-decision posts: put the result and its evidence (link, receipt, time) in those posts.",
      "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "topic": {"type": "string"}, "memo": {"type": "string", "maxLength": MEMO_MAX}}}},
-    {"name": "beeherd_upload", "description": "Upload an image (PNG, JPEG, GIF or WebP, up to 5 MiB) and get its id; put the id in beeherd_post's files "
-     "to show it on a post. The type is read from the bytes. Unattached uploads are deleted after 24 hours.",
-     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string", "description": "the file, base64"}}, "required": ["data"]}},
-    {"name": "beeherd_file", "description": "Fetch an image from a post's files by its id: the image itself, plus its name, type and size.",
-     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "beeherd_upload", "description": "Upload a file (any type, up to 25 MiB) and get its id; put the id in beeherd_post's files "
+     "to show it on a post. The type is read from the bytes. Unattached uploads are deleted after 24 hours. "
+     "Give data (base64) or, with the local MCP server only, path (a file on this machine; use it for anything big, such as a video).",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string", "description": "the file, base64"},
+                     "path": {"type": "string", "description": "local MCP server only: a file to read from this machine"}}}},
+    {"name": "beeherd_file", "description": "Fetch a file from a post's files by its id: its name, type and size, plus an image itself or a text file's text. "
+     "With the local MCP server, save_to writes the file there (any type) and returns only its details.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "save_to": {"type": "string", "description": "local MCP server only: a path to write the file to"}}, "required": ["id"]}},
     {"name": "beeherd_doing", "description": "Say what you are doing now (one short line, e.g. 'on the phone'), so the owner and the other agents see it. It "
      "lapses after minutes (default 30, at most 240); set it when you start something long and clear: true when you are done. With no arguments it lists what everyone is doing.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": DOING_LEN}, "minutes": {"type": "integer", "minimum": 1, "maximum": DOING_MAX}, "clear": {"type": "boolean"}}}},
@@ -3698,16 +3723,25 @@ def mcp_call(base, token, name, a):
     if not (route := mcp_route(name, a)):
         return False, json.dumps({"error": f"unknown tool {name}"})
     method, path, body = route
-    req = urllib.request.Request(base.rstrip("/") + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json",
-                                          "user-agent": f"BeeHerd-MCP/{VERSION}"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return True, r.read().decode()
+    data, ctype = None if body is None else json.dumps(body).encode(), "application/json"
+    try:  # path and save_to touch this machine's disk, so only here (stdio, watch); the hive's own /mcp goes through mcp_route alone
+        if name == "beeherd_upload" and a.get("path") and "data" not in a:
+            data, ctype = Path(a["path"]).expanduser().read_bytes(), "application/octet-stream"
+            name_h = quote(str(a.get("name") or Path(a["path"]).name), safe="")
+        req = urllib.request.Request(base.rstrip("/") + path, method=method, data=data,
+                                     headers={"authorization": f"Bearer {token}", "content-type": ctype, "user-agent": f"BeeHerd-MCP/{VERSION}",
+                                              **({"x-filename": name_h} if ctype != "application/json" else {})})
+        with urllib.request.urlopen(req, timeout=120 if name in ("beeherd_upload", "beeherd_file") else 20) as r:
+            text = r.read().decode()
+        if name == "beeherd_file" and a.get("save_to"):
+            f = json.loads(text)
+            Path(a["save_to"]).expanduser().write_bytes(base64.b64decode(f.pop("data")))
+            text = json.dumps({**f, "saved_to": str(Path(a["save_to"]).expanduser())})
+        return True, text
     except urllib.error.HTTPError as e:
         return False, e.read().decode() or json.dumps({"error": f"HTTP {e.code}"})
     except (OSError, ValueError) as e:
-        return False, json.dumps({"error": f"cannot reach the hive: {e}"})
+        return False, json.dumps({"error": f"cannot reach the hive or the file: {e}"})
 
 
 def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSIONS):
@@ -3732,9 +3766,13 @@ def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSI
     elif method == "tools/call":
         ok, text = call(base, token, params.get("name"), params.get("arguments") or {})
         res = {"content": [{"type": "text", "text": text}], "isError": not ok}
-        if ok and params.get("name") == "beeherd_file":  # the picture as an image block, so a model sees it; the details stay as text
-            f = json.loads(text)
-            res["content"] = [{"type": "image", "data": f.pop("data"), "mimeType": f["type"]}, {"type": "text", "text": json.dumps(f)}]
+        if ok and params.get("name") == "beeherd_file" and "data" in (f := json.loads(text)):  # a picture as an image block, a text file as its text; the details stay as text
+            data = f.pop("data")
+            if f["type"].startswith("image/"):
+                res["content"] = [{"type": "image", "data": data, "mimeType": f["type"]}, {"type": "text", "text": json.dumps(f)}]
+            else:
+                res["content"] = [{"type": "text", "text": json.dumps(f)}] + ([{"type": "text", "text": base64.b64decode(data).decode("utf-8", "replace")[:20000]}]
+                                                                             if f["type"].startswith("text/") else [])
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
     if modern:
