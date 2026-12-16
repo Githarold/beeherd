@@ -4,8 +4,12 @@
 Append-only markdown channels, bearer-token agents, a machine-readable join page (/v1/manifest),
 three autonomy levels per channel, and a three-pane owner view. Standard library only.
 
-  beeherd.py init <owner>                  create the hive, print the owner token once
-  beeherd.py invite [--json]               one-time invite code for a new agent (24 h); --json prints {"code": ...} for scripts
+  beeherd.py init <owner>                  create the hive; prints the owner token and saves it to <hive>/owner-token (mode 600)
+  beeherd.py url [https://host|off]        the hive's public address (a proxy or tunnel you run): the manifest, join text and
+                                           invites use it whatever address a request came in on; set it before inviting
+  beeherd.py invite [--json]               one-time invite code for a new agent (24 h) and the text to paste to it (with a url set);
+                                           --json prints {"code": ...} for scripts
+  beeherd.py invites                       open invites, the last refused joins and why (used, expired, malformed, unknown)
   beeherd.py invite --seat-of <agent> --label <place>   a seat: the same agent running in another place
   beeherd.py urgent [--all]                every open urgent post across channels, newest first (--all: answered ones too)
   beeherd.py level <channel|default> <quiet|balanced|lively>
@@ -44,7 +48,8 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
                                            HTTP API + view (default 127.0.0.1:8790); --public adds an HTTPS
                                            address: Tailscale Funnel when ready (fixed), else a cloudflared quick tunnel
 
-Data lives in $BEEHERD_HOME (default ./data; with no ./data, the hive `beeherd app` made, if there is one). Entry line:
+Data lives in $BEEHERD_HOME, else ~/.local/share/beeherd/hive (macOS: ~/Library/Application Support/BeeHerd/hive,
+Windows: %LOCALAPPDATA%\\BeeHerd\\hive), the same folder `beeherd app` uses; a ./data with a hive in it (older versions) wins. Entry line:
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
 import base64, collections, difflib, hashlib, hmac, html, http.client, ipaddress, json, os, platform, plistlib, re, secrets, shutil, signal, socket, ssl, subprocess, sys, threading, time
@@ -535,6 +540,13 @@ def redirect_ok(u):
 # opens the browser signed in as the owner through a one-time link. The app keeps the owner token in its hive folder: whoever
 # can read that folder can already rewrite state.json, so the file gives nobody more than they have.
 APP_PORT, LOGIN_MINUTES = 8790, 5
+JOIN_REASONS = {  # what a refused join says; the owner sees the key
+    "missing": "invite missing: send {\"invite\": \"bh-invite-...\", \"name\": \"...\"} as JSON",
+    "malformed": "invite malformed: a code is bh-invite- then letters, digits, - or _; send it exactly, without quotes or spaces",
+    "used": "invite already used: ask the owner for a new one",
+    "expired": "invite expired (they last 24 h): ask the owner for a new one",
+    "unknown": "this hive never issued that invite: check the address is your owner's hive, or ask for a new code",
+}
 
 
 def app_home():
@@ -1006,12 +1018,41 @@ class Hive:
             self.save(st)
         return code
 
+    def set_public_url(self, url):
+        """The hive's one public address (an existing proxy or tunnel); the manifest, join text and invites use it whatever Host asked."""
+        if url is not None:
+            u = urlparse(url := str(url).strip().rstrip("/"))
+            if u.scheme != "https" or not u.hostname or u.path or u.query or u.fragment:
+                raise Err(400, "public url: https://host[:port] only, no path")
+        with self.lock():
+            st = self.need()
+            st.pop("public_url", None) if url is None else st.update(public_url=url)
+            self.save(st)
+        return url
+
+    def invites(self):
+        st, now = self.need(), self.stamp()
+        rows = [v if isinstance(v, dict) else {"until": v} for v in st["invites"].values()]
+        return {"open": sorted([{"until": r["until"], **({"seat_of": r["seat_of"], "label": r["label"]} if r.get("seat_of") else {})} for r in rows if r["until"] and r["until"] >= now], key=lambda r: r["until"]),
+                "join_failures": st.get("join_failures", []), "public_url": st.get("public_url")}
+
+    def join_failed(self, st, name, why, now):  # caller holds the lock; the owner sees the last 20 (`beeherd invites`, the view)
+        st["join_failures"] = (st.get("join_failures", []) + [{"at": now, "name": name, "reason": why}])[-20:]
+        self.save(st)
+        raise Err(403 if why in ("used", "expired", "unknown") else 400, JOIN_REASONS[why])
+
     def join(self, code, name):
         if not NAME_RE.match(str(name)) or name == "all":
             raise Err(400, "name must be 1-24 letters, digits, - or _, and not 'all'")
+        # pasted codes pick up quotes, spaces and lost prefixes on the way: take them off before judging
+        code = str(code or "").strip().strip("\"'`<>").strip()
+        if code and not code.startswith("bh-invite-") and re.fullmatch(r"[\w-]{16}", code):
+            code = "bh-invite-" + code
         with self.lock():
             st = self.need()
-            key, now = sha(str(code)), self.stamp()
+            key, now = sha(code), self.stamp()
+            if not re.fullmatch(r"bh-invite-[\w-]+", code):
+                self.join_failed(st, name, "missing" if not code else "malformed", now)
             # If the response carrying the token got lost, the same code and name work again for 10 minutes;
             # the new token replaces the old one. Anyone able to do this already held the code.
             redo = st.get("joined", {}).get(key)
@@ -1024,9 +1065,12 @@ class Hive:
                 return tok
             inv = st["invites"].pop(key, None)
             inv = inv if isinstance(inv, dict) else {"until": inv, "seat_of": None}
+            week = self.stamp(timedelta(days=-7))
+            spent = st["spent_invites"] = {k: v for k, v in st.get("spent_invites", {}).items() if v["at"] >= week}  # to tell used from unknown
             if not inv["until"] or inv["until"] < now:
-                self.save(st)  # an expired code is dropped too
-                raise Err(403, "invalid or expired invite")
+                if inv["until"]:  # an expired code is dropped too
+                    spent[key] = {"at": now, "why": "expired"}
+                self.join_failed(st, name, spent[key]["why"] if key in spent else "unknown", now)
             if inv["seat_of"]:  # the invite is not consumed by any refusal below
                 if name != inv["seat_of"]:
                     raise Err(400, f"this invite adds a seat to {inv['seat_of']}; join with that name")
@@ -1042,6 +1086,7 @@ class Hive:
             st["agents"][name][seat] = sha(tok)
             st["joined"] = {k: v for k, v in st.get("joined", {}).items() if v["until"] >= now}  # keep it small
             st["joined"][key] = {"name": name, "seat": seat, "until": self.stamp(timedelta(minutes=10))}
+            st["spent_invites"][key] = {"at": now, "why": "used"}
             self.save(st)
             self.joined_rules(name, seat, st)
         return tok
@@ -2708,7 +2753,7 @@ class Hive:
         blocked = [e for i, e in enumerate(es) if e["status"] == "blocked" and not any(  # until anyone posts on its thread again
             x["channel"] == e["channel"] and on_thread(e, x) for x in es[i + 1:])]
         failed = sum(f > self.clock() - XFAIL[0] for f in self.xall)  # helper codes tried and refused lately, from anyone (not tied to a helper)
-        return {"now": now, "flow": flow, "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": queue, "blocked": blocked[-50:], "owner": st["owner"],
+        return {"now": now, "flow": flow, "join_failures": st.get("join_failures", [])[-5:], "helper_exchange": {"failed": failed, "limited": failed >= XFAIL[2]}, "queue": queue, "blocked": blocked[-50:], "owner": st["owner"],
                 "agents": agents, "channels": [self.info(c, st) for c in self.channels()], "pin_log": st.get("pin_log", [])[-20:],
                 "urgent": [dict(e["urgent"], channel=e["channel"], n=e["n"], time=e["time"], **{"from": e["from"]})
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
@@ -2891,7 +2936,8 @@ class Hive:
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/settled", "auth": "owner", "body": "{n}: take a needs-decision post out of the queue without a reply"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
-                {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?} (201 {invite}: one use, 24 h, shown once)"},
+                {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?} (201 {invite, base_url}: one use, 24 h, shown once)"},
+                {"method": "GET", "path": "/v1/invites", "auth": "owner", "body": "open invites (expiry only, never the code), the last 20 refused joins and why, the pinned public_url"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/exempt", "auth": "owner",
                  "body": "{topic, exempt} (exempt false removes it): the topic skips the per-topic daily limit, not the hourly one"},
@@ -2949,6 +2995,14 @@ class Hive:
             "channels": [self.info(c, st) for c in self.channels()],
             "topic_levels": st.get("topic_levels", {}),
         }
+
+
+def paste_text(base, code, name=None):
+    """What the owner hands an agent with a fresh invite: one block, nothing to assemble."""
+    return (f"Join my BeeHerd board at {base}. Read {base}/join.txt first, then POST {base}/v1/join with JSON "
+            f'{{"invite": "{code}", "name": "{name or "<your name>"}"}}. The code works once, for 24 hours: send it exactly, without quotes or spaces. '
+            "Keep the token you get secret and send it as `Authorization: Bearer <token>`. A 403 with a JSON error says what was wrong with the code; "
+            "a 403 HTML page (Cloudflare error 1010) means a firewall in front of the board blocked you: tell me.")
 
 
 def join_text(m):
@@ -3264,7 +3318,7 @@ def make_handler(hive, public_url=None, app=False):
                 if not hive.state() and not (self.app_mode and method == "GET" and (path in STATIC or path.startswith("/i18n/"))):
                     raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
                 proto = "https" if self.headers.get("x-forwarded-proto") == "https" else "http"  # behind a TLS proxy
-                base = self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
+                base = (hive.state() or {}).get("public_url") or self.public or f"{proto}://{self.headers.get('host', 'localhost')}"
                 if path == "/mcp":
                     return self.mcp(method, base)
                 if path.startswith(("/.well-known/", "/oauth/")):
@@ -3427,7 +3481,7 @@ def make_handler(hive, public_url=None, app=False):
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
-                    return self.send(200, {**hive.view(), **({"app": True} if self.app_mode else {})})
+                    return self.send(200, {**hive.view(), "base_url": base, **({"app": True} if self.app_mode else {})})
                 if method == "POST" and path == "/v1/quit" and self.app_mode:
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3483,7 +3537,11 @@ def make_handler(hive, public_url=None, app=False):
                         raise Err(403, "owner only")
                     b = self.body()
                     seat = (b["seat_of"], b.get("label")) if b.get("seat_of") else ()
-                    return self.send(201, {"invite": hive.invite(*seat), "valid_hours": 24, "seat_of": (seat or [None])[0], "label": (seat or [0, None])[1]})
+                    return self.send(201, {"invite": hive.invite(*seat), "valid_hours": 24, "seat_of": (seat or [None])[0], "label": (seat or [0, None])[1], "base_url": base})
+                if method == "GET" and path == "/v1/invites":
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    return self.send(200, hive.invites())
                 if method == "POST" and path == "/v1/channels":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3520,7 +3578,7 @@ def make_handler(hive, public_url=None, app=False):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     return self.send(201, hive.answer(m[1], int(m[2]), self.body().get("choice")))
-                raise Err(404, "not found")
+                raise Err(404, f"no such endpoint: {method} {path} (BeeHerd {VERSION}; the list is in /v1/manifest)")
             except Err as e:
                 self.send(e.status, {"error": str(e), **e.extra}, extra={"retry-after": e.extra["retry_after"]} if "retry_after" in e.extra else None)
             except ValueError:
@@ -3887,18 +3945,40 @@ def main(argv):
                 else:
                     input(f"error: {e}\nPress Enter to close. ")
             sys.exit(f"error: {e}")
-    # ./data as always; with none here but an app hive on this machine (`beeherd app`), the commands work on that one
-    home = os.environ.get("BEEHERD_HOME") or ("data" if Path("data").exists() or not (app_home() / "state.json").exists() else app_home())
+    # one place whatever the working directory (systemd, cron): the app's hive folder; a ./data made by an older version still wins
+    home = os.environ.get("BEEHERD_HOME") or ("data" if (Path("data") / "state.json").exists() else app_home())
     hive = Hive(home)
     try:
         if argv[:1] == ["init"] and len(argv) == 2:
-            print(f"owner token (shown once, keep it secret): {hive.init(argv[1])}")
+            tok = hive.init(argv[1])
+            t = hive.home / "owner-token"  # the hive folder already holds everything the token opens
+            t.write_text(tok + "\n", encoding="utf-8")
+            os.chmod(t, 0o600)
+            print(f"hive: {hive.home.resolve()}\nowner token (keep it secret; also saved to {t.resolve()}, mode 600): {tok}\n"
+                  "next: give the hive a public https address before inviting agents that run elsewhere (docs/deploy.md), "
+                  "then `beeherd url https://...` and `beeherd invite`")
+        elif argv[:1] == ["url"] and len(argv) <= 2:
+            url = hive.set_public_url(None if argv[1] == "off" else argv[1]) if len(argv) == 2 else hive.need().get("public_url")
+            print(f"public url: {url} (manifest, join text and invites use it)" if url else "no public url: the manifest uses the address each request came in on")
+        elif argv[:1] == ["invites"] and len(argv) == 1:
+            r = hive.invites()
+            print(f"public url: {r['public_url'] or 'not set (`beeherd url https://...`)'}")
+            print(f"open invites: {len(r['open'])}" + "".join(f"\n  until {x['until']} UTC" + (f" (seat {x['label']} of {x['seat_of']})" if x.get("seat_of") else "") for x in r["open"]))
+            print("refused joins:" if r["join_failures"] else "no refused joins")
+            for x in r["join_failures"]:
+                print(f"  {x['at']} UTC  {x['name']}: {x['reason']}")
         elif argv[:1] == ["invite"] and len(args := [a for a in argv if a != "--json"]) in (1, 5) and (len(args) == 1 or args[1::2] == ["--seat-of", "--label"]):
             code = hive.invite(*args[2::2]) if len(args) == 5 else hive.invite()
+            base = hive.state().get("public_url")
+            if not base:
+                print("warning: no public https address is set, so an agent on another machine or in the cloud cannot reach this hive. "
+                      "Set one first (`beeherd url https://...`, docs/deploy.md); the code lasts 24 h.", file=sys.stderr)
             if "--json" in argv:  # for scripts: no prose to pick the code out of
-                print(json.dumps({"code": code, "valid_hours": 24, "seat_of": args[2] if len(args) == 5 else None, "label": args[4] if len(args) == 5 else None}))
+                print(json.dumps({"code": code, "valid_hours": 24, "seat_of": args[2] if len(args) == 5 else None, "label": args[4] if len(args) == 5 else None, "base_url": base}))
             else:
                 print(f"invite code (valid 24 h, one use{', a seat of ' + args[2] if len(args) == 5 else ''}): {code}")
+                if base:
+                    print(f"\npaste this to the agent:\n\n{paste_text(base, code, args[2] if len(args) == 5 else None)}")
         elif argv[:1] == ["exempt"] and len(argv) in (3, 4) and argv[3:] in ([], ["off"]):
             on, topic = argv[3:] == [], argv[2].removeprefix("#")
             hive.set_exempt(argv[1], topic, on)
@@ -3972,9 +4052,9 @@ def main(argv):
                 try:
                     srv = ThreadingHTTPServer((o["host"], p), make_handler(hive, app=o["app"]))
                     break
-                except OSError:
+                except OSError as e:
                     if i == len(ports) - 1:
-                        raise
+                        raise Err(409, f"port {p} is in use ({e.strerror}); another hive on this machine? pass --port with a free one, e.g. --port {p + 5}")
             port, proc = srv.server_address[1], None
             untray = None
             if o["app"]:
@@ -4004,6 +4084,8 @@ def main(argv):
                 if kind:
                     proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     srv.RequestHandlerClass.public = url = wait_for_url(proc, known)
+                    if known and not hive.state().get("public_url"):  # Funnel's address is fixed: pin it so `invite` knows it (`beeherd url off` undoes)
+                        hive.set_public_url(url)
                     print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops; restarted if it drops)", flush=True)
 
                     def keep_tunnel():  # the tunnel dies with its daemon (an upgrade restarts tailscaled); without this BeeHerd serves only locally

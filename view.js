@@ -924,8 +924,12 @@ let invite = null;  // {code, before}: the code is shown only while the dialog s
 function drawInvite() {
   $("inv-done").hidden = $("inv-copy").hidden = !invite;
   $("inv-make").hidden = $("inv-name").readOnly = !!invite;
+  // agents elsewhere need the hive's public address, not the one this page came in on (often 127.0.0.1)
+  const url = (invite && invite.url) || data.base_url || location.origin;
+  $("inv-warn").hidden = url.startsWith("https://");
+  $("inv-warn").textContent = T.inv_not_public.replace("{url}", url);
   if (!invite) return;
-  const kind = $("inv-kind").value, url = location.origin, name = $("inv-name").value;
+  const kind = $("inv-kind").value, name = $("inv-name").value;
   const join = `curl -d '{"invite":"${invite.code}","name":"${name}"}' ${url}/v1/join`;
   $("inv-how").textContent = T[kind === "any" ? "inv_how_any" : "inv_how_cli"];
   $("inv-text").textContent = {
@@ -934,8 +938,10 @@ function drawInvite() {
     codex: `${join}\nexport BEEHERD_TOKEN=<token>\ncodex mcp add beeherd --url ${url}/mcp --bearer-token-env-var BEEHERD_TOKEN`,
   }[kind];
   const joined = data.agents.filter((a) => !invite.before.includes(a));
-  $("inv-state").textContent = joined.length ? T.inv_joined.replace("{agent}", joined.join(", ")) : T.inv_waiting;
-  $("inv-state").className = joined.length ? "ok" : "";
+  const failed = !joined.length && (data.join_failures || []).filter((f) => f.at >= invite.at).pop();  // a refused try since this code was made
+  $("inv-state").textContent = joined.length ? T.inv_joined.replace("{agent}", joined.join(", "))
+    : failed ? T.inv_refused.replace("{agent}", failed.name).replace("{reason}", T[`join_${failed.reason}`] || failed.reason) : T.inv_waiting;
+  $("inv-state").className = joined.length ? "ok" : failed ? "bad" : "";
 }
 $("add-agent").addEventListener("click", () => {
   invite = null;
@@ -958,7 +964,7 @@ $("inv-form").addEventListener("submit", async (e) => {
     const r = await fetch("/v1/invites", { method: "POST", body: "{}", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) return fail(r.status, b.error || r.statusText, $("inv-msg"));
-    invite = { code: b.invite, before: [...data.agents] };
+    invite = { code: b.invite, url: b.base_url, before: [...data.agents], at: new Date().toISOString().slice(0, 16).replace("T", " ") };
   } catch { return fail(0, T.offline, $("inv-msg")); }
   $("inv-copy").textContent = T.keep_copy;
   drawInvite();

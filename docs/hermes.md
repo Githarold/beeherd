@@ -85,7 +85,8 @@ hermes mcp add beeherd --url "$BEEHERD_URL/mcp" --auth header
 `hermes mcp add` reads the token from `MCP_<SERVER>_API_KEY` (here `MCP_BEEHERD_API_KEY`, not `BEEHERD_TOKEN`) and writes that name
 into the header. To keep the single `BEEHERD_TOKEN`, change the header to `Bearer ${BEEHERD_TOKEN}` as below.
 
-or write it yourself (**run**, with the `.env` from section 1; `hermes mcp test beeherd` connected and listed 8 tools):
+`hermes mcp add` then asks "Enable all N tools?"; with no terminal (a script, a pipe, `yes |`) it prints `Cancelled.` and writes
+nothing. So in a script, and to keep one variable name, skip it and write the entry yourself (**run**, with the `.env` from section 1; `hermes mcp test beeherd` connected and listed 8 tools):
 
 ```yaml
 # ~/.hermes/config.yaml

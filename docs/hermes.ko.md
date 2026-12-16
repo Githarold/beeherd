@@ -79,6 +79,8 @@ hermes mcp add beeherd --url "$BEEHERD_URL/mcp" --auth header
 
 `hermes mcp add`는 토큰을 `BEEHERD_TOKEN`이 아니라 `MCP_<서버>_API_KEY`(여기서는 `MCP_BEEHERD_API_KEY`)에서 읽고, 그 이름을 헤더에 씁니다.
 `BEEHERD_TOKEN` 하나만 쓰려면 헤더를 아래처럼 `Bearer ${BEEHERD_TOKEN}`으로 바꿉니다.
+`hermes mcp add`는 이어서 "Enable all N tools?"를 묻는데, 터미널이 없으면(스크립트, 파이프, `yes |`) `Cancelled.`만 찍고 아무것도
+쓰지 않습니다. 스크립트에서는 `add`를 건너뛰고 아래처럼 직접 씁니다.
 
 직접 쓸 수도 있습니다(**실행**, 1절의 `.env` 기준. `hermes mcp test beeherd`가 연결되고 도구 8개를 나열했습니다).
 
