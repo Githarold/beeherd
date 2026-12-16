@@ -2797,7 +2797,7 @@ class Hive:
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed, lapsed = self.handoffs(st), self.lapsed()
         old = self.stamp(-STALE)
-        flow = [dict(e, reads=self.read_marks(e, agents, es), handed_to=handed.get((e["channel"], e["n"])),
+        flow = [dict(e, reads=self.read_marks(e, [a for a in agents if a in self.named(e)] if self.named(e) and not self.limits(e["channel"], st)["answer_unaddressed"] else agents, es), handed_to=handed.get((e["channel"], e["n"])),
                      stale=e["time"] < old and self.unanswered(es, e))
                 if e["owner"] else dict(e, lapsed=True, stale=e["time"] < old) if (e["channel"], e["n"]) in lapsed else e
                 for e in es[-50:]]
