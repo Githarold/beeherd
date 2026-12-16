@@ -78,6 +78,7 @@
       <div id="topic-bar" hidden>
         <b id="topic-name"></b> <span id="topic-count"></span>
         <button type="button" id="topic-x" class="ghost end" data-i18n="close"></button>
+        <ol id="topic-work" hidden></ol>
         <div id="topic-note" hidden></div>
       </div>
       <ol id="flow"><li class="skel"></li><li class="skel"></li><li class="skel"></li></ol>
@@ -95,7 +96,7 @@
           </span>
           <button type="button" id="say-attach" class="ghost" data-i18n-label="attach" data-i18n-title="attach"></button>
           <button type="button" id="say-mic" class="ghost" aria-pressed="false" data-i18n-label="mic" data-i18n-title="mic" hidden></button>
-          <input type="file" id="say-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+          <input type="file" id="say-file" multiple hidden>
           <span id="msg" role="alert"></span>
           <button class="primary" data-i18n="send"></button>
         </div>

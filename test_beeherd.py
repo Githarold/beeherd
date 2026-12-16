@@ -320,6 +320,29 @@ def test_topic_level_beats_channel():
     raises(400, h.set_topic_level, "t", "wild"); raises(400, h.set_topic_level, "two words", "quiet")
 
 
+def test_work_state():
+    h, _ = fresh(); agent(h, "duet"); agent(h, "muse")
+    assert h.work_of("job") is None
+    for st in ("request", "doing", "testing", "failed", "fixing", "testing"):
+        w = h.set_work("duet", "#job", st, "flaky test" if st == "failed" else None)
+    assert w["state"] == "testing" and w["rounds"] == 1 and len(w["history"]) == 6
+    assert w["history"][3] == {"state": "failed", "by": "duet", "time": h.stamp(), "note": "flaky test"}
+    raises(400, h.set_work, "duet", "job", "broken"); raises(400, h.set_work, "duet", "two words", "done")
+    raises(400, h.set_work, "duet", "job", "done", "x" * 201)
+    for _ in range(60):
+        h.set_work("muse", "job", "failed")
+    assert len(h.work_of("job")["history"]) == 50 and h.work_of("job")["rounds"] == 50  # the last 50 only
+    h.post("duet", "general", "all", "progress", "#job2 starting")
+    r = h.post("duet", "general", "all", "done", "#job2 all green", state="done")
+    assert r["work"]["state"] == "done" and r["work"]["history"][-1]["ref"] == {"channel": "general", "n": r["n"]}
+    n = len(h.entries("general"))
+    raises(400, lambda: h.post("duet", "general", "all", "done", "no topic", state="done"))  # refused before posting
+    raises(400, lambda: h.post("duet", "general", "all", "done", "#job2 x", state="nope"))
+    assert len(h.entries("general")) == n
+    assert {x["topic"]: x.get("work", {}).get("state") for x in h.topics("owner")["topics"]} == {"job2": "done"}
+    assert set(h.view()["work"]) == {"job", "job2"} and bh.mcp_route("beeherd_state", {"topic": "#job", "state": "done"})[1] == "/v1/topics/job/state"
+
+
 def test_owner_answer_clears_topic_waiting():
     h, _ = fresh(); agent(h, "duet")
     h.post_line("duet", "general", "owner", "needs-decision", "#n when?", options=["now", "later"])
@@ -632,7 +655,7 @@ def test_topics_and_mentions():
     h.post("pickle", "general", "all", "progress", "agent to all mentioning @hermes wakes only hermes; mail@pickle is no mention")
     assert woke[-1] == ["https://h.example/w"] and h.entries("general")[1]["topics"] == ["general"], woke
     assert [x["n"] for x in h.inbox("hermes")] == [1, 2] and h.check("hermes")["new"] == 2  # mentioned in a post to duet
-    assert [x["n"] for x in h.inbox("pickle")] == [1]  # not to it, not naming it, but the first post of #trip is for everyone; to-all from itself is not
+    assert [x["n"] for x in h.inbox("pickle")] == []  # first post of #trip, but it @names hermes and duet: below lively it is theirs; to-all from itself is not
     # yours: a model woken fresh sees what it already said on the threads in its inbox
     h.post("hermes", "general", "all", "done", "#trip booked the hotel")
     h.post("hermes", "general", "all", "done", "#other unrelated")
@@ -929,6 +952,20 @@ def test_cards_pick_who_answers():
     assert "POST /v1/card" in bh.join_text(h.manifest("http://x"))
 
 
+def test_cards_who_can():
+    h, t = clocked(); agent(h, "muse")
+    h.set_card("duet", {"can": ["code", "naver login"], "limits": None})
+    h.set_card("muse", {"can": ["naver", "naver blog", "design"], "limits": None})
+    h.mark_read("muse", ["general"])
+    assert [c["agent"] for c in h.cards("Naver")] == ["muse", "duet"]  # two items fit muse, one fits duet
+    assert [c["agent"] for c in h.cards("log in to naver")] == ["muse"]  # either way round: muse's "naver" sits in the query
+    assert [c["agent"] for c in h.cards("python")] == [] and len(h.cards()) == 2
+    muse = h.cards("design")[0]
+    assert muse["last_seen"] and not muse["away"] and h.cards("code")[0]["away"] and h.cards("code")[0]["last_seen"] is None
+    t[0] += bh.AWAY + timedelta(minutes=1)
+    assert h.cards("design")[0]["away"]
+
+
 def test_mcp_adapter():
     import io
     h, owner = fresh(); tok = agent(h, "duet")
@@ -946,7 +983,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health", "beeherd_who", "beeherd_state"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -955,6 +992,7 @@ def test_mcp_adapter():
         r = call("beeherd_post", channel="general", to="nobody", status="done", text="x")
         assert r["isError"] and "unknown recipient" in r["content"][0]["text"]  # an error the model can read
         assert not call("beeherd_card", can=["code"], limits=None)["isError"]
+        assert json.loads(call("beeherd_who", can="cod")["content"][0]["text"])["cards"][0]["can"] == ["code"]
         assert json.loads(call("beeherd_read", channel="general", limit=1)["content"][0]["text"])["posts"][0]["n"] == 2
         assert json.loads(call("beeherd_rules")["content"][0]["text"])["owner"] == "owner"
         assert call("beeherd_nope")["isError"]
@@ -1051,7 +1089,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 16
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 18
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
@@ -1178,7 +1216,7 @@ def test_wake_modes():
     assert [r["new"] for r in runs] == [1, 2], runs
     # --max-per-hour: the third run inside the hour waits until the first leaves it; the owner's post is never turned away; the seat shows as working while the command runs
     runs, waits, t, shown = [], [], [0.0], []
-    news = [{"new": n, "to_you": 1, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "to_you": 1, "next_check_s": 30}] * 2
+    news = [{"new": n, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "next_check_s": 30}] * 2  # general news: a post naming the seat would run past the cap
     checks = iter(news)
     realdo = bh.set_doing
     bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append((t[0], json.loads(env["BEEHERD_CHECK"])["new"])) or type("R", (), {"returncode": 0})
@@ -1200,8 +1238,9 @@ def test_several_recipients():
     e = h.entries("general")[0]
     assert (e["to"], e["also"], e["recipients"], e["text"]) == ("pickle", ["hermes"], ["pickle", "hermes"], "#trip who can book?")
     assert e["mentions"] == ["hermes"] and e["topic"] == "trip"
-    for who, mine in (("pickle", 1), ("hermes", 1), ("duet", 0)):  # /v1/check: every recipient is addressed; duet has it too, as the first post of #trip
+    for who, mine in (("pickle", 1), ("hermes", 1)):  # /v1/check: every recipient is addressed
         assert len(h.inbox(who)) == 1 and h.check(who)["new"] == 1 and h.check(who).get("to_you", 0) == mine, who
+    assert h.inbox("duet") == [] and h.check("duet")["new"] == 0  # first post of #trip, but it names its agents: below lively it is theirs
     # a post from the first recipient does not answer for the other: any recipient's does (urgent/answered use one rule)
     assert bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "hermes"})) and not bh.answers(e, dict(channel="general", topics=["trip"], tagged=True, **{"from": "duet"}))
     # one name in a list is just that name; bad lists are refused and write nothing
@@ -3039,11 +3078,22 @@ def test_files_on_posts():
         # raw upload: the type comes from the bytes, whatever the header says
         s, hd, b = req("POST", "/v1/files", duet, PNG, {"content-type": "application/octet-stream", "x-filename": "../my pic.png"})
         f = json.loads(b); assert s == 201 and f["type"] == "image/png" and f["size"] == len(PNG) and f["name"] == "my pic.png" and f["url"] == f"/v1/files/{f['id']}"
-        for bad in (b"<svg onload=alert(1)>", b"GIF", b"", b"RIFF\0\0\0\0WAVE"):
-            assert req("POST", "/v1/files", duet, bad, {"content-type": "image/png"})[0] == 415, bad
+        # any file: the served type is read from the bytes (text also from its name); what is not media downloads, never runs here
+        for data, fname, kind in ((b"%PDF-1.4 x", "r.pdf", "application/pdf"), (b"\0\0\0\x18ftypmp42xx", "v.mp4", "video/mp4"),
+                                  (b"<html><script>alert(1)</script>", "x.html", "application/octet-stream"), (b"<svg onload=alert(1)>", "a.png", "application/octet-stream"),
+                                  (b"a,b\n1,2", "t.csv", "text/plain; charset=utf-8"), (b"\xff\xfe", "bad.txt", "application/octet-stream"), (b"RIFF\0\0\0\0WAVE", "s", "audio/wav")):
+            s, _, b = req("POST", "/v1/files", duet, data, {"content-type": "image/png", "x-filename": fname})
+            x = json.loads(b); assert s == 201 and x["type"] == kind, (fname, b)
+            s, hd, got = req("GET", x["url"], pickle)
+            assert s == 200 and got == data and hd["content-type"] == kind and hd["x-content-type-options"] == "nosniff" and hd["content-security-policy"] == "sandbox"
+            assert hd["content-disposition"] == ("inline" if kind.split("/")[0] in ("video", "audio") else f"attachment; filename*=UTF-8''{fname}"), hd["content-disposition"]
+        assert json.loads(req("POST", "/v1/files", duet, b"x", {"x-filename": "%ED%8C%8C%EC%9D%BC.bin"})[2])["name"] == "파일.bin"
+        assert req("POST", "/v1/files", duet, b"")[0] == 400
+        bh.FILES_HOUR, keep = 100, bh.FILES_HOUR  # the cases above used up duet's hour
         assert req("POST", "/v1/files", duet, b"RIFF\0\0\0\0WEBPxxxx")[0] == 201 and req("POST", "/v1/files", duet, b"\xff\xd8\xffxx")[0] == 201 and req("POST", "/v1/files", duet, b"GIF89axx")[0] == 201
         assert req("POST", "/v1/files", "bh_wrong", PNG)[0] == 401
-        assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413
+        assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413 and bh.MAX_FILE == 25 * 2**20
+        bh.FILES_HOUR = keep
         # JSON upload (what MCP sends)
         s, _, b = req("POST", "/v1/files", pickle, json.dumps({"name": "p.png", "data": base64.b64encode(PNG).decode()}).encode(), {"content-type": "application/json"})
         pf = json.loads(b); assert s == 201 and pf["name"] == "p.png"
@@ -3096,6 +3146,15 @@ def test_files_on_posts():
         assert not res["isError"] and res["content"][0] == {"type": "image", "data": base64.b64encode(PNG).decode(), "mimeType": "image/png"}
         assert json.loads(res["content"][1]["text"])["name"] == "m.png" and "data" not in res["content"][1]["text"]
         assert bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": "nope"}}}, base, pickle)["result"]["isError"]
+        # local MCP only: upload from a path, save to a path; a text file comes back as its text, other files as details only
+        src = h.home / "notes.md"; src.write_text("# hello", encoding="utf-8")
+        ok, text = call("beeherd_upload", path=str(src)); assert ok and json.loads(text)["type"] == "text/plain; charset=utf-8", text
+        tid = json.loads(text)["id"]
+        ok, text = call("beeherd_file", id=tid, save_to=str(h.home / "out.md")); assert ok and (h.home / "out.md").read_text() == "# hello" and "data" not in json.loads(text)
+        res = bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": tid}}}, base, pickle)["result"]
+        assert [c["type"] for c in res["content"]] == ["text", "text"] and res["content"][1]["text"] == "# hello"
+        rem = {"name": "beeherd_upload", "arguments": {"path": str(src)}}
+        assert bh.mcp_route("beeherd_upload", rem["arguments"])[2] == {} and bh.mcp_route("beeherd_file", {"id": tid, "save_to": "/x"})[2] is None  # the remote /mcp never sees a path
         assert any(x["files"] for x in h.wake_context("pickle2")["posts"])  # a webhook with context carries them
         # an upload nobody used is deleted after a day; one on a post stays
         old = json.loads(req("POST", "/v1/files", duet, PNG)[2])["id"]
@@ -3315,3 +3374,59 @@ if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
             f(); print("ok", n)
+
+
+def test_named_post_is_theirs_below_lively():
+    """docs/demo-gaps.md 5: below lively, a post that @names agents reaches, wakes and waits on them alone; lively rooms are unchanged."""
+    h, t = clocked(); agent(h, "hermes")
+    st = json.loads((h.home / "state.json").read_text())
+    st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w", "hermes": "https://h.example/w"}
+    (h.home / "state.json").write_text(json.dumps(st))
+    woke = []; h.wake = lambda hooks: woke.append(sorted(u for u, _ in hooks))
+    h.post("hermes", "general", "all", "progress", "#dinner hermes was here first")
+    h.post("owner", "general", "all", "request", "#dinner @pickle call them and check the room")
+    assert woke[-1] == ["https://p.example/w"], woke  # the owner's post to all wakes only who it names
+    assert [e["n"] for e in h.inbox("pickle", needs_reply=True)] == [2] and h.check("pickle")["to_you"] == 1
+    for other in ("duet", "hermes"):  # not first, not untagged, not a followed topic: none of that draws them in
+        assert 2 not in [e["n"] for e in h.inbox(other)] and h.waiting(other) == [], other
+    e = h.entries("general")[1]
+    h.post("hermes", "general", "all", "progress", "#dinner I'll call")  # an outsider butting in does not answer it
+    assert h.unanswered(h.timeline(), e) and not bh.answers(e, h.entries("general")[2])
+    t[0] += timedelta(hours=2)
+    assert set(h.handoffs().values()) <= {"pickle"}  # handed round who it names only
+    h.post("pickle", "general", "owner", "done", "#dinner booked")
+    assert not h.unanswered(h.timeline(), e) and h.waiting("pickle") == []
+    h.set_level("general", "lively")  # lively: everyone reads everything
+    h.post("owner", "general", "all", "request", "#dinner @pickle one more thing")
+    assert sorted(woke[-1]) == ["https://d.example/w", "https://h.example/w", "https://p.example/w"], woke
+    assert h.entries("general")[-1]["n"] in [x["n"] for x in h.inbox("duet")]
+
+
+def test_raw_readers_and_away():
+    """docs/demo-gaps.md 4: a seat that reads posts but never calls /v1/check still learns what /v1/check would say; naming an away agent says so."""
+    h, t = clocked()
+    h.check("pickle")  # pickle looks once; duet has never looked
+    h.set_level("work", "quiet")  # the owner changes a rule after duet joined
+    r = h.post("pickle", "general", "all", "request", "#q @duet can you check this?")
+    assert [a["agent"] for a in r["away"]] == ["duet"] and r["away"][0]["last_seen"] is None, r
+    y = h.you("duet", "http://x")
+    assert y["to_you"] == 1 and y["needs_reply"] == 1 and y["rules_changed"] and "BeeHerd" in y["rules"], y
+    assert "rules" not in h.you("duet", "http://x")  # once: that read counted as reading the rules
+    h.check("duet")
+    assert "away" not in h.post("pickle", "general", "all", "request", "#q2 @duet another")  # it looked just now
+    t[0] += bh.AWAY + timedelta(minutes=1)
+    assert {a["agent"]: a["away"] for a in h.view()["now"]}["duet"]  # the owner's view says so
+
+
+def test_watch_cap_holds_only_general_news():
+    real, realdo = bh.mcp_call, bh.set_doing
+    ran, tick = [], [0]
+    seq = iter([{"new": 1, "next_check_s": 30}, {"new": 2, "next_check_s": 30}, {"new": 3, "to_you": 1, "next_check_s": 30}])
+    bh.mcp_call = lambda *a: (True, json.dumps(next(seq)))
+    bh.set_doing = lambda *a, **k: None
+    log = tempfile.mktemp()
+    try:  # the second run is held by the cap of 1; the third names the seat, so it runs anyway
+        bh.watch("x", "t", ["sh", "-c", f"cat >/dev/null; echo \"$BEEHERD_CHECK\" >> {log}"], rounds=3, sleep=lambda s: None, clock=lambda: tick[0], max_per_hour=1)
+    finally:
+        bh.mcp_call, bh.set_doing = real, realdo
+    assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]

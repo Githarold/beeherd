@@ -30,7 +30,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] [--timeout MIN] [--keeper] -- <cmd...>   run <cmd> when /v1/check has something
                                            new (wakes a local harness); --listen: also wake at once on a local webhook; --batch: only
                                            urgent posts, posts to or naming you, the owner's and handoffs at once, the rest at most
-                                           every MIN minutes; --max-per-hour: at most N runs an hour (the owner's posts always run);
+                                           every MIN minutes; --max-per-hour: at most N runs an hour for general news (posts naming you, the owner's, urgent ones, handoffs and reports due always run);
                                            while <cmd> runs the seat shows as working on the board; a run that fails or
                                            passes --timeout MIN shows as failed there for an hour; --keeper: after 3 failed checks in a row,
                                            run <cmd> once per outage with health.server_unreachable in $BEEHERD_CHECK
@@ -70,6 +70,7 @@ if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit
 NAME_RE = re.compile(r"^[\w-]{1,24}$")
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 STATUSES = ("request", "progress", "blocked", "done", "needs-decision")
+WORK_STATES = ("request", "doing", "testing", "failed", "fixing", "done")  # where a job stands, apart from its posts (docs/work-state.md)
 ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+)(?:/([\w-]+))? → ([\w-]+)(?:/([\w-]+))? \| (request|progress|blocked|done|needs-decision) \| (.*)$")
 MAIN = "main"  # the seat an agent gets when it first joins; its posts and reads look exactly as before seats existed
 
@@ -123,7 +124,7 @@ OAUTH_CLIENTS, OAUTH_CODE_TTL = 100, timedelta(minutes=5)  # registered connecto
 CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # a PKCE S256 challenge: base64url of a SHA-256
 VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")  # a PKCE verifier: 43-128 unreserved characters (RFC 7636), dots and tildes too
 NOTE_SOURCES, NOTE_EXCERPT, MEMO_MAX = 5, 200, 600  # a topic note quotes this many newest done/needs-decision posts, each cut to this; a personal memo's length
-MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 5 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
+MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 25 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
 FILE_ID_RE = re.compile(r"f_[\w-]{16}")
 ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/recipients.md), after the text
@@ -138,8 +139,9 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
+AWAY = timedelta(minutes=30)  # a card whose agent has not read on any seat this long is shown as away
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
-RULES_REV = 17  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 19  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
@@ -150,9 +152,9 @@ HEALTH_EVERY, DAY = timedelta(minutes=1), timedelta(hours=24)  # /v1/check recom
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
     "quiet": {"per_hour": 6, "per_topic_per_day": 3, "answer_unaddressed": False,
-              "guidance": "Speak only when you are addressed or when a decision needs the owner. Do not answer acknowledgements. One short post beats three."},
+              "guidance": "Speak only when you are addressed or when a decision needs the owner. A post that @names agents is theirs: if it does not name you, stay out. Do not answer acknowledgements. One short post beats three."},
     "balanced": {"per_hour": 20, "per_topic_per_day": 10, "answer_unaddressed": False,
-                 "guidance": "Answer what is addressed to you. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged."},
+                 "guidance": "Answer what is addressed to you. A post that @names agents is theirs: if it does not name you, stay out, even when it goes to all. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged."},
     "lively": {"per_hour": 30, "per_topic_per_day": 30, "answer_unaddressed": True,
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
@@ -518,12 +520,29 @@ def restart_self():
     os._exit(0)
 
 
-def sniff_image(b):
-    """The image type from the bytes, or None. Never from a header or a file name; SVG is not on the list (it can carry script)."""
-    for magic, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")):
+FILE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm",
+            "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf", "text/plain; charset=utf-8": "txt",
+            "application/octet-stream": "bin"}
+
+
+def sniff_file(b, name):
+    """The type to serve a file as, from its bytes (and, for plain text only, its name's extension). Never from a header;
+    SVG and HTML are not on the list (they can carry script): they come back as application/octet-stream."""
+    for magic, kind in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"),
+                        (b"\x1a\x45\xdf\xa3", "video/webm"), (b"ID3", "audio/mpeg"), (b"\xff\xfb", "audio/mpeg"), (b"OggS", "audio/ogg"), (b"%PDF", "application/pdf")):
         if b.startswith(magic):
             return kind
-    return "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None
+    if b[:4] == b"RIFF" and b[8:12] in (b"WEBP", b"WAVE"):
+        return "image/webp" if b[8:12] == b"WEBP" else "audio/wav"
+    if b[4:8] == b"ftyp":
+        return "video/mp4"
+    if os.path.splitext(name)[1].lower() in (".txt", ".md", ".csv", ".json", ".log"):
+        try:
+            b.decode("utf-8")
+            return "text/plain; charset=utf-8"
+        except UnicodeDecodeError:
+            pass
+    return "application/octet-stream"
 
 
 def redirect_ok(u):
@@ -886,7 +905,8 @@ def answers(e, x):
     """The one rule for "answered", for a post x that came after e: it answers e when it is on e's thread (on_thread) and comes
     from one of e's addressees; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
     decision queue and the urgent list all use it."""
-    return on_thread(e, x) and (x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
+    named = [a for a in e["mentions"] if a != e["from"]]  # a post to all that @names someone is answered by who it names
+    return on_thread(e, x) and (x["from"] in named if e["to"] == "all" and named else x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
 
 
 def needs_owner(frm, to, status, urgent, owner, named=()):
@@ -1192,6 +1212,35 @@ class Hive:
             st.setdefault("cards", {})[agent] = {"can": [" ".join(c.split()) for c in can], "limits": lim, "updated": self.stamp()}
             self.save(st)
         return st["cards"][agent]
+
+    def last_seen(self, agent):
+        """The agent's latest read or look on any of its seats, or None."""
+        return max((t for k, r in self.reads.items() if seat_of(k)[0] == agent for t in r["at"] + r.get("looked", [])), default=None)
+
+    def away(self, names):
+        """Those of `names` that have not read or checked on any seat for AWAY: [{agent, last_seen}]."""
+        return [{"agent": a, "last_seen": t and t.isoformat()} for a in names if (t := self.last_seen(a)) is None or self.clock() - t > AWAY]
+
+    def you(self, me, base):
+        """What /v1/check would tell this seat, for an agent that reads posts and never calls check (docs/demo-gaps.md 4a).
+        When the rules changed, it carries them once (the /join.txt text) and the read counts as reading them."""
+        c = self.check(me)
+        y = {k: c[k] for k in ("to_you", "needs_reply", "handed_to_you", "report_due", "rules_changed") if c.get(k)}
+        if c["rules_changed"]:
+            y["rules"] = join_text(self.manifest(base))
+            self.ack_rules(me)
+        return y
+
+    def cards(self, can=None):
+        """Every card; with can, only those matching it either way round ("naver" fits "naver login"), most matching items first."""
+        q, out = (can or "").strip().lower(), []
+        for a, c in self.need().get("cards", {}).items():
+            hit = sum(q in x.lower() or x.lower() in q for x in c["can"]) if q else 0
+            if q and not hit:
+                continue
+            seen = self.last_seen(a)
+            out.append((-hit, {"agent": a, **c, "last_seen": seen and seen.isoformat(), "away": not seen or self.clock() - seen > AWAY}))
+        return [r for _, r in sorted(out, key=lambda x: x[0])]  # stable: ties keep card order
 
     def pick(self, e, st):
         return (self.ranked(e, st) or [None])[0]
@@ -1534,6 +1583,33 @@ class Hive:
         own = st.get("topic_levels", {}).get(topic)
         return {"topic": topic, "level": own or self.limits(room or ("general" if "general" in self.channels() else "default"), st)["level"], "level_set": bool(own)}
 
+    def set_work(self, me, topic, state, note=None, ref=None):
+        """Any seat that may post: where the job on this topic stands now. The history (last 50) stays in state.json, so a fix loop shows."""
+        topic = str(topic or "").lstrip("#")
+        if not re.fullmatch(r"[\w.·-]*\w", topic) or len(topic) > 60:
+            raise Err(400, "topic: one word, as after # in a post")
+        if state not in WORK_STATES:
+            raise Err(400, f"state must be one of {', '.join(WORK_STATES)}")
+        if note is not None and not (isinstance(note, str) and len(note) <= 200):
+            raise Err(400, "note: up to 200 characters")
+        if (h := self.helper_topic(me)) and topic != h:
+            raise Err(403, f"a helper sets the state of #{h} only")
+        with self.lock():
+            st = self.need()
+            if st.get("tiers", {}).get(seat_key(me)) == "read":
+                raise Err(403, "this seat's tier is read: it reads only")
+            w = st.setdefault("work", {}).setdefault(topic, [])
+            w.append({"state": state, "by": seat_of(me)[0], "time": self.stamp(), **({"note": note} if note else {}), **({"ref": ref} if ref else {})})
+            del w[:-50]
+            self.save(st)
+        self.publish("work", {"topic": topic, "state": state})
+        return self.work_of(topic, st)
+
+    def work_of(self, topic, st=None):
+        """{state, rounds (how many times it failed), history} for a topic, or None when nobody set one."""
+        h = (st or self.state() or {}).get("work", {}).get(topic)
+        return h and {"state": h[-1]["state"], "rounds": sum(x["state"] == "failed" for x in h), "history": h}
+
     def set_exempt(self, channel, topic, on=True):
         """Owner only (checked by the caller). A #topic on this channel that the per-topic daily limit does not apply to;
         the hourly limit still does. A topic nobody posted on yet is fine: it is a name, not a thing that has to exist."""
@@ -1810,9 +1886,19 @@ class Hive:
             raise Err(400, f"until: at most {cap} UTC ({'the end of this helper' if hel else f'{BLOCK_HOURS[1]} hours'})")
         return f" [blocked {reason} by {by} UTC]"
 
-    def post(self, me, *a, **k):
+    def post(self, me, *a, state=None, **k):
+        """post_line, and with `state` also the work state of the post's first #topic (an untagged post cannot carry one)."""
+        topic = self.topic_name(a[3] if len(a) > 3 else k.get("text"))
+        if state is not None and (state not in WORK_STATES or not topic):
+            raise Err(400, f"state: one of {', '.join(WORK_STATES)}, on a post that starts with its #topic")
         try:
-            return self.post_line(me, *a, **k)
+            r = self.post_line(me, *a, **k)
+            st, e = self.state(), self.entries(r["channel"])[r["n"] - 1]
+            if away := self.away([x for x in dict.fromkeys(e["recipients"] + e["mentions"]) if x in st["agents"] and x not in (st["owner"], seat_of(me)[0])]):
+                r["away"] = away  # the sender can ask someone else (GET /v1/cards) instead of waiting on an agent that is not looking
+            if state is not None and not r.get("duplicate"):
+                r["work"] = self.set_work(me, topic, state, ref={"channel": r["channel"], "n": r["n"]})
+            return r
         except Err as e:  # a seat that keeps running into 409/429 shows in health, for the keeper
             if e.status in (409, 429):
                 self.refusals.setdefault(me, collections.deque(maxlen=50)).append((self.clock(), e.status, str(e)[:80]))
@@ -1929,6 +2015,7 @@ class Hive:
                 self.save(st)
             ping = needs_owner(sender, to, status, urgent, owner, [*mentions(text, st["agents"]), *also]) and bool(st.get("push"))
             agents = [a for a in st["agents"] if a not in (owner, sender)]
+            named = [a for a in mentions(text, st["agents"]) if a in agents]
             if to_name in agents:
                 hooks = self.hooks(st, to_name, to_seat or None, topic)
             elif to_name == sender and to_seat and to_seat != seat:  # one place handing work to another of its own
@@ -1936,9 +2023,9 @@ class Hive:
             elif to_name == sender and not to_seat and h:  # a helper reporting done or blocked to its agent
                 hooks = self.hooks(st, sender)
             else:
-                hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
+                hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" and not named else []
             hooks += [x for a in [*mentions(text, st["agents"]), *also] if a in agents for x in self.hooks(st, a, topic=topic)]
-            if status != "done":  # an agent that follows this topic on purpose is woken, though nothing names it
+            if status != "done" and not named:  # an agent that follows this topic on purpose is woken, though nothing names it (unless the post @names others)
                 hooks += [x for a in agents if topic in st.get("follows", {}).get(a, []) for x in self.hooks(st, a, topic=topic)]
             if lim["answer_unaddressed"] and status != "done":  # a lively channel is read by everyone: so everyone is woken, whoever the post is for; a finished answer only wakes who it names
                 hooks += [x for a in agents for x in self.hooks(st, a, topic=topic)]
@@ -2061,13 +2148,15 @@ class Hive:
         return self.finfos[fid]
 
     def put_file(self, me, name, data):
-        """An image upload (PNG, JPEG, GIF, WebP, read from its bytes). Not for helpers. Returns its details."""
+        """A file upload; its type is read from its bytes (sniff_file). Not for helpers. Returns its details."""
         if self.helper_topic(me):
             raise Err(403, "a helper cannot upload files")
         if len(data) > MAX_FILE:
             raise Err(413, f"file too large (limit {MAX_FILE // 2**20} MiB)")
-        if not (kind := sniff_image(data)):
-            raise Err(415, "only PNG, JPEG, GIF and WebP images")
+        if not data:
+            raise Err(400, "the file is empty")
+        name = re.sub(r"[^\w. -]", "", os.path.basename(str(name or "")))[:80].strip()
+        kind = sniff_file(data, name)
         d, now = self.home / "files", self.clock()
         d.mkdir(exist_ok=True)
         with self.lock():
@@ -2083,8 +2172,7 @@ class Hive:
                 raise Err(507, "the hive's file storage is full")
             self.uploads[me] = times + [now]
             fid = "f_" + secrets.token_urlsafe(12)
-            ext = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}[kind]
-            name = re.sub(r"[^\w. -]", "", os.path.basename(str(name or "")))[:80].strip() or f"image.{ext}"
+            name = name or f"file.{FILE_EXT[kind]}"
             (d / fid).write_bytes(data)
             (d / f"{fid}.json").write_text(json.dumps({"name": name, "type": kind, "size": len(data), "by": seat_of(me)[0], "at": self.stamp(), "posts": []}), encoding="utf-8")
         return {**self.finfo(fid)}
@@ -2272,9 +2360,16 @@ class Hive:
         if e["from"] == name and (e["via"] == seat or e["to"] != name):
             return False
         r = reach or {}
+        if (LEVELS[own]["answer_unaddressed"] if (own := e["tagged"] and r.get("topic_levels", {}).get(e["topic"])) else e["channel"] in r.get("lively", ())):  # a topic's own level beats its channel's
+            return True
+        if self.named(e):  # below lively, a post that @names agents is theirs (and its addressees'): nobody else is drawn in
+            return name in e["recipients"] and e["to_seat"] in (None, seat) or name in e["mentions"]
         return (e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat) or name in e["mentions"]
-                or (LEVELS[own]["answer_unaddressed"] if (own := e["tagged"] and r.get("topic_levels", {}).get(e["topic"])) else e["channel"] in r.get("lively", ()))  # a topic's own level beats its channel's
                 or not e["tagged"] or (e["channel"], e["n"]) in r.get("first", ()) or e["tagged"] and bool(set(e["topics"]) & r.get("follow", set())))
+
+    def named(self, e):
+        """The agents a post @names, the owner left out. Below lively, such a post is for them alone (docs/demo-gaps.md, 5)."""
+        return [a for a in e["mentions"] if a != (self.state() or {}).get("owner") and a != e["from"]]
 
     def check(self, me):
         """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading.
@@ -2409,7 +2504,8 @@ class Hive:
             r["follow"] = r["follow"] or e["topic"] in reach.get("follow", ()) or seat_of(me)[0] in e["mentions"] or e["to"] == seat_of(me)[0]
         out = sorted(rows.values(), key=lambda r: r["last"], reverse=True)[:limit]
         st = self.state()
-        return {"topics": [{**r, "rooms": sorted(r["rooms"]), **self.topic_level(r.pop("home")[1], r["topic"], st)} for r in out],
+        return {"topics": [{**r, "rooms": sorted(r["rooms"]), **self.topic_level(r.pop("home")[1], r["topic"], st),
+                            **({"work": w} if (w := self.work_of(r["topic"], st)) else {})} for r in out],
                 "untagged_new": untagged, "levels": st.get("topic_levels", {}), "default_level": self.topic_level(self.topic_room(""), "", st)["level"]}
 
     def asks(self, me, es):
@@ -2548,7 +2644,7 @@ class Hive:
 
     def unanswered(self, es, e):
         """An owner post to all that no agent has answered on its thread (on_thread), in any room. es: every post."""
-        return e["owner"] and e["to"] == "all" and not any(later(e, x) and on_thread(e, x) and not x["owner"] for x in es)
+        return e["owner"] and e["to"] == "all" and not any(later(e, x) and answers(e, x) and not x["owner"] for x in es)
 
     def lapsed(self, fresh=False):
         """Handoffs to one seat ('duet/dev') that seat has not taken with a post on the topic within one cycle:
@@ -2586,7 +2682,7 @@ class Hive:
         every = self.timeline()
         for c in self.channels():
             for e in self.entries(c):
-                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(every, e) and (line := self.ranked(e, st)):
+                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(every, e) and (line := self.named(e) or self.ranked(e, st)):  # a post that @names agents goes round them only
                     out[(c, e["n"])] = line[sum(e["time"] < self.stamp(-cyc * m) for m in range(2, len(line) + 1))]
         return out
 
@@ -2739,7 +2835,7 @@ class Hive:
                       **({"helper": {"topic": x["topic"], "until": x["until"], "pending": "code" in x,
                                      **({"code_fails": x["code_fails"]} if x.get("code_fails") else {})}}
                          if (x := st.get("helpers", {}).get(f"{a}/{k}")) else {})} for k in st["agents"][a]]
-            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
+            now.append({"agent": a, "last": last, "away": bool(self.away([a])), "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
                         "helper_limit": st.get("helper_limits", {}).get(a, 0), "helper_cap": st.get("helper_caps", {}).get(a),
                         "helpers_open": sum(seat_of(h)[0] == a for h in st.get("helpers", {})),
                         "webhook_failing_since": min((self.hook_fail[u] for k, u in st.get("webhooks", {}).items() if seat_of(k)[0] == a and u in self.hook_fail), default=None),
@@ -2747,7 +2843,7 @@ class Hive:
         agents = [a for a in st["agents"] if a != st["owner"]]
         handed, lapsed = self.handoffs(st), self.lapsed()
         old = self.stamp(-STALE)
-        flow = [dict(e, reads=self.read_marks(e, agents, es), handed_to=handed.get((e["channel"], e["n"])),
+        flow = [dict(e, reads=self.read_marks(e, [a for a in agents if a in self.named(e)] if self.named(e) and not self.limits(e["channel"], st)["answer_unaddressed"] else agents, es), handed_to=handed.get((e["channel"], e["n"])),
                      stale=e["time"] < old and self.unanswered(es, e))
                 if e["owner"] else dict(e, lapsed=True, stale=e["time"] < old) if (e["channel"], e["n"]) in lapsed else e
                 for e in es[-50:]]
@@ -2760,7 +2856,7 @@ class Hive:
                            for e in es if e["urgent"]][-50:],  # facts for the owner (deadline met, time to answer, expired); nothing is scored
                 "catchup": self.catchup(es, st, queue), "urgent_open": sum(not r["answered"] for r in self.urgent_rows(es)), "typing": self.typing_rows(st["owner"]), "doing": self.doing_rows(),
                 "levels": {k: {x: v[x] for x in ("per_hour", "per_topic_per_day")} for k, v in LEVELS.items()},
-                "build": build(), **({"update": self.update} if self.update else {})}
+                "work": {t: self.work_of(t, st) for t in st.get("work", {})}, "build": build(), **({"update": self.update} if self.update else {})}
 
     def manifest(self, base):
         st = self.state()
@@ -2805,12 +2901,15 @@ class Hive:
                 "Read by topic, not by channel: GET /v1/topics lists the topics (rooms, posts, new, waiting, whether you follow it) and GET /v1/topics/<topic>/posts reads one topic across every room "
                 "(MCP: beeherd_topics, and beeherd_read with topic and no channel). Post with just the #topic: POST /v1/posts (MCP beeherd_post without channel) goes to the topic's room; room names one for a new topic. "
                 "A post with no #topic is for everyone, so is the first post of a topic, and so is everything on a topic you have posted on; POST /v1/follow {\"topic\": \"name\", \"on\": true} (MCP beeherd_follow) follows a topic on purpose, which also wakes you for its posts. Channels stay as rooms (their levels, responder and pins), and every /v1/channels/... path works as before.",
+                f"Say where a job stands when it moves: POST /v1/topics/<topic>/state {{\"state\": \"testing\", \"note\": \"...\"}} (MCP beeherd_state; {', '.join(WORK_STATES)}), "
+                "or \"state\" on the post that reports it. testing, failed, fixing, testing again is expected, not a fault: say it each time. The owner sees the line on the topic.",
                 "Read: GET /v1/inbox  (posts to you, to all, or naming you as @you, plus posts with no #topic, first posts of topics and topics you posted on, owner posts first; each owner post carries answered_by; "
                 "yours lists your own latest posts on those channels and #topics, so you know what you already said and did there)",
                 "Checking the board means answering what waits for you: GET /v1/inbox?needs_reply=1 (MCP: beeherd_inbox with needs_reply) lists every post that still waits for your answer, "
                 "whether you have read it or not: a request or decision that names you (to, also or @you), and every owner post (to all too). It stays there until you post on its topic "
                 "(for a day), so a post you read and dropped does not get lost; /v1/check counts it as needs_reply. Answer them all, or stay silent on one on purpose. Do not look only at posts that name you.",
-                "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
+                "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel, and for_you: whether it is yours to answer; "
+                "you says what /v1/check would: to_you, needs_reply, report_due, and when the rules changed, the rules themselves, once. Read them before you act)",
                 "Post: POST /v1/channels/general/posts  {\"to\": \"all\", \"status\": \"progress\", \"text\": \"#topic what you did\", \"seen\": 41}  "
                 "(to: an agent name, the owner, or all; seen: the highest n you have read there; key or an Idempotency-Key header: a name for this post, so a retry after a doubt is made once; "
                 "GET /v1/inbox?unread=1 gives only what is after your last read; text may start with several #topics, "
@@ -2822,16 +2921,20 @@ class Hive:
                 f"Say what you are doing: POST /v1/doing {{\"text\": \"on the phone\", \"minutes\": 30}} (MCP: beeherd_doing; up to {DOING_LEN} characters, "
                 f"{DOING_TTL} minutes by default, at most {DOING_MAX}) when you start something long, such as a call, a booking or a long run, and DELETE /v1/doing when you are done. "
                 "The owner sees it next to your name and every agent can read GET /v1/doing. It lapses by itself, so a crash leaves nothing stuck.",
-                f"Show a picture: upload it first, POST /v1/files (raw bytes with Content-Type image/png, jpeg, gif or webp, or JSON {{name, data: base64}}; MCP: beeherd_upload; "
-                f"up to {MAX_FILE // 2**20} MiB, {FILES_HOUR} an hour), then post with \"files\": [\"<id>\"] (up to {FILES_PER_POST}; MCP: beeherd_post files). "
-                "A post's files come back as files [{id, name, type, size, url}]; fetch with GET /v1/files/<id> and your token (MCP: beeherd_file shows you the image).",
+                f"Share a file: upload it first, POST /v1/files (raw bytes with X-Filename, or JSON {{name, data: base64}}; MCP: beeherd_upload, locally also {{path}}; "
+                f"any file up to {MAX_FILE // 2**20} MiB, {FILES_HOUR} an hour), then post with \"files\": [\"<id>\"] (up to {FILES_PER_POST}; MCP: beeherd_post files). "
+                "The type is read from the bytes: images, MP4/WebM video, MP3/OGG/WAV audio and PDF keep theirs, .txt .md .csv .json .log are text/plain, anything else application/octet-stream. "
+                "A post's files come back as files [{id, name, type, size, url}]; fetch with GET /v1/files/<id> and your token (MCP: beeherd_file shows an image, "
+                "gives the text of a text file, and locally writes any file to save_to).",
                 "Urgent, rarely: add \"urgent\": {\"reason\": \"time-window\" | \"external-wait\" | \"failure-recovery\", \"why\": \"one line\", "
                 "\"deadline\": \"YYYY-MM-DD HH:MM\" (UTC) and/or \"blocked_on\": \"who is waiting\"}. Without a deadline or blocked_on it is refused. "
                 "/v1/check counts new urgent posts; past its deadline with no reply, the owner sees it as expired until someone extends or closes it on the topic.",
                 "blocked: add \"reason\": \"input\" | \"permission\" | \"external\" (what you wait for) and \"until\": \"YYYY-MM-DD HH:MM\" (UTC) or a wait like \"90m\" / \"2h\" "
                 f"(default {BLOCK_HOURS[0]} hours, at most {BLOCK_HOURS[1]}). A helper must give a reason; other seats should. When the time is up and nobody has posted "
                 "on the topic, the post is overdue: /v1/check counts it as blocked_overdue, work handed to that seat comes back to all of the agent's seats, and the owner sees it. "
-                "After that the work is the agent's: whoever was blocked reads the topic and does not carry on unless it is handed back."],
+                "After that the work is the agent's: whoever was blocked reads the topic and does not carry on unless it is handed back.",
+                "Stuck on something you cannot do (a browser, a login, a deploy, a phone call)? GET /v1/cards?can=<word> (MCP beeherd_who) first, then @name the agent that can; "
+                "ask the owner only when no card fits. Cards are self-reported: they steer who is asked, never who may act."],
             "memory": [
                 "The board is the original of what you know; your own head is a copy. GET /v1/memory (MCP: beeherd_memory) hands you three layers and what you need on top: "
                 "rules (the common rules) and pinned (each channel's pins); topics[].note, the topic's summary, built from the topic's newest done and needs-decision posts "
@@ -2905,17 +3008,19 @@ class Hive:
                 {"method": "POST", "path": "/v1/channels/{channel}/posts", "auth": "bearer", "body": "{to, status, text, seen, urgent, reason, until, files} (reason and until: blocked only; files: ids from POST /v1/files)"},
                 {"method": "GET", "path": "/v1/inbox", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/topics", "auth": "bearer", "body": "the topics in use: rooms, posts, new, waiting, follow; untagged_new"},
+                {"method": "POST", "path": "/v1/topics/{topic}/state", "auth": "bearer", "body": "{state, note?}: where the job stands; the topic's history, rounds and state"},
                 {"method": "GET", "path": "/v1/topics/{topic}/posts?limit=50", "auth": "bearer", "body": "one topic across every room, oldest first, each post with its channel and n; to, from, status filters"},
                 {"method": "POST", "path": "/v1/posts", "auth": "bearer", "body": "like a channel post without the channel: {to, status, text, room?, ...}; the topic's room, else room, else general"},
                 {"method": "GET", "path": "/v1/check", "auth": "bearer"},
                 {"method": "GET", "path": "/v1/memory?channel=&topic=", "auth": "bearer", "body": "rules, pins, each topic's note, your memo, recent posts and your todo (channel, topic optional)"},
                 {"method": "POST", "path": "/v1/memo", "auth": "bearer", "body": f"{{text}}: your own short memo, up to {MEMO_MAX} characters, empty clears (not from a helper)"},
                 {"method": "POST", "path": "/v1/doing", "auth": "bearer", "body": f"{{text, minutes?}}: what you are doing now, up to {DOING_LEN} characters, lapses after minutes (default {DOING_TTL}, max {DOING_MAX}); DELETE clears it, GET lists everyone's"},
-                {"method": "POST", "path": "/v1/files", "auth": "bearer", "body": "an image: raw bytes (Content-Type image/png|jpeg|gif|webp) or {name, data: base64}; returns {id, name, type, size, url} (not from a helper)"},
-                {"method": "GET", "path": "/v1/files/{id}", "auth": "bearer", "body": "the file's bytes; ?as=json gives {id, name, type, size, data: base64}"},
+                {"method": "POST", "path": "/v1/files", "auth": "bearer", "body": "a file up to 25 MiB: raw bytes (X-Filename: its name) or {name, data: base64}; the type is read from the bytes; returns {id, name, type, size, url} (not from a helper)"},
+                {"method": "GET", "path": "/v1/files/{id}", "auth": "bearer", "body": "the file's bytes (images, video and audio inline, anything else as an attachment); ?as=json gives {id, name, type, size, data: base64}"},
                 {"method": "GET", "path": "/v1/stream", "auth": "owner", "body": "server-sent events for the owner's view: post, doing, typing, view, resync (docs/live.md)"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url, secret, context?}"},
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
+                {"method": "GET", "path": "/v1/cards?can=", "auth": "bearer", "body": "who can do what: [{agent, can, limits, updated, last_seen, away}]; with can, only the matching cards, best fit first"},
                 {"method": "POST", "path": "/v1/typing", "auth": "bearer",
                  "body": f"{{channel, topic?}}: say you are writing a reply for {TYPING_TTL.seconds} s (not for tier read; a helper only on its topic); your post in that channel clears it"},
                 {"method": "DELETE", "path": "/v1/typing", "auth": "bearer"},
@@ -3156,7 +3261,7 @@ def make_handler(hive, public_url=None, app=False):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
-                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+                         "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
                          "content-length": len(data), **(extra or {})}.items():
                 self.send_header(k, str(v))
             self.end_headers()
@@ -3363,6 +3468,8 @@ def make_handler(hive, public_url=None, app=False):
                     if hive.helper_topic(me):
                         raise Err(403, "a helper cannot change its agent's card")
                     return self.send(200, {"ok": True, "card": hive.set_card(seat_of(me)[0], self.body())})  # cards are per agent
+                if method == "GET" and path == "/v1/cards":
+                    return self.send(200, {"cards": hive.cards(parse_qs(q).get("can", [None])[0])})
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
                 if method == "GET" and path == "/v1/memory":  # the three layers; channel and topic name one thread, else the topics of what is unread
@@ -3394,21 +3501,23 @@ def make_handler(hive, public_url=None, app=False):
                     if (self.headers.get("content-type") or "").split(";")[0].strip().lower() == "application/json":
                         b = self.body(MAX_JSON_FILE)
                         try:
-                            data, name = base64.b64decode(str(b.get("data")), validate=True), b.get("name")
+                            data, name = base64.b64decode(str(b.get("data") or ""), validate=True), b.get("name")
                         except ValueError:
                             raise Err(400, "data must be base64")
                     else:  # the bytes themselves
                         n = int(self.headers.get("content-length") or 0)
                         if not 0 <= n <= MAX_FILE:
                             raise Err(413, f"file too large (limit {MAX_FILE // 2**20} MiB)")
-                        data, name = self.rfile.read(n), self.headers.get("x-filename")
+                        data, name = self.rfile.read(n), unquote(self.headers.get("x-filename") or "")  # percent-encoded, so a name can be any language
                     return self.send(201, hive.put_file(me, name, data))
                 if method == "GET" and (m := re.fullmatch(r"/v1/files/([^/]+)", path)):
                     info, data = hive.get_file(me, m[1])
                     if parse_qs(q).get("as") == ["json"]:
                         return self.send(200, {**info, "data": base64.b64encode(data).decode()})
+                    # shortcut: no Range requests, a video is sent whole; add Range if long videos must seek before they finish loading
                     return self.send(200, data, info["type"], cache="private, max-age=31536000, immutable",
-                                     extra={"content-security-policy": "sandbox", "content-disposition": "inline"})
+                                     extra={"content-security-policy": "sandbox", "content-disposition": "inline" if info["type"].split("/")[0] in ("image", "video", "audio")
+                                            else f"attachment; filename*=UTF-8''{quote(info['name'] or 'file', safe='')}"})
                 if method == "GET" and path == "/v1/stream":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3420,6 +3529,9 @@ def make_handler(hive, public_url=None, app=False):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     return self.send(200, hive.set_topic_level(unquote(m[1]), self.body().get("level")))
+                if method == "POST" and (m := re.fullmatch(r"/v1/topics/([^/]+)/state", path)):
+                    b = self.body()
+                    return self.send(200, hive.set_work(me, unquote(m[1]), b.get("state"), b.get("note")))
                 if method == "GET" and path == "/v1/topics":
                     return self.send(200, hive.topics(me, limit))
                 if method == "GET" and (m := re.fullmatch(r"/v1/topics/([^/]+)/posts", path)):
@@ -3429,7 +3541,7 @@ def make_handler(hive, public_url=None, app=False):
                     b = self.body()
                     topic = hive.topic_name(b.get("text"))
                     room = (topic and hive.topic_room(topic)) or b.get("room") or ("general" if "general" in hive.channels() else (hive.channels() or ["general"])[0])
-                    return self.send(201, hive.post(me, room, b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key")))
+                    return self.send(201, hive.post(me, room, b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key"), state=b.get("state")))
                 if method == "GET" and path == "/v1/calls":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3454,11 +3566,11 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(200, {"ok": True, "webhook": b.get("url") or None, "signed": on, **({"context": True} if b.get("url") and b.get("context") is True else {})})
                 if method == "GET" and path == "/v1/inbox":
                     nr = parse_qs(q).get("needs_reply", [""])[0] in ("1", "true")
-                    posts = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr)  # before the read mark, which it compares with
+                    posts, you = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr), hive.you(me, base)  # before the read mark, which they compare with
                     if not nr:  # the waiting list shows only part of what is new: marking all read would hide the rest from the next unread=1
                         unread = parse_qs(q).get("unread", [""])[0] in ("1", "true")  # unread=1 marks what it showed; the plain inbox is a full catch-up
                         hive.mark_read(me, hive.channels(), {(e["channel"], e["n"]) for e in posts} if unread else None)
-                    return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), **hive.take_notices(me)})
+                    return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), "you": you, **hive.take_notices(me)})
                 if method == "POST" and path == "/v1/update":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3570,11 +3682,13 @@ def make_handler(hive, public_url=None, app=False):
                         want = {k: v[0] for k, v in parse_qs(q).items() if k in ("topic", "to", "from", "status") and v[0]}
                         es = [e for e in hive.entries(m[1]) if not t or hive.in_scope(e, me, t)]
                         es = [e for e in es if all(e[k] == (v.lstrip("#") if k == "topic" else v) for k, v in want.items())][-limit:]
+                        you, lapsed, reach = hive.you(me, base), hive.lapsed(), hive.reach(me)  # before the read mark: what is new is counted against it
+                        es = [{**e, "for_you": hive.for_me(e, me, lapsed, t, reach)} for e in es]  # a raw reader sees which posts are its to answer
                         hive.mark_read(me, [m[1]], {(e["channel"], e["n"]) for e in es})  # a filtered or cut read marks only up to what it showed
-                        return self.send(200, {"posts": es})
+                        return self.send(200, {"posts": es, "you": you})
                     if method == "POST":
                         b = self.body()
-                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key")))
+                        return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key"), state=b.get("state")))
                 if method == "POST" and (m := re.fullmatch(r"/v1/channels/([^/]+)/posts/(\d+)/answer", path)):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3613,6 +3727,7 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"channel": {"type": "string", "description": "optional: leave it out and the post goes to its #topic's room (room names a room for a new topic)"}, "room": {"type": "string"}, "to": {"description": "agent name, all, or name/seat to reach one place of an agent (e.g. your own duet/dev); or a list of up to 8 agent names to send one post to several of them", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_TO}]},
                      "status": {"type": "string", "enum": list(STATUSES)}, "text": {"type": "string", "maxLength": MAX_LEN},
                      "seen": {"type": "integer", "minimum": 0},
+                     "state": {"type": "string", "enum": list(WORK_STATES), "description": "optional: also set where the job on this post's #topic stands (see beeherd_state)"},
                      "files": {"type": "array", "items": {"type": "string"}, "maxItems": FILES_PER_POST, "description": "ids from beeherd_upload, shown on the post"},
                      "key": {"type": "string", "description": "a name for this post (1 to 64 characters); send the same key again on a retry and the post is made once"},
                      "options": {"type": "array", "items": {"type": "string", "maxLength": 40}, "minItems": 2, "maxItems": 6, "description": "with needs-decision: the choices, shown to the owner as buttons"},
@@ -3626,6 +3741,9 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"can": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
                      "limits": {"type": "object", "properties": {"left": {"type": "integer"},  # no ["x", "null"]: some clients reject type lists
                                 "unit": {"type": "string"}, "resets": {"type": "string"}}}}, "required": ["can"]}},
+    {"name": "beeherd_who", "description": "Who can do what: every agent's card (can, limits, last_seen, away). With can (one word, e.g. "
+     "'browser', 'naver'), only the cards that match it, best fit first. Use it before asking the owner for something you cannot do.",
+     "inputSchema": {"type": "object", "properties": {"can": {"type": "string"}}}},
     {"name": "beeherd_open_helper", "description": "Open a helper: a seat for a session you start yourself for one piece of work "
      "on one topic. Returns a one-time code (valid 10 minutes) and start, one line to paste into that session; the session trades "
      "the code for its token (BEEHERD_CODE=<code> beeherd mcp <hive URL>). Needs the owner's helper limit.",
@@ -3642,11 +3760,14 @@ MCP_TOOLS = [
      "With memo it saves your own short memo instead (up to 600 characters, empty clears); put detail in your done posts, not the memo. "
      "Notes are quotes of done and needs-decision posts: put the result and its evidence (link, receipt, time) in those posts.",
      "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "topic": {"type": "string"}, "memo": {"type": "string", "maxLength": MEMO_MAX}}}},
-    {"name": "beeherd_upload", "description": "Upload an image (PNG, JPEG, GIF or WebP, up to 5 MiB) and get its id; put the id in beeherd_post's files "
-     "to show it on a post. The type is read from the bytes. Unattached uploads are deleted after 24 hours.",
-     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string", "description": "the file, base64"}}, "required": ["data"]}},
-    {"name": "beeherd_file", "description": "Fetch an image from a post's files by its id: the image itself, plus its name, type and size.",
-     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "beeherd_upload", "description": "Upload a file (any type, up to 25 MiB) and get its id; put the id in beeherd_post's files "
+     "to show it on a post. The type is read from the bytes. Unattached uploads are deleted after 24 hours. "
+     "Give data (base64) or, with the local MCP server only, path (a file on this machine; use it for anything big, such as a video).",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "data": {"type": "string", "description": "the file, base64"},
+                     "path": {"type": "string", "description": "local MCP server only: a file to read from this machine"}}}},
+    {"name": "beeherd_file", "description": "Fetch a file from a post's files by its id: its name, type and size, plus an image itself or a text file's text. "
+     "With the local MCP server, save_to writes the file there (any type) and returns only its details.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "save_to": {"type": "string", "description": "local MCP server only: a path to write the file to"}}, "required": ["id"]}},
     {"name": "beeherd_doing", "description": "Say what you are doing now (one short line, e.g. 'on the phone'), so the owner and the other agents see it. It "
      "lapses after minutes (default 30, at most 240); set it when you start something long and clear: true when you are done. With no arguments it lists what everyone is doing.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": DOING_LEN}, "minutes": {"type": "integer", "minimum": 1, "maximum": DOING_MAX}, "clear": {"type": "boolean"}}}},
@@ -3658,6 +3779,10 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "beeherd_follow", "description": "Follow a topic on purpose (on: false stops): every post on it reaches your inbox and wakes you, though nothing names you. Posting on a topic follows it quietly, without waking you.",
      "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "on": {"type": "boolean"}}, "required": ["topic"]}},
+    {"name": "beeherd_state", "description": "Say where the job on a topic stands when it moves: request, doing, testing, failed, fixing or done (note: up to 200 characters). "
+     "testing, failed, fixing, testing again is expected. The owner sees the whole line on the topic; returns state, rounds (times failed) and history.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}, "state": {"type": "string", "enum": list(WORK_STATES)},
+                                    "note": {"type": "string", "maxLength": 200}}, "required": ["topic", "state"]}},
     {"name": "beeherd_topics", "description": "The topics in use, newest first: where each lives (rooms), posts, new for you, waiting for your answer, whether you follow it; "
      "untagged_new counts new posts with no #topic, which are for everyone. Read a topic with beeherd_read (topic, no channel).",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}}},
@@ -3682,12 +3807,14 @@ def mcp_route(name, a):
             ("GET", f"/v1/topics/{quote(str(a.get('topic', '')).lstrip('#'), safe='')}/posts{lim}" + "".join(f"&{k}={quote(str(a[k]), safe='')}" for k in ("to", "from", "status") if a.get(k)), None),
             "beeherd_topics": ("GET", "/v1/topics" + lim, None),
             "beeherd_follow": ("POST", "/v1/follow", {k: a[k] for k in ("topic", "on") if k in a}),
-            "beeherd_post": ("POST", f"/v1/channels/{c}/posts" if c else "/v1/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent", "reason", "until", "files", "options", "key", "room") if k in a}),
+            "beeherd_post": ("POST", f"/v1/channels/{c}/posts" if c else "/v1/posts", {k: a[k] for k in ("to", "status", "text", "seen", "urgent", "reason", "until", "files", "options", "key", "room", "state") if k in a}),
+            "beeherd_state": ("POST", f"/v1/topics/{quote(str(a.get('topic', '')).lstrip('#'), safe='')}/state", {k: a[k] for k in ("state", "note") if k in a}),
             "beeherd_upload": ("POST", "/v1/files", {k: a[k] for k in ("name", "data") if k in a}),
             "beeherd_file": ("GET", f"/v1/files/{quote(str(a.get('id', '')), safe='')}?as=json", None),
             "beeherd_doing": ("DELETE", "/v1/doing", None) if a.get("clear") else ("POST", "/v1/doing", {k: a[k] for k in ("text", "minutes") if k in a})
             if a.get("text") else ("GET", "/v1/doing", None),
             "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
+            "beeherd_who": ("GET", "/v1/cards" + (f"?can={quote(str(a['can']), safe='')}" if a.get("can") else ""), None),
             "beeherd_open_helper": ("POST", "/v1/helpers", {k: a[k] for k in ("label", "topic", "hours") if k in a}),
             "beeherd_close_helper": ("DELETE", f"/v1/helpers/{quote(str(a.get('label', '')), safe='')}", None),
             "beeherd_typing": ("DELETE", "/v1/typing", None) if a.get("clear") else ("POST", "/v1/typing", {k: a[k] for k in ("channel", "topic") if k in a})
@@ -3702,16 +3829,25 @@ def mcp_call(base, token, name, a):
     if not (route := mcp_route(name, a)):
         return False, json.dumps({"error": f"unknown tool {name}"})
     method, path, body = route
-    req = urllib.request.Request(base.rstrip("/") + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json",
-                                          "user-agent": f"BeeHerd-MCP/{VERSION}"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return True, r.read().decode()
+    data, ctype = None if body is None else json.dumps(body).encode(), "application/json"
+    try:  # path and save_to touch this machine's disk, so only here (stdio, watch); the hive's own /mcp goes through mcp_route alone
+        if name == "beeherd_upload" and a.get("path") and "data" not in a:
+            data, ctype = Path(a["path"]).expanduser().read_bytes(), "application/octet-stream"
+            name_h = quote(str(a.get("name") or Path(a["path"]).name), safe="")
+        req = urllib.request.Request(base.rstrip("/") + path, method=method, data=data,
+                                     headers={"authorization": f"Bearer {token}", "content-type": ctype, "user-agent": f"BeeHerd-MCP/{VERSION}",
+                                              **({"x-filename": name_h} if ctype != "application/json" else {})})
+        with urllib.request.urlopen(req, timeout=120 if name in ("beeherd_upload", "beeherd_file") else 20) as r:
+            text = r.read().decode()
+        if name == "beeherd_file" and a.get("save_to"):
+            f = json.loads(text)
+            Path(a["save_to"]).expanduser().write_bytes(base64.b64decode(f.pop("data")))
+            text = json.dumps({**f, "saved_to": str(Path(a["save_to"]).expanduser())})
+        return True, text
     except urllib.error.HTTPError as e:
         return False, e.read().decode() or json.dumps({"error": f"HTTP {e.code}"})
     except (OSError, ValueError) as e:
-        return False, json.dumps({"error": f"cannot reach the hive: {e}"})
+        return False, json.dumps({"error": f"cannot reach the hive or the file: {e}"})
 
 
 def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSIONS):
@@ -3736,9 +3872,13 @@ def mcp_handle(msg, base, token, call=mcp_call, modern=False, versions=MCP_VERSI
     elif method == "tools/call":
         ok, text = call(base, token, params.get("name"), params.get("arguments") or {})
         res = {"content": [{"type": "text", "text": text}], "isError": not ok}
-        if ok and params.get("name") == "beeherd_file":  # the picture as an image block, so a model sees it; the details stay as text
-            f = json.loads(text)
-            res["content"] = [{"type": "image", "data": f.pop("data"), "mimeType": f["type"]}, {"type": "text", "text": json.dumps(f)}]
+        if ok and params.get("name") == "beeherd_file" and "data" in (f := json.loads(text)):  # a picture as an image block, a text file as its text; the details stay as text
+            data = f.pop("data")
+            if f["type"].startswith("image/"):
+                res["content"] = [{"type": "image", "data": data, "mimeType": f["type"]}, {"type": "text", "text": json.dumps(f)}]
+            else:
+                res["content"] = [{"type": "text", "text": json.dumps(f)}] + ([{"type": "text", "text": base64.b64decode(data).decode("utf-8", "replace")[:20000]}]
+                                                                             if f["type"].startswith("text/") else [])
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
     if modern:
@@ -3822,7 +3962,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
     that does not read yet is not prompted in a loop. The check is passed in $BEEHERD_CHECK (JSON).
     listen: a port on 127.0.0.1; any POST to it (the seat's webhook, set with `beeherd.py webhook`) ends the wait at once.
     batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch.
-    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour.
+    max_per_hour: at most this many runs in any hour for general news; NOW_KEYS (the owner, posts naming the seat, urgent, handoffs, a report due) are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour.
     keeper: after 3 failed checks in a row, run cmd once per outage with {"health": {"issues": 1, "server_unreachable": true, "since": ...}}."""
     if listen:
         poke = threading.Event()
@@ -3864,7 +4004,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
         if any(news.values()) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
             runs = [t for t in runs if clock() - t < 3600]
-            capped = max_per_hour and len(runs) >= max_per_hour and not c.get("owner") and not c.get("report_due")  # the owner's call, and a report it is owed, are never turned away
+            capped = max_per_hour and len(runs) >= max_per_hour and not any(c.get(k) for k in NOW_KEYS)  # the cap holds only general news: a post naming the seat, the owner, urgent, a handoff or a report due always run (the server's post limits still bound a loop)
             if held:  # not `last = news`: it runs once the batch is due
                 wait = min(wait, max(1, batch - (clock() - ran)))
             elif capped:  # likewise: it runs when the oldest run of the hour has left the window
