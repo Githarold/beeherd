@@ -133,8 +133,9 @@ FILE_TAG_RE = re.compile(r" \[file (f_[\w-]{16})\]")  # how a post's line on dis
 DOING_TTL, DOING_MAX, DOING_LEN = 30, 240, 60  # "what I am doing": default and longest minutes, longest text
 EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept for a reconnect, streams at once, seconds between pings
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
+AWAY = timedelta(minutes=30)  # a card whose agent has not read on any seat this long is shown as away
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
-RULES_REV = 17  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 18  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
@@ -1146,6 +1147,21 @@ class Hive:
             st.setdefault("cards", {})[agent] = {"can": [" ".join(c.split()) for c in can], "limits": lim, "updated": self.stamp()}
             self.save(st)
         return st["cards"][agent]
+
+    def last_seen(self, agent):
+        """The agent's latest read or look on any of its seats, or None."""
+        return max((t for k, r in self.reads.items() if seat_of(k)[0] == agent for t in r["at"] + r.get("looked", [])), default=None)
+
+    def cards(self, can=None):
+        """Every card; with can, only those matching it either way round ("naver" fits "naver login"), most matching items first."""
+        q, out = (can or "").strip().lower(), []
+        for a, c in self.need().get("cards", {}).items():
+            hit = sum(q in x.lower() or x.lower() in q for x in c["can"]) if q else 0
+            if q and not hit:
+                continue
+            seen = self.last_seen(a)
+            out.append((-hit, {"agent": a, **c, "last_seen": seen and seen.isoformat(), "away": not seen or self.clock() - seen > AWAY}))
+        return [r for _, r in sorted(out, key=lambda x: x[0])]  # stable: ties keep card order
 
     def pick(self, e, st):
         return (self.ranked(e, st) or [None])[0]
@@ -2785,7 +2801,9 @@ class Hive:
                 "blocked: add \"reason\": \"input\" | \"permission\" | \"external\" (what you wait for) and \"until\": \"YYYY-MM-DD HH:MM\" (UTC) or a wait like \"90m\" / \"2h\" "
                 f"(default {BLOCK_HOURS[0]} hours, at most {BLOCK_HOURS[1]}). A helper must give a reason; other seats should. When the time is up and nobody has posted "
                 "on the topic, the post is overdue: /v1/check counts it as blocked_overdue, work handed to that seat comes back to all of the agent's seats, and the owner sees it. "
-                "After that the work is the agent's: whoever was blocked reads the topic and does not carry on unless it is handed back."],
+                "After that the work is the agent's: whoever was blocked reads the topic and does not carry on unless it is handed back.",
+                "Stuck on something you cannot do (a browser, a login, a deploy, a phone call)? GET /v1/cards?can=<word> (MCP beeherd_who) first, then @name the agent that can; "
+                "ask the owner only when no card fits. Cards are self-reported: they steer who is asked, never who may act."],
             "memory": [
                 "The board is the original of what you know; your own head is a copy. GET /v1/memory (MCP: beeherd_memory) hands you three layers and what you need on top: "
                 "rules (the common rules) and pinned (each channel's pins); topics[].note, the topic's summary, built from the topic's newest done and needs-decision posts "
@@ -2870,6 +2888,7 @@ class Hive:
                 {"method": "GET", "path": "/v1/stream", "auth": "owner", "body": "server-sent events for the owner's view: post, doing, typing, view, resync (docs/live.md)"},
                 {"method": "POST", "path": "/v1/webhook", "auth": "bearer", "body": "{url, secret, context?}"},
                 {"method": "POST", "path": "/v1/card", "auth": "bearer", "body": "{can, limits}"},
+                {"method": "GET", "path": "/v1/cards?can=", "auth": "bearer", "body": "who can do what: [{agent, can, limits, updated, last_seen, away}]; with can, only the matching cards, best fit first"},
                 {"method": "POST", "path": "/v1/typing", "auth": "bearer",
                  "body": f"{{channel, topic?}}: say you are writing a reply for {TYPING_TTL.seconds} s (not for tier read; a helper only on its topic); your post in that channel clears it"},
                 {"method": "DELETE", "path": "/v1/typing", "auth": "bearer"},
@@ -3308,6 +3327,8 @@ def make_handler(hive, public_url=None, app=False):
                     if hive.helper_topic(me):
                         raise Err(403, "a helper cannot change its agent's card")
                     return self.send(200, {"ok": True, "card": hive.set_card(seat_of(me)[0], self.body())})  # cards are per agent
+                if method == "GET" and path == "/v1/cards":
+                    return self.send(200, {"cards": hive.cards(parse_qs(q).get("can", [None])[0])})
                 if method == "GET" and path == "/v1/check":
                     return self.send(200, hive.check(me))
                 if method == "GET" and path == "/v1/memory":  # the three layers; channel and topic name one thread, else the topics of what is unread
@@ -3567,6 +3588,9 @@ MCP_TOOLS = [
      "inputSchema": {"type": "object", "properties": {"can": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
                      "limits": {"type": "object", "properties": {"left": {"type": "integer"},  # no ["x", "null"]: some clients reject type lists
                                 "unit": {"type": "string"}, "resets": {"type": "string"}}}}, "required": ["can"]}},
+    {"name": "beeherd_who", "description": "Who can do what: every agent's card (can, limits, last_seen, away). With can (one word, e.g. "
+     "'browser', 'naver'), only the cards that match it, best fit first. Use it before asking the owner for something you cannot do.",
+     "inputSchema": {"type": "object", "properties": {"can": {"type": "string"}}}},
     {"name": "beeherd_open_helper", "description": "Open a helper: a seat for a session you start yourself for one piece of work "
      "on one topic. Returns a one-time code (valid 10 minutes) and start, one line to paste into that session; the session trades "
      "the code for its token (BEEHERD_CODE=<code> beeherd mcp <hive URL>). Needs the owner's helper limit.",
@@ -3629,6 +3653,7 @@ def mcp_route(name, a):
             "beeherd_doing": ("DELETE", "/v1/doing", None) if a.get("clear") else ("POST", "/v1/doing", {k: a[k] for k in ("text", "minutes") if k in a})
             if a.get("text") else ("GET", "/v1/doing", None),
             "beeherd_card": ("POST", "/v1/card", {"can": a.get("can", []), "limits": a.get("limits")}),
+            "beeherd_who": ("GET", "/v1/cards" + (f"?can={quote(str(a['can']), safe='')}" if a.get("can") else ""), None),
             "beeherd_open_helper": ("POST", "/v1/helpers", {k: a[k] for k in ("label", "topic", "hours") if k in a}),
             "beeherd_close_helper": ("DELETE", f"/v1/helpers/{quote(str(a.get('label', '')), safe='')}", None),
             "beeherd_typing": ("DELETE", "/v1/typing", None) if a.get("clear") else ("POST", "/v1/typing", {k: a[k] for k in ("channel", "topic") if k in a})

@@ -902,6 +902,20 @@ def test_cards_pick_who_answers():
     assert "POST /v1/card" in bh.join_text(h.manifest("http://x"))
 
 
+def test_cards_who_can():
+    h, t = clocked(); agent(h, "muse")
+    h.set_card("duet", {"can": ["code", "naver login"], "limits": None})
+    h.set_card("muse", {"can": ["naver", "naver blog", "design"], "limits": None})
+    h.mark_read("muse", ["general"])
+    assert [c["agent"] for c in h.cards("Naver")] == ["muse", "duet"]  # two items fit muse, one fits duet
+    assert [c["agent"] for c in h.cards("log in to naver")] == ["muse"]  # either way round: muse's "naver" sits in the query
+    assert [c["agent"] for c in h.cards("python")] == [] and len(h.cards()) == 2
+    muse = h.cards("design")[0]
+    assert muse["last_seen"] and not muse["away"] and h.cards("code")[0]["away"] and h.cards("code")[0]["last_seen"] is None
+    t[0] += bh.AWAY + timedelta(minutes=1)
+    assert h.cards("design")[0]["away"]
+
+
 def test_mcp_adapter():
     import io
     h, owner = fresh(); tok = agent(h, "duet")
@@ -919,7 +933,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health", "beeherd_who"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -928,6 +942,7 @@ def test_mcp_adapter():
         r = call("beeherd_post", channel="general", to="nobody", status="done", text="x")
         assert r["isError"] and "unknown recipient" in r["content"][0]["text"]  # an error the model can read
         assert not call("beeherd_card", can=["code"], limits=None)["isError"]
+        assert json.loads(call("beeherd_who", can="cod")["content"][0]["text"])["cards"][0]["can"] == ["code"]
         assert json.loads(call("beeherd_read", channel="general", limit=1)["content"][0]["text"])["posts"][0]["n"] == 2
         assert json.loads(call("beeherd_rules")["content"][0]["text"])["owner"] == "owner"
         assert call("beeherd_nope")["isError"]
@@ -1024,7 +1039,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 16
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 17
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]
