@@ -3012,11 +3012,22 @@ def test_files_on_posts():
         # raw upload: the type comes from the bytes, whatever the header says
         s, hd, b = req("POST", "/v1/files", duet, PNG, {"content-type": "application/octet-stream", "x-filename": "../my pic.png"})
         f = json.loads(b); assert s == 201 and f["type"] == "image/png" and f["size"] == len(PNG) and f["name"] == "my pic.png" and f["url"] == f"/v1/files/{f['id']}"
-        for bad in (b"<svg onload=alert(1)>", b"GIF", b"", b"RIFF\0\0\0\0WAVE"):
-            assert req("POST", "/v1/files", duet, bad, {"content-type": "image/png"})[0] == 415, bad
+        # any file: the served type is read from the bytes (text also from its name); what is not media downloads, never runs here
+        for data, fname, kind in ((b"%PDF-1.4 x", "r.pdf", "application/pdf"), (b"\0\0\0\x18ftypmp42xx", "v.mp4", "video/mp4"),
+                                  (b"<html><script>alert(1)</script>", "x.html", "application/octet-stream"), (b"<svg onload=alert(1)>", "a.png", "application/octet-stream"),
+                                  (b"a,b\n1,2", "t.csv", "text/plain; charset=utf-8"), (b"\xff\xfe", "bad.txt", "application/octet-stream"), (b"RIFF\0\0\0\0WAVE", "s", "audio/wav")):
+            s, _, b = req("POST", "/v1/files", duet, data, {"content-type": "image/png", "x-filename": fname})
+            x = json.loads(b); assert s == 201 and x["type"] == kind, (fname, b)
+            s, hd, got = req("GET", x["url"], pickle)
+            assert s == 200 and got == data and hd["content-type"] == kind and hd["x-content-type-options"] == "nosniff" and hd["content-security-policy"] == "sandbox"
+            assert hd["content-disposition"] == ("inline" if kind.split("/")[0] in ("video", "audio") else f"attachment; filename*=UTF-8''{fname}"), hd["content-disposition"]
+        assert json.loads(req("POST", "/v1/files", duet, b"x", {"x-filename": "%ED%8C%8C%EC%9D%BC.bin"})[2])["name"] == "파일.bin"
+        assert req("POST", "/v1/files", duet, b"")[0] == 400
+        bh.FILES_HOUR, keep = 100, bh.FILES_HOUR  # the cases above used up duet's hour
         assert req("POST", "/v1/files", duet, b"RIFF\0\0\0\0WEBPxxxx")[0] == 201 and req("POST", "/v1/files", duet, b"\xff\xd8\xffxx")[0] == 201 and req("POST", "/v1/files", duet, b"GIF89axx")[0] == 201
         assert req("POST", "/v1/files", "bh_wrong", PNG)[0] == 401
-        assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413
+        assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413 and bh.MAX_FILE == 25 * 2**20
+        bh.FILES_HOUR = keep
         # JSON upload (what MCP sends)
         s, _, b = req("POST", "/v1/files", pickle, json.dumps({"name": "p.png", "data": base64.b64encode(PNG).decode()}).encode(), {"content-type": "application/json"})
         pf = json.loads(b); assert s == 201 and pf["name"] == "p.png"
@@ -3069,6 +3080,15 @@ def test_files_on_posts():
         assert not res["isError"] and res["content"][0] == {"type": "image", "data": base64.b64encode(PNG).decode(), "mimeType": "image/png"}
         assert json.loads(res["content"][1]["text"])["name"] == "m.png" and "data" not in res["content"][1]["text"]
         assert bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": "nope"}}}, base, pickle)["result"]["isError"]
+        # local MCP only: upload from a path, save to a path; a text file comes back as its text, other files as details only
+        src = h.home / "notes.md"; src.write_text("# hello", encoding="utf-8")
+        ok, text = call("beeherd_upload", path=str(src)); assert ok and json.loads(text)["type"] == "text/plain; charset=utf-8", text
+        tid = json.loads(text)["id"]
+        ok, text = call("beeherd_file", id=tid, save_to=str(h.home / "out.md")); assert ok and (h.home / "out.md").read_text() == "# hello" and "data" not in json.loads(text)
+        res = bh.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_file", "arguments": {"id": tid}}}, base, pickle)["result"]
+        assert [c["type"] for c in res["content"]] == ["text", "text"] and res["content"][1]["text"] == "# hello"
+        rem = {"name": "beeherd_upload", "arguments": {"path": str(src)}}
+        assert bh.mcp_route("beeherd_upload", rem["arguments"])[2] == {} and bh.mcp_route("beeherd_file", {"id": tid, "save_to": "/x"})[2] is None  # the remote /mcp never sees a path
         assert any(x["files"] for x in h.wake_context("pickle2")["posts"])  # a webhook with context carries them
         # an upload nobody used is deleted after a day; one on a post stays
         old = json.loads(req("POST", "/v1/files", duet, PNG)[2])["id"]

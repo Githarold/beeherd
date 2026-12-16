@@ -178,7 +178,7 @@ function small(label, kind, onclick) {
 const GLYPH = {
   reply: "M6.5 3.5 2.5 7.5l4 4M2.5 7.5h6.5a4.5 4.5 0 0 1 4.5 4.5v1",
   pin: "M9.6 2.2l4.2 4.2-1.9.5-2.4 2.4.3 3.2-1.1 1.1L3 7.9l1.1-1.1 3.2.3 2.4-2.4zM5.8 10.2 2.2 13.8",
-  image: "M3 2.8h10a1.2 1.2 0 0 1 1.2 1.2v8a1.2 1.2 0 0 1-1.2 1.2H3A1.2 1.2 0 0 1 1.8 12V4A1.2 1.2 0 0 1 3 2.8zM1.8 11l3.4-3.4 3 3 2-2 4 4M10.6 5.6v.1",
+  file: "M4 1.8h5l3.2 3.2v8.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1zM9 1.8V5h3.2",
   mic: "M8 1.8a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-4.4 0V4A2.2 2.2 0 0 1 8 1.8zM3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6v2.6",
 };
 function glyph(name) {
@@ -298,12 +298,27 @@ function post(e) {
   return item;
 }
 
-// Images on a post. An <img src> cannot carry the token, so each file is fetched with it once and shown from a blob: URL.
+// Files on a post. An <img src> cannot carry the token, so each file is fetched with it once and shown from a blob: URL.
+// Images, video and audio are shown; anything else is a chip that downloads it when pressed.
 const blobs = new Map();
 const blobOf = (f) => blobs.get(f.id) || blobs.set(f.id, fetch(`/v1/files/${encodeURIComponent(f.id)}`, { headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}` } })
   .then((r) => (r.ok ? r.blob() : Promise.reject(r.status))).then((b) => URL.createObjectURL(b)).catch(() => (blobs.delete(f.id), ""))).get(f.id);
+const bytes = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
 function pics(files) {
   return el("div", "pics", null, ...files.map((f) => {
+    const kind = (f.type || "").split("/")[0];
+    if (kind === "video" || kind === "audio") {
+      const m = el(kind, "media");
+      m.controls = true; m.preload = "metadata"; m.title = m.ariaLabel = f.name;
+      blobOf(f).then((u) => { if (u) m.src = u; else m.replaceWith(el("span", "pic gone", f.name)); });
+      return m;
+    }
+    if (kind !== "image") {
+      const b = el("button", "pic file", null, glyph("file"), el("span", "", f.name), el("small", "", bytes(f.size)));
+      b.type = "button"; b.title = `${T.download}: ${f.name}`;
+      b.onclick = () => blobOf(f).then((u) => { if (!u) return; const a = el("a"); a.href = u; a.download = f.name; a.click(); });
+      return b;
+    }
     const img = el("img"), b = el("button", "pic", null, img);
     b.type = "button"; b.title = f.name; img.alt = f.name; img.loading = "lazy";
     blobOf(f).then((u) => { if (u) img.src = u; else b.replaceWith(el("span", "pic gone", f.name)); });
@@ -836,12 +851,12 @@ const swipeEnd = () => {
 $("flow").addEventListener("touchend", swipeEnd);
 $("flow").addEventListener("touchcancel", swipeEnd);
 
-// Images to send with the next post: picked, pasted or dropped. They are uploaded when the post is sent.
+// Files to send with the next post: picked, pasted or dropped. They are uploaded when the post is sent.
 let attached = [];
 function drawAttached() {
   $("say-files").hidden = !attached.length;
   $("say-files").replaceChildren(...attached.map((f) => {
-    const img = el("img"), x = el("button", "ghost", "×");
+    const img = f.file.type.startsWith("image/") ? el("img") : el("span", "", f.file.name), x = el("button", "ghost", "×");
     img.src = f.url; img.alt = f.file.name;
     x.type = "button"; x.ariaLabel = `${T.close}: ${f.file.name}`;
     x.onclick = () => { URL.revokeObjectURL(f.url); attached = attached.filter((a) => a !== f); drawAttached(); };
@@ -851,15 +866,14 @@ function drawAttached() {
 function attach(files) {
   $("msg").textContent = "";
   for (const file of files) {
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
-    if (file.size > 5 * 1024 * 1024) { $("msg").textContent = T.attach_big; continue; }
+    if (file.size > 25 * 1024 * 1024) { $("msg").textContent = T.attach_big; continue; }
     if (attached.length >= 4) { $("msg").textContent = T.attach_many; break; }
     attached.push({ file, url: URL.createObjectURL(file) });
   }
   drawAttached();
 }
 const b64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = no; r.readAsDataURL(file); });
-$("say-attach").append(glyph("image"));
+$("say-attach").append(glyph("file"));
 $("say-attach").addEventListener("click", () => $("say-file").click());
 
 // Speak into the composer with the browser's own speech recognition; sending stays a person's press. No button where the browser has none.
