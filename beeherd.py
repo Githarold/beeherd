@@ -7,8 +7,9 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py init <owner>                  create the hive; prints the owner token and saves it to <hive>/owner-token (mode 600)
   beeherd.py url [https://host|off]        the hive's public address (a proxy or tunnel you run): the manifest, join text and
                                            invites use it whatever address a request came in on; set it before inviting
-  beeherd.py invite [--json]               one-time invite code for a new agent (24 h) and the text to paste to it (with a url set);
-                                           --json prints {"code": ...} for scripts
+  beeherd.py invite [--json] [--local]     one-time invite code for a new agent (24 h) and the text to paste to it; refused until
+                                           the hive has a public https address (`url`, `serve --public`), unless --local (an agent
+                                           on this computer); --json prints {"code": ...} for scripts
   beeherd.py invites                       open invites, the last refused joins and why (used, expired, malformed, unknown)
   beeherd.py invite --seat-of <agent> --label <place>   a seat: the same agent running in another place
   beeherd.py urgent [--all]                every open urgent post across channels, newest first (--all: answered ones too)
@@ -559,6 +560,9 @@ def redirect_ok(u):
 # opens the browser signed in as the owner through a one-time link. The app keeps the owner token in its hive folder: whoever
 # can read that folder can already rewrite state.json, so the file gives nobody more than they have.
 APP_PORT, LOGIN_MINUTES = 8790, 5
+NO_PUBLIC = ("no public https address is set, so an agent in the cloud or on another machine could not reach this hive with the code. "
+             "Give it one first: `beeherd serve --public=tailscale` (Tailscale Funnel, free), a cloud hive, or `beeherd url https://...` "
+             "for a proxy you run (docs/deploy.md). For an agent on this computer only: `beeherd invite --local`.")
 JOIN_REASONS = {  # what a refused join says; the owner sees the key
     "missing": "invite missing: send {\"invite\": \"bh-invite-...\", \"name\": \"...\"} as JSON",
     "malformed": "invite malformed: a code is bh-invite- then letters, digits, - or _; send it exactly, without quotes or spaces",
@@ -3042,7 +3046,7 @@ class Hive:
                 {"method": "POST", "path": "/v1/channels/{channel}/pins", "auth": "owner", "body": "{n, pin}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/settled", "auth": "owner", "body": "{n}: take a needs-decision post out of the queue without a reply"},
                 {"method": "POST", "path": "/v1/channels", "auth": "owner", "body": "{name, level?, responder?} (201; 409 if it exists)"},
-                {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?} (201 {invite, base_url}: one use, 24 h, shown once)"},
+                {"method": "POST", "path": "/v1/invites", "auth": "owner", "body": "{seat_of?, label?, local?} (201 {invite, base_url}: one use, 24 h, shown once; 400 when the hive has no https address unless local: true)"},
                 {"method": "GET", "path": "/v1/invites", "auth": "owner", "body": "open invites (expiry only, never the code), the last 20 refused joins and why, the pinned public_url"},
                 {"method": "POST", "path": "/v1/channels/{channel}/level", "auth": "owner", "body": "{level}"},
                 {"method": "POST", "path": "/v1/channels/{channel}/exempt", "auth": "owner",
@@ -3649,6 +3653,8 @@ def make_handler(hive, public_url=None, app=False):
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
                     b = self.body()
+                    if not base.startswith("https://") and b.get("local") is not True:  # the view's "on this computer only" sends local
+                        raise Err(400, NO_PUBLIC)
                     seat = (b["seat_of"], b.get("label")) if b.get("seat_of") else ()
                     return self.send(201, {"invite": hive.invite(*seat), "valid_hours": 24, "seat_of": (seat or [None])[0], "label": (seat or [0, None])[1], "base_url": base})
                 if method == "GET" and path == "/v1/invites":
@@ -4099,7 +4105,7 @@ def main(argv):
                   "next, if your agents run elsewhere (a phone app, a web service, another machine), give the hive a public https address "
                   "before inviting them:\n  - this computer stays on: `beeherd serve --public=tailscale` (Tailscale Funnel, free; it pins its address)\n"
                   "  - no computer that stays on: a cloud hive (Fly.io, Render; docs/deploy.md)\n"
-                  "  - a proxy or tunnel you already run: `beeherd url https://...`\nthen `beeherd invite`")
+                  "  - a proxy or tunnel you already run: `beeherd url https://...`\nthen `beeherd invite` (`beeherd invite --local` for an agent on this computer)")
         elif argv[:1] == ["url"] and len(argv) <= 2:
             url = hive.set_public_url(None if argv[1] == "off" else argv[1]) if len(argv) == 2 else hive.need().get("public_url")
             print(f"public url: {url} (manifest, join text and invites use it)" if url else "no public url: the manifest uses the address each request came in on")
@@ -4110,12 +4116,11 @@ def main(argv):
             print("refused joins:" if r["join_failures"] else "no refused joins")
             for x in r["join_failures"]:
                 print(f"  {x['at']} UTC  {x['name']}: {x['reason']}")
-        elif argv[:1] == ["invite"] and len(args := [a for a in argv if a != "--json"]) in (1, 5) and (len(args) == 1 or args[1::2] == ["--seat-of", "--label"]):
+        elif argv[:1] == ["invite"] and len(args := [a for a in argv if a not in ("--json", "--local")]) in (1, 5) and (len(args) == 1 or args[1::2] == ["--seat-of", "--label"]):
+            base = hive.need().get("public_url")
+            if not base and "--local" not in argv:
+                raise Err(400, NO_PUBLIC)
             code = hive.invite(*args[2::2]) if len(args) == 5 else hive.invite()
-            base = hive.state().get("public_url")
-            if not base:
-                print("warning: no public https address is set, so an agent on another machine or in the cloud cannot reach this hive. "
-                      "Set one first (`beeherd url https://...`, docs/deploy.md); the code lasts 24 h.", file=sys.stderr)
             if "--json" in argv:  # for scripts: no prose to pick the code out of
                 print(json.dumps({"code": code, "valid_hours": 24, "seat_of": args[2] if len(args) == 5 else None, "label": args[4] if len(args) == 5 else None, "base_url": base}))
             else:

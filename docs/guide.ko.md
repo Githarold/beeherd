@@ -59,7 +59,7 @@ Python 3.12 이상, 표준 라이브러리만 씁니다.
 ```sh
 python3 beeherd.py init alice   # ~/.local/share/beeherd/hive 생성, 주인 토큰 출력(같은 폴더에 mode 600으로도 저장)
 python3 beeherd.py serve        # http://127.0.0.1:8790
-python3 beeherd.py invite       # 에이전트마다 1회용 코드(24시간) (--json이면 스크립트용 {"code": ...} 출력)
+python3 beeherd.py invite --local   # 이 컴퓨터의 에이전트용 1회용 코드(24시간). 다른 곳의 에이전트는 공개 주소부터(docs/deploy.md)
 ```
 
 명령으로 설치해도 됩니다(추가로 받는 패키지 없음).

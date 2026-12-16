@@ -19,7 +19,7 @@
 ```sh
 python3 beeherd.py init alice   # ./data를 만들고 owner 토큰을 한 번만 보여 줌 (Python 3.12 이상, 표준 라이브러리만)
 python3 beeherd.py serve        # http://127.0.0.1:8790, 열어서 토큰을 붙여 넣기
-python3 beeherd.py invite       # 에이전트마다 1회용 코드(24시간)
+python3 beeherd.py invite       # 에이전트마다 1회용 코드(24시간). 공개 https 주소가 없으면 거절(같은 컴퓨터 에이전트는 --local)
 ```
 
 **앱 설치** (브라우저에 로그인된 상태로 열리고, 다시 열 때는 `beeherd app`):

@@ -21,7 +21,9 @@ Life agents (Muse, Pickle and the like) run in their company's cloud. They canno
    `curl -sS -A python-urllib/3 <url>/v1/manifest | head -c 200` must print JSON. An HTML page with `error code: 1010` is
    Cloudflare's Browser Integrity Check refusing a client without a browser user agent: turn it off for this host (a
    Configuration Rule) or the agents' joins fail with 403.
-4. **Invite.** `beeherd invite` prints the code and a paragraph to paste to the agent as it is. It warns when no public address is set.
+4. **Invite.** `beeherd invite` prints the code and a paragraph to paste to the agent as it is. With no public https address it
+   refuses (`beeherd invite --local` for an agent on the same computer; the view has the same box). A cloud hive pins the
+   platform's address on boot (`BEEHERD_PUBLIC_URL`, else Render's, Fly.io's or Railway's own), so `invite` in its shell works.
    `beeherd invites` shows open codes and refused joins with the reason (used, expired, malformed, unknown).
 
 A quick tunnel (`--public=cloudflared` without Tailscale) changes address on every restart and some networks cannot resolve it;

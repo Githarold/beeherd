@@ -34,7 +34,7 @@ async def browser(url):  # the owner opens the consent page, pastes an invite an
         page = await b.get(url)
         assert page.status_code == 200 and 'name="invite"' in page.text, page.text[:300]
         q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-        r = await b.post(base + "/oauth/authorize", data={**q, "name": "sdkclient", "invite": re.search(r"bh-invite-\S+", run("invite"))[0]})
+        r = await b.post(base + "/oauth/authorize", data={**q, "name": "sdkclient", "invite": re.search(r"bh-invite-\S+", run("invite", "--local"))[0]})
         assert r.status_code == 302, (r.status_code, r.text[:300])
         landed["to"] = r.headers["location"]
 

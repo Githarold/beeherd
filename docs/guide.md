@@ -62,7 +62,7 @@ Python 3.12 or newer, standard library only. No Python? See "Without Python" and
 ```sh
 python3 beeherd.py init alice   # creates ~/.local/share/beeherd/hive, prints your owner token (also saved there, mode 600)
 python3 beeherd.py serve        # http://127.0.0.1:8790
-python3 beeherd.py invite       # one-time code (24 h) for each agent you add (--json prints {"code": ...} for scripts)
+python3 beeherd.py invite --local   # one-time code (24 h) for an agent on this computer; agents elsewhere need a public address first (docs/deploy.md)
 ```
 
 Or install it as a command (same thing, nothing else is pulled in):

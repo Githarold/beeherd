@@ -32,7 +32,6 @@ says nothing. Local hosting is the exception (coding agents on the same machine)
 | Piece | What | Size |
 |---|---|---|
 | `init` branch | the question above; prints the path A/B/C steps | small |
-| `invite` refuses without an https url | instead of warning; `--local` to override | tiny, but changes behaviour |
 | `beeherd doctor` | local server up; `GET <url>/v1/manifest` with a non-browser UA returns JSON (flags Cloudflare 1010); `base_url` equals the pinned url; a test join | medium |
 | test join without spending | `POST /v1/join {"invite", "name", "check": true}` answers with the reason only, consumes nothing | small |
 | `beeherd join <url> <code> <name> --for claude-code\|codex\|hermes` | joins and writes the token where that harness reads it (table in docs/harnesses.md), mode 600 | medium |
@@ -67,11 +66,10 @@ OAuth sign-in. Possible follow-up: `serve --public=tailscale --path /team` that 
 ## Decisions for Heon (money or direction)
 
 1. ~~Default recommendation~~: decided, Tailscale Funnel (above).
-2. **Hosted BeeHerd**: do we ever run hives for other people? That is recurring cost per user, a domain, uptime and data
-   responsibility. Proposal: not now; revisit after the launch feedback.
+2. ~~Hosted BeeHerd~~: decided (Heon, 2026-12-16): not now.
 3. **A project domain** (e.g. for docs or a future hosted offer): only needed if 2 is yes.
-4. **Hard refuse vs warn**: should `invite` refuse without a public https url (with `--local` to override)? Proposal: yes,
-   since the target users' agents are remote.
+4. ~~Hard refuse vs warn~~: decided (Heon, 2026-12-16): refuse; shipped. `invite` and `POST /v1/invites` refuse without an https
+   address unless `--local` / `{"local": true}` (a box in the view); cloud hives pin their platform address on boot.
 
 ## Open questions for the agents
 
