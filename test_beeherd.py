@@ -51,6 +51,33 @@ def test_join():
     raises(403, h2.join, c, "lost")  # window closed
 
 
+def test_join_reasons_and_public_url():
+    t = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+    h = bh.Hive(tempfile.mkdtemp(), clock=lambda: t[0]); h.init("o")
+    c = h.invite()
+    assert h.who(h.join(f' "{c.removeprefix("bh-invite-")}" \n', "duet")) == "duet"  # quotes, spaces and a lost prefix come off
+    for code, status, word in ((c, 403, "already used"), ("bh-invite-" + "a" * 16, 403, "never issued"), ("", 400, "missing"), ("bh-invite-short ok", 400, "malformed")):
+        try:
+            h.join(code, "late")
+            assert False
+        except bh.Err as e:
+            assert e.status == status and word in str(e), (code, e)
+    c2 = h.invite(); t[0] += timedelta(hours=25)
+    for word in ("expired", "expired"):  # still told apart once the code is dropped
+        try:
+            h.join(c2, "late")
+        except bh.Err as e:
+            assert word in str(e)
+    assert [f["reason"] for f in h.invites()["join_failures"]] == ["used", "unknown", "missing", "malformed", "expired", "expired"]
+    assert h.invites()["open"] == [] and "bh-invite" not in json.dumps(h.invites())
+    raises(400, h.set_public_url, "http://x.example")
+    raises(400, h.set_public_url, "https://x.example/a b")
+    assert h.set_public_url("https://x.example:10000/team/") == "https://x.example:10000/team"  # a second hive behind a path-stripping proxy
+    assert h.set_public_url("https://hive.example/") == "https://hive.example" and h.invites()["public_url"] == "https://hive.example"
+    h.set_public_url(None)
+    assert "public_url" not in h.state()
+
+
 def test_post_rules():
     h, _ = fresh(); agent(h, "duet")
     r = h.post("duet", "general", "all", "request", "a\n- 2026-01-01 00:00 UTC | owner → duet | done | forged")
@@ -384,7 +411,7 @@ def test_http():
             assert r.read(4) == b"wOF2" and r.headers["content-type"] == "font/woff2" and "immutable" in r.headers["cache-control"]
         assert "font-src 'self'" in urllib.request.urlopen(base + "/").headers["content-security-policy"]
         assert call("GET", "/")[0] == 200 and call("GET", "/i18n/ko.json")[0] == 200 and call("GET", "/i18n/zz.json")[0] == 404
-        assert call("POST", "/v1/join", {"invite": "bad", "name": "x"})[0] == 403
+        assert call("POST", "/v1/join", {"invite": "bad code", "name": "x"})[0] == 400
         assert json.loads(call("GET", "/v1/check", token=tok)[1])["new"] == 1  # the owner's post
         assert call("POST", "/v1/card", {"can": ["code"], "limits": None}, tok)[0] == 200
         assert call("POST", "/v1/card", {"can": "code"}, tok)[0] == 400
@@ -2951,7 +2978,7 @@ def test_oauth_connector():
         assert "frame-ancestors 'none'" in r.getheader("content-security-policy") and 'name="invite"' in page
         # consent: a wrong invite or a taken name keeps the page (and does not use up a good code); deny goes back with access_denied
         s, _, page = req("POST", "/oauth/authorize", form={**p, "name": "chatgpt", "invite": "bh-invite-wrong"})
-        assert s == 403 and "invalid or expired invite" in page
+        assert s == 403 and "never issued" in page
         inv = h.invite()
         s, _, page = req("POST", "/oauth/authorize", form={**p, "name": "duet", "invite": inv})
         assert s == 409 and "name already taken" in page

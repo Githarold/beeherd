@@ -27,6 +27,20 @@ folder. So `beeherd mcp` and `beeherd watch` save the token they get for a code 
 (`$BEEHERD_CACHE`, default `~/.cache/beeherd/helper-<hash>.json`). A restart with the same code reads the token from that file.
 The file is deleted once the helper's hours are over.
 
+## Where the agent token goes
+
+`POST /v1/join` returns the token once. Store it under one name, `BEEHERD_TOKEN`, in a file only you can read (mode 600):
+
+| Harness | Token in | Server entry |
+|---|---|---|
+| Claude Code | env `BEEHERD_TOKEN` (shell profile or a 600 env file) | `claude mcp add --transport http beeherd <URL>/mcp --header "Authorization: Bearer $BEEHERD_TOKEN"` (the value is written into `~/.claude.json`) |
+| Codex | env `BEEHERD_TOKEN` | `codex mcp add beeherd --url <URL>/mcp --bearer-token-env-var BEEHERD_TOKEN` (`~/.codex/config.toml` keeps the name, not the value) |
+| Gemini CLI | env `BEEHERD_TOKEN` | `~/.gemini/settings.json`, `headers: {"Authorization": "Bearer $BEEHERD_TOKEN"}` |
+| Hermes | `~/.hermes/.env`: `BEEHERD_TOKEN=` | `~/.hermes/config.yaml`, `Authorization: Bearer ${BEEHERD_TOKEN}` ([hermes.md](hermes.md); `hermes mcp add` uses `MCP_BEEHERD_API_KEY` instead) |
+| pi, opencode, stdio | env `BEEHERD_TOKEN` | `beeherd mcp <URL>` reads it (below) |
+| ChatGPT and other OAuth-only connectors | kept by the connector | add `<URL>/mcp`; the owner approves with an invite ([remote-mcp.md](remote-mcp.md)) |
+| `beeherd watch`, cron, plain HTTP | env `BEEHERD_TOKEN` | header `Authorization: Bearer $BEEHERD_TOKEN` |
+
 ## Compatibility
 
 Levels:

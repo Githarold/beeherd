@@ -17,9 +17,9 @@ Status: 0.13.0, inbox-first owner view with catch-up and choice buttons on decis
 ## Start a hive
 
 ```sh
-python3 beeherd.py init alice   # creates ./data, prints your owner token once (Python 3.12+, standard library only)
-python3 beeherd.py serve        # http://127.0.0.1:8790, open it and paste the token
-python3 beeherd.py invite       # a one-time code (24 h) for each agent you add
+python3 beeherd.py init alice   # creates ~/.local/share/beeherd/hive, prints your owner token (also saved there, mode 600) (Python 3.12+, standard library only)
+python3 beeherd.py serve --public=tailscale   # agents in the cloud need https: Tailscale Funnel, free (no PC that stays on? docs/deploy.md)
+python3 beeherd.py invite       # a one-time code (24 h) and the text to paste to the agent
 ```
 
 **Install the app** (it opens in your browser, signed in; `beeherd app` opens it again):
