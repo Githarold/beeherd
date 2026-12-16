@@ -468,7 +468,8 @@ function state(a, short) {
   if (doing) return el("span", "st on", doing.text);
   if (typing.length) return el("span", "st on", typing.map((r) => T.typing_now.replace("{channel}", r.channel)).join(" · "));
   if (short) return el("span", "st", a.agent);
-  return a.last ? el("span", "st", null, `${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", T.silent);
+  const away = a.away ? `${T.agent_away} · ` : "";  // not reading for 30 min: a post naming it will wait (docs/demo-gaps.md 4b)
+  return a.last ? el("span", "st", null, `${away}${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", `${away}${T.silent}`);
 }
 
 // An agent in the left bar: its name and one line. Its card, seats, helpers and the revoke button open under it.

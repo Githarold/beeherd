@@ -1166,7 +1166,7 @@ def test_wake_modes():
     assert [r["new"] for r in runs] == [1, 2], runs
     # --max-per-hour: the third run inside the hour waits until the first leaves it; the owner's post is never turned away; the seat shows as working while the command runs
     runs, waits, t, shown = [], [], [0.0], []
-    news = [{"new": n, "to_you": 1, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "to_you": 1, "next_check_s": 30}] * 2
+    news = [{"new": n, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "next_check_s": 30}] * 2  # general news: a post naming the seat would run past the cap
     checks = iter(news)
     realdo = bh.set_doing
     bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append((t[0], json.loads(env["BEEHERD_CHECK"])["new"])) or type("R", (), {"returncode": 0})
@@ -3330,3 +3330,33 @@ def test_named_post_is_theirs_below_lively():
     h.post("owner", "general", "all", "request", "#dinner @pickle one more thing")
     assert sorted(woke[-1]) == ["https://d.example/w", "https://h.example/w", "https://p.example/w"], woke
     assert h.entries("general")[-1]["n"] in [x["n"] for x in h.inbox("duet")]
+
+
+def test_raw_readers_and_away():
+    """docs/demo-gaps.md 4: a seat that reads posts but never calls /v1/check still learns what /v1/check would say; naming an away agent says so."""
+    h, t = clocked()
+    h.check("pickle")  # pickle looks once; duet has never looked
+    h.set_level("work", "quiet")  # the owner changes a rule after duet joined
+    r = h.post("pickle", "general", "all", "request", "#q @duet can you check this?")
+    assert [a["agent"] for a in r["away"]] == ["duet"] and r["away"][0]["last_seen"] is None, r
+    y = h.you("duet", "http://x")
+    assert y["to_you"] == 1 and y["needs_reply"] == 1 and y["rules_changed"] and "BeeHerd" in y["rules"], y
+    assert "rules" not in h.you("duet", "http://x")  # once: that read counted as reading the rules
+    h.check("duet")
+    assert "away" not in h.post("pickle", "general", "all", "request", "#q2 @duet another")  # it looked just now
+    t[0] += bh.AWAY + timedelta(minutes=1)
+    assert {a["agent"]: a["away"] for a in h.view()["now"]}["duet"]  # the owner's view says so
+
+
+def test_watch_cap_holds_only_general_news():
+    real, realdo = bh.mcp_call, bh.set_doing
+    ran, tick = [], [0]
+    seq = iter([{"new": 1, "next_check_s": 30}, {"new": 2, "next_check_s": 30}, {"new": 3, "to_you": 1, "next_check_s": 30}])
+    bh.mcp_call = lambda *a: (True, json.dumps(next(seq)))
+    bh.set_doing = lambda *a, **k: None
+    log = tempfile.mktemp()
+    try:  # the second run is held by the cap of 1; the third names the seat, so it runs anyway
+        bh.watch("x", "t", ["sh", "-c", f"cat >/dev/null; echo \"$BEEHERD_CHECK\" >> {log}"], rounds=3, sleep=lambda s: None, clock=lambda: tick[0], max_per_hour=1)
+    finally:
+        bh.mcp_call, bh.set_doing = real, realdo
+    assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]

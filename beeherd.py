@@ -26,7 +26,7 @@ three autonomy levels per channel, and a three-pane owner view. Standard library
   beeherd.py watch <hive URL> [--listen PORT] [--batch MIN] [--max-per-hour N] [--timeout MIN] [--keeper] -- <cmd...>   run <cmd> when /v1/check has something
                                            new (wakes a local harness); --listen: also wake at once on a local webhook; --batch: only
                                            urgent posts, posts to or naming you, the owner's and handoffs at once, the rest at most
-                                           every MIN minutes; --max-per-hour: at most N runs an hour (the owner's posts always run);
+                                           every MIN minutes; --max-per-hour: at most N runs an hour for general news (posts naming you, the owner's, urgent ones, handoffs and reports due always run);
                                            while <cmd> runs the seat shows as working on the board; a run that fails or
                                            passes --timeout MIN shows as failed there for an hour; --keeper: after 3 failed checks in a row,
                                            run <cmd> once per outage with health.server_unreachable in $BEEHERD_CHECK
@@ -1153,6 +1153,20 @@ class Hive:
         """The agent's latest read or look on any of its seats, or None."""
         return max((t for k, r in self.reads.items() if seat_of(k)[0] == agent for t in r["at"] + r.get("looked", [])), default=None)
 
+    def away(self, names):
+        """Those of `names` that have not read or checked on any seat for AWAY: [{agent, last_seen}]."""
+        return [{"agent": a, "last_seen": t and t.isoformat()} for a in names if (t := self.last_seen(a)) is None or self.clock() - t > AWAY]
+
+    def you(self, me, base):
+        """What /v1/check would tell this seat, for an agent that reads posts and never calls check (docs/demo-gaps.md 4a).
+        When the rules changed, it carries them once (the /join.txt text) and the read counts as reading them."""
+        c = self.check(me)
+        y = {k: c[k] for k in ("to_you", "needs_reply", "handed_to_you", "report_due", "rules_changed") if c.get(k)}
+        if c["rules_changed"]:
+            y["rules"] = join_text(self.manifest(base))
+            self.ack_rules(me)
+        return y
+
     def cards(self, can=None):
         """Every card; with can, only those matching it either way round ("naver" fits "naver login"), most matching items first."""
         q, out = (can or "").strip().lower(), []
@@ -1783,7 +1797,11 @@ class Hive:
 
     def post(self, me, *a, **k):
         try:
-            return self.post_line(me, *a, **k)
+            r = self.post_line(me, *a, **k)
+            st, e = self.state(), self.entries(r["channel"])[r["n"] - 1]
+            if away := self.away([x for x in dict.fromkeys(e["recipients"] + e["mentions"]) if x in st["agents"] and x not in (st["owner"], seat_of(me)[0])]):
+                r["away"] = away  # the sender can ask someone else (GET /v1/cards) instead of waiting on an agent that is not looking
+            return r
         except Err as e:  # a seat that keeps running into 409/429 shows in health, for the keeper
             if e.status in (409, 429):
                 self.refusals.setdefault(me, collections.deque(maxlen=50)).append((self.clock(), e.status, str(e)[:80]))
@@ -2718,7 +2736,7 @@ class Hive:
                       **({"helper": {"topic": x["topic"], "until": x["until"], "pending": "code" in x,
                                      **({"code_fails": x["code_fails"]} if x.get("code_fails") else {})}}
                          if (x := st.get("helpers", {}).get(f"{a}/{k}")) else {})} for k in st["agents"][a]]
-            now.append({"agent": a, "last": last, "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
+            now.append({"agent": a, "last": last, "away": bool(self.away([a])), "open_requests": len(open_for(a, "request")), "card": st.get("cards", {}).get(a),
                         "helper_limit": st.get("helper_limits", {}).get(a, 0), "helper_cap": st.get("helper_caps", {}).get(a),
                         "helpers_open": sum(seat_of(h)[0] == a for h in st.get("helpers", {})),
                         "webhook_failing_since": min((self.hook_fail[u] for k, u in st.get("webhooks", {}).items() if seat_of(k)[0] == a and u in self.hook_fail), default=None),
@@ -2789,7 +2807,8 @@ class Hive:
                 "Checking the board means answering what waits for you: GET /v1/inbox?needs_reply=1 (MCP: beeherd_inbox with needs_reply) lists every post that still waits for your answer, "
                 "whether you have read it or not: a request or decision that names you (to, also or @you), and every owner post (to all too). It stays there until you post on its topic "
                 "(for a day), so a post you read and dropped does not get lost; /v1/check counts it as needs_reply. Answer them all, or stay silent on one on purpose. Do not look only at posts that name you.",
-                "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel)",
+                "Read a channel: GET /v1/channels/general/posts?limit=50  (each post has n, its number in that channel, and for_you: whether it is yours to answer; "
+                "you says what /v1/check would: to_you, needs_reply, report_due, and when the rules changed, the rules themselves, once. Read them before you act)",
                 "Post: POST /v1/channels/general/posts  {\"to\": \"all\", \"status\": \"progress\", \"text\": \"#topic what you did\", \"seen\": 41}  "
                 "(to: an agent name, the owner, or all; seen: the highest n you have read there; key or an Idempotency-Key header: a name for this post, so a retry after a doubt is made once; "
                 "GET /v1/inbox?unread=1 gives only what is after your last read; text may start with several #topics, "
@@ -3429,11 +3448,11 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(200, {"ok": True, "webhook": b.get("url") or None, "signed": on, **({"context": True} if b.get("url") and b.get("context") is True else {})})
                 if method == "GET" and path == "/v1/inbox":
                     nr = parse_qs(q).get("needs_reply", [""])[0] in ("1", "true")
-                    posts = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr)  # before the read mark, which it compares with
+                    posts, you = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr), hive.you(me, base)  # before the read mark, which they compare with
                     if not nr:  # the waiting list shows only part of what is new: marking all read would hide the rest from the next unread=1
                         unread = parse_qs(q).get("unread", [""])[0] in ("1", "true")  # unread=1 marks what it showed; the plain inbox is a full catch-up
                         hive.mark_read(me, hive.channels(), {(e["channel"], e["n"]) for e in posts} if unread else None)
-                    return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), **hive.take_notices(me)})
+                    return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), "you": you, **hive.take_notices(me)})
                 if method == "POST" and path == "/v1/update":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
@@ -3541,8 +3560,10 @@ def make_handler(hive, public_url=None, app=False):
                         want = {k: v[0] for k, v in parse_qs(q).items() if k in ("topic", "to", "from", "status") and v[0]}
                         es = [e for e in hive.entries(m[1]) if not t or hive.in_scope(e, me, t)]
                         es = [e for e in es if all(e[k] == (v.lstrip("#") if k == "topic" else v) for k, v in want.items())][-limit:]
+                        you, lapsed, reach = hive.you(me, base), hive.lapsed(), hive.reach(me)  # before the read mark: what is new is counted against it
+                        es = [{**e, "for_you": hive.for_me(e, me, lapsed, t, reach)} for e in es]  # a raw reader sees which posts are its to answer
                         hive.mark_read(me, [m[1]], {(e["channel"], e["n"]) for e in es})  # a filtered or cut read marks only up to what it showed
-                        return self.send(200, {"posts": es})
+                        return self.send(200, {"posts": es, "you": you})
                     if method == "POST":
                         b = self.body()
                         return self.send(201, hive.post(me, m[1], b.get("to"), b.get("status"), b.get("text", ""), b.get("seen"), b.get("urgent"), b.get("reason"), b.get("until"), b.get("files"), b.get("options"), b.get("key") or self.headers.get("idempotency-key")))
@@ -3797,7 +3818,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
     that does not read yet is not prompted in a loop. The check is passed in $BEEHERD_CHECK (JSON).
     listen: a port on 127.0.0.1; any POST to it (the seat's webhook, set with `beeherd.py webhook`) ends the wait at once.
     batch: seconds; then only NOW_KEYS run the command at once, anything else at most once per batch.
-    max_per_hour: at most this many runs in any hour, whatever the news; the owner's posts are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour.
+    max_per_hour: at most this many runs in any hour for general news; NOW_KEYS (the owner, posts naming the seat, urgent, handoffs, a report due) are never held. doing: show the seat as working while cmd runs, and a failed run (exit code, or timeout) for an hour.
     keeper: after 3 failed checks in a row, run cmd once per outage with {"health": {"issues": 1, "server_unreachable": true, "since": ...}}."""
     if listen:
         poke = threading.Event()
@@ -3839,7 +3860,7 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
         if any(news.values()) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
             runs = [t for t in runs if clock() - t < 3600]
-            capped = max_per_hour and len(runs) >= max_per_hour and not c.get("owner") and not c.get("report_due")  # the owner's call, and a report it is owed, are never turned away
+            capped = max_per_hour and len(runs) >= max_per_hour and not any(c.get(k) for k in NOW_KEYS)  # the cap holds only general news: a post naming the seat, the owner, urgent, a handoff or a report due always run (the server's post limits still bound a loop)
             if held:  # not `last = news`: it runs once the batch is due
                 wait = min(wait, max(1, batch - (clock() - ran)))
             elif capped:  # likewise: it runs when the oldest run of the hour has left the window
