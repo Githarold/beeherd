@@ -293,6 +293,14 @@ def test_topic_level_beats_channel():
     raises(400, h.set_topic_level, "t", "wild"); raises(400, h.set_topic_level, "two words", "quiet")
 
 
+def test_owner_answer_clears_topic_waiting():
+    h, _ = fresh(); agent(h, "duet")
+    h.post_line("duet", "general", "owner", "needs-decision", "#n when?", options=["now", "later"])
+    assert h.topics("owner")["topics"][0]["waiting"] == 1
+    h.answer("general", 1, 1)
+    assert h.topics("owner")["topics"][0]["waiting"] == 0  # the owner's own answer counts for the owner
+
+
 def test_view():
     h, _ = fresh(); agent(h, "duet")
     h.post("duet", "work", "owner", "needs-decision", "#deploy ship it?")
