@@ -2370,7 +2370,7 @@ class Hive:
         """Sets needs_reply on each post of `es` (posts for this seat): a request or decision (or an owner post) that names you, or an owner post
         to everyone, and that you have not posted on its topic after. It does not depend on read marks, so a post read and dropped still waits."""
         name, after = seat_of(me)[0], later
-        posts = [x for c in self.channels() for x in self.entries(c) if not x["owner"]]  # agents' posts: the only possible answers
+        posts = [x for c in self.channels() for x in self.entries(c) if not x["owner"] or x["from"] == name]  # agents' posts answer an agent; the owner's own answer theirs
         for e in es:
             named = e["to"] == name or name in e["mentions"]
             asked = (named or e["owner"] and e["to"] == "all") and (e["owner"] or e["status"] in ("request", "needs-decision"))
