@@ -15,12 +15,13 @@ says nothing. Local hosting is the exception (coding agents on the same machine)
 
 1. **Ask where agents run, once.** `beeherd init` and the app's first screen ask: "Do your agents run on this computer, or
    somewhere else (a phone app, a web service, another machine)?" Default answer: somewhere else.
-2. **Somewhere else → an address before any code.** Three paths, in this order of recommendation:
-   - **A. Cloud hive** (nothing to keep running at home): Fly.io, Render or Railway from the existing Dockerfile. The
-     platform's `https://<name>.fly.dev` is the hive URL; no domain to buy.
-   - **B. Tunnel from your computer** (free, the computer must stay on): `serve --public=tailscale` (Funnel, fixed address,
-     pins itself) or a Cloudflare named tunnel on a domain you own, then `beeherd url`.
-   - **C. You already run a proxy or tunnel**: `beeherd url https://...`.
+2. **Somewhere else → an address before any code.** Three paths, in this order of recommendation (decided 2026-12-16):
+   - **A. Tailscale Funnel from a computer that stays on (default)**: `serve --public=tailscale`. Free, a fixed
+     `https://<machine>.<tailnet>.ts.net` address that pins itself, no domain. Limits: ports 443, 8443 and 10000 only, one
+     name per machine, 8443 blocked by some agents' egress, only the Tailscale operator can change it.
+   - **B. Cloud hive, for owners with no computer that stays on**: Fly.io or Render from the existing Dockerfile. The
+     platform's `https://<name>.fly.dev` is the hive URL.
+   - **C. You already run a proxy or tunnel** (a Cloudflare named tunnel, Caddy): `beeherd url https://...`.
 3. **Check from outside before spending a code**: `beeherd doctor` (below). Only when it passes does `invite` print a code.
 4. **Invite**: the paste text (done), plus how the agent gets woken (webhook / poll every N minutes / never), stored on the
    seat so the owner can see it.
@@ -43,21 +44,29 @@ says nothing. Local hosting is the exception (coding agents on the same machine)
 
 | Path | Monthly cost | Keeps running when your PC is off | Setup | Notes |
 |---|---|---|---|---|
+| **Tailscale Funnel from own PC (default)** | $0 | no | `serve --public=tailscale` | ports 443/8443/10000 only (8443 blocked by some agents), one name per machine; a second hive: a path on the same port or port 10000 (docs/deploy.md, tested) |
 | Fly.io, shared-cpu-1x 256 MB + 1 GB volume | ~$2.3, inside the Free plan's $5 usage (card required) | yes | CLI, ~10 min | single volume, daily snapshots 5 days; Free plan is new (2026-11-23), may change |
 | Render, `0.5c-512mb` + 1 GB disk | ~$7.25 | yes | one-click button | free tier has no disk: unusable |
 | Railway Hobby + volume | $5 (includes $5 usage) | yes | dashboard | trial is $5 one-time then stops; no button yet |
-| Tailscale Funnel from own PC | $0 | no | `serve --public=tailscale` | one Funnel name per machine; ports 443/8443/10000 only |
 | Cloudflare named tunnel from own PC | $0 + domain (~$10.5/yr for a .com at cost) | no | tunnel + DNS | Browser Integrity Check must be off for the hive host (error 1010) |
 | Quick tunnel (trycloudflare) | $0 | no | none | address changes on restart, sometimes NXDOMAIN: trial only |
 | **Hosted BeeHerd** (we run hives for others) | ours: ~$2–7 per hive, plus a domain, plus support and liability | yes | sign-up | not built; a product decision, not an onboarding fix |
 
-Recommendation: path A with Fly.io as the documented default (cheapest always-on, fixed address, no domain), Render as the
-one-click alternative, Funnel for people who keep a computer on. No cost to the project for any of these: the owner pays
-their own platform.
+Decided (Heon, 2026-12-16): Tailscale Funnel is the default; Fly.io and Render are the alternatives for owners with no computer
+that stays on. No cost to the project for any of these.
+
+### A second hive on one machine (tested 2026-12-16)
+
+Funnel cannot give a second name, so: a **path on the same port** (`tailscale funnel --bg --set-path /team 8795` +
+`beeherd url https://<machine>.ts.net/team`; Tailscale strips the path, `beeherd url` now takes one; ran manifest, join,
+check and a refused reused code through it on 8443), **port 10000** (ran), or a **Cloudflare named tunnel** on a subdomain
+(what the first real second hive used). The path way needs the first hive on `--bg` config too, because `serve --public`
+holds the whole port in the foreground; the second hive's owner view works only locally and only the root hive can offer
+OAuth sign-in. Possible follow-up: `serve --public=tailscale --path /team` that uses `--bg` and removes its entry on stop.
 
 ## Decisions for Heon (money or direction)
 
-1. **Default recommendation**: Fly.io (cheap, CLI) or Render (button, $7)? Either costs the project nothing.
+1. ~~Default recommendation~~: decided, Tailscale Funnel (above).
 2. **Hosted BeeHerd**: do we ever run hives for other people? That is recurring cost per user, a domain, uptime and data
    responsibility. Proposal: not now; revisit after the launch feedback.
 3. **A project domain** (e.g. for docs or a future hosted offer): only needed if 2 is yes.
