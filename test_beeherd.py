@@ -71,7 +71,8 @@ def test_join_reasons_and_public_url():
     assert [f["reason"] for f in h.invites()["join_failures"]] == ["used", "unknown", "missing", "malformed", "expired", "expired"]
     assert h.invites()["open"] == [] and "bh-invite" not in json.dumps(h.invites())
     raises(400, h.set_public_url, "http://x.example")
-    raises(400, h.set_public_url, "https://x.example/sub")
+    raises(400, h.set_public_url, "https://x.example/a b")
+    assert h.set_public_url("https://x.example:10000/team/") == "https://x.example:10000/team"  # a second hive behind a path-stripping proxy
     assert h.set_public_url("https://hive.example/") == "https://hive.example" and h.invites()["public_url"] == "https://hive.example"
     h.set_public_url(None)
     assert "public_url" not in h.state()

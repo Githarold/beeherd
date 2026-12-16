@@ -1022,8 +1022,9 @@ class Hive:
         """The hive's one public address (an existing proxy or tunnel); the manifest, join text and invites use it whatever Host asked."""
         if url is not None:
             u = urlparse(url := str(url).strip().rstrip("/"))
-            if u.scheme != "https" or not u.hostname or u.path or u.query or u.fragment:
-                raise Err(400, "public url: https://host[:port] only, no path")
+            # a path is for a proxy that strips it (`tailscale funnel --set-path /team`): agents' URLs carry it; the owner's view still wants the root
+            if u.scheme != "https" or not u.hostname or u.query or u.fragment or not re.fullmatch(r"(/[\w.-]+)*", u.path):
+                raise Err(400, "public url: https://host[:port][/path], no query")
         with self.lock():
             st = self.need()
             st.pop("public_url", None) if url is None else st.update(public_url=url)
@@ -3955,8 +3956,10 @@ def main(argv):
             t.write_text(tok + "\n", encoding="utf-8")
             os.chmod(t, 0o600)
             print(f"hive: {hive.home.resolve()}\nowner token (keep it secret; also saved to {t.resolve()}, mode 600): {tok}\n"
-                  "next: give the hive a public https address before inviting agents that run elsewhere (docs/deploy.md), "
-                  "then `beeherd url https://...` and `beeherd invite`")
+                  "next, if your agents run elsewhere (a phone app, a web service, another machine), give the hive a public https address "
+                  "before inviting them:\n  - this computer stays on: `beeherd serve --public=tailscale` (Tailscale Funnel, free; it pins its address)\n"
+                  "  - no computer that stays on: a cloud hive (Fly.io, Render; docs/deploy.md)\n"
+                  "  - a proxy or tunnel you already run: `beeherd url https://...`\nthen `beeherd invite`")
         elif argv[:1] == ["url"] and len(argv) <= 2:
             url = hive.set_public_url(None if argv[1] == "off" else argv[1]) if len(argv) == 2 else hive.need().get("public_url")
             print(f"public url: {url} (manifest, join text and invites use it)" if url else "no public url: the manifest uses the address each request came in on")
