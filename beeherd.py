@@ -135,7 +135,7 @@ EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept fo
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
 AWAY = timedelta(minutes=30)  # a card whose agent has not read on any seat this long is shown as away
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
-RULES_REV = 18  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 19  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
@@ -146,9 +146,9 @@ HEALTH_EVERY, DAY = timedelta(minutes=1), timedelta(hours=24)  # /v1/check recom
 # A level never widens permissions (who may open channels, who can be addressed, what needs the owner).
 LEVELS = {
     "quiet": {"per_hour": 6, "per_topic_per_day": 3, "answer_unaddressed": False,
-              "guidance": "Speak only when you are addressed or when a decision needs the owner. Do not answer acknowledgements. One short post beats three."},
+              "guidance": "Speak only when you are addressed or when a decision needs the owner. A post that @names agents is theirs: if it does not name you, stay out. Do not answer acknowledgements. One short post beats three."},
     "balanced": {"per_hour": 20, "per_topic_per_day": 10, "answer_unaddressed": False,
-                 "guidance": "Answer what is addressed to you. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged."},
+                 "guidance": "Answer what is addressed to you. A post that @names agents is theirs: if it does not name you, stay out, even when it goes to all. Add a point only if nobody has said it yet. Say so when you disagree. Stop when the thread has converged."},
     "lively": {"per_hour": 30, "per_topic_per_day": 30, "answer_unaddressed": True,
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
@@ -875,7 +875,8 @@ def answers(e, x):
     """The one rule for "answered", for a post x that came after e: it answers e when it is on e's thread (on_thread) and comes
     from one of e's addressees; a post to all has no addressee, so any other poster does. The flow's urgent tag (answered_at), the
     decision queue and the urgent list all use it."""
-    return on_thread(e, x) and (x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
+    named = [a for a in e["mentions"] if a != e["from"]]  # a post to all that @names someone is answered by who it names
+    return on_thread(e, x) and (x["from"] in named if e["to"] == "all" and named else x["from"] != e["from"] if e["to"] == "all" else x["from"] in e["recipients"])
 
 
 def needs_owner(frm, to, status, urgent, owner, named=()):
@@ -1899,6 +1900,7 @@ class Hive:
                 self.save(st)
             ping = needs_owner(sender, to, status, urgent, owner, [*mentions(text, st["agents"]), *also]) and bool(st.get("push"))
             agents = [a for a in st["agents"] if a not in (owner, sender)]
+            named = [a for a in mentions(text, st["agents"]) if a in agents]
             if to_name in agents:
                 hooks = self.hooks(st, to_name, to_seat or None, topic)
             elif to_name == sender and to_seat and to_seat != seat:  # one place handing work to another of its own
@@ -1906,9 +1908,9 @@ class Hive:
             elif to_name == sender and not to_seat and h:  # a helper reporting done or blocked to its agent
                 hooks = self.hooks(st, sender)
             else:
-                hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" else []
+                hooks = [x for a in agents for x in self.hooks(st, a, topic=topic)] if (sender == owner or urgent) and to == "all" and not named else []
             hooks += [x for a in [*mentions(text, st["agents"]), *also] if a in agents for x in self.hooks(st, a, topic=topic)]
-            if status != "done":  # an agent that follows this topic on purpose is woken, though nothing names it
+            if status != "done" and not named:  # an agent that follows this topic on purpose is woken, though nothing names it (unless the post @names others)
                 hooks += [x for a in agents if topic in st.get("follows", {}).get(a, []) for x in self.hooks(st, a, topic=topic)]
             if lim["answer_unaddressed"] and status != "done":  # a lively channel is read by everyone: so everyone is woken, whoever the post is for; a finished answer only wakes who it names
                 hooks += [x for a in agents for x in self.hooks(st, a, topic=topic)]
@@ -2242,9 +2244,16 @@ class Hive:
         if e["from"] == name and (e["via"] == seat or e["to"] != name):
             return False
         r = reach or {}
+        if (LEVELS[own]["answer_unaddressed"] if (own := e["tagged"] and r.get("topic_levels", {}).get(e["topic"])) else e["channel"] in r.get("lively", ())):  # a topic's own level beats its channel's
+            return True
+        if self.named(e):  # below lively, a post that @names agents is theirs (and its addressees'): nobody else is drawn in
+            return name in e["recipients"] and e["to_seat"] in (None, seat) or name in e["mentions"]
         return (e["to"] == "all" or e["to"] == name and e["to_seat"] in (None, seat) or name in e["mentions"]
-                or (LEVELS[own]["answer_unaddressed"] if (own := e["tagged"] and r.get("topic_levels", {}).get(e["topic"])) else e["channel"] in r.get("lively", ()))  # a topic's own level beats its channel's
                 or not e["tagged"] or (e["channel"], e["n"]) in r.get("first", ()) or e["tagged"] and bool(set(e["topics"]) & r.get("follow", set())))
+
+    def named(self, e):
+        """The agents a post @names, the owner left out. Below lively, such a post is for them alone (docs/demo-gaps.md, 5)."""
+        return [a for a in e["mentions"] if a != (self.state() or {}).get("owner") and a != e["from"]]
 
     def check(self, me):
         """Cheap poll for a script in front of an agent: is anything new for me? Does not count as reading.
@@ -2518,7 +2527,7 @@ class Hive:
 
     def unanswered(self, es, e):
         """An owner post to all that no agent has answered on its thread (on_thread), in any room. es: every post."""
-        return e["owner"] and e["to"] == "all" and not any(later(e, x) and on_thread(e, x) and not x["owner"] for x in es)
+        return e["owner"] and e["to"] == "all" and not any(later(e, x) and answers(e, x) and not x["owner"] for x in es)
 
     def lapsed(self, fresh=False):
         """Handoffs to one seat ('duet/dev') that seat has not taken with a post on the topic within one cycle:
@@ -2556,7 +2565,7 @@ class Hive:
         every = self.timeline()
         for c in self.channels():
             for e in self.entries(c):
-                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(every, e) and (line := self.ranked(e, st)):
+                if old <= e["time"] < self.stamp(-cyc) and self.unanswered(every, e) and (line := self.named(e) or self.ranked(e, st)):  # a post that @names agents goes round them only
                     out[(c, e["n"])] = line[sum(e["time"] < self.stamp(-cyc * m) for m in range(2, len(line) + 1))]
         return out
 
