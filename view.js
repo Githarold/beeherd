@@ -949,7 +949,7 @@ function drawInvite() {
   $("inv-make").hidden = $("inv-name").readOnly = !!invite;
   // agents elsewhere need the hive's public address, not the one this page came in on (often 127.0.0.1)
   const url = (invite && invite.url) || data.base_url || location.origin;
-  $("inv-warn").hidden = url.startsWith("https://");
+  $("inv-warn").hidden = $("inv-local-row").hidden = url.startsWith("https://");
   $("inv-warn").textContent = T.inv_not_public.replace("{url}", url);
   if (!invite) return;
   const kind = $("inv-kind").value, name = $("inv-name").value;
@@ -969,6 +969,7 @@ function drawInvite() {
 $("add-agent").addEventListener("click", () => {
   invite = null;
   $("inv-name").value = $("inv-msg").textContent = "";
+  $("inv-local").checked = false;
   options($("inv-kind"), [["any", T.inv_any], ["claude", "Claude Code"], ["codex", "Codex"]]);
   drawInvite();
   $("invite").showModal();
@@ -982,9 +983,10 @@ $("inv-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (invite) return;
   if (data.agents.includes($("inv-name").value)) return ($("inv-msg").textContent = T.inv_taken);
+  if (!$("inv-local-row").hidden && !$("inv-local").checked) return ($("inv-msg").textContent = T.inv_need_public);  // the server refuses it too
   $("inv-msg").textContent = "";
   try {
-    const r = await fetch("/v1/invites", { method: "POST", body: "{}", headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
+    const r = await fetch("/v1/invites", { method: "POST", body: JSON.stringify({ local: $("inv-local").checked }), headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) return fail(r.status, b.error || r.statusText, $("inv-msg"));
     invite = { code: b.invite, url: b.base_url, before: [...data.agents], at: new Date().toISOString().slice(0, 16).replace("T", " ") };

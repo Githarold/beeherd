@@ -36,6 +36,12 @@ class Bootstrap(unittest.TestCase):
         run(self.home, BEEHERD_OWNER_TOKEN="N" * 40)
         self.assertEqual((self.who("N" * 40), self.who(TOKEN)), ("alice", None))
 
+    def test_platform_address_is_pinned(self):
+        run(self.home, BEEHERD_OWNER="alice", FLY_APP_NAME="myhive")
+        self.assertEqual(beeherd.Hive(self.home).state()["public_url"], "https://myhive.fly.dev")
+        run(self.home, RENDER_EXTERNAL_URL="https://x.onrender.com", BEEHERD_PUBLIC_URL="https://hive.example")
+        self.assertEqual(beeherd.Hive(self.home).state()["public_url"], "https://hive.example")  # an explicit one wins
+
     def test_refusals(self):
         with self.assertRaises(SystemExit):
             run(self.home, BEEHERD_OWNER="alice", BEEHERD_OWNER_TOKEN="short")

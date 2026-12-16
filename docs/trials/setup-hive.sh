@@ -17,7 +17,7 @@ python3 "$R/beeherd.py" channel ops >/dev/null
 python3 "$R/beeherd.py" level ops quiet >/dev/null
 python3 "$R/beeherd.py" level general balanced >/dev/null 2>&1 || true
 join() { # name -> token file
-  code=$(python3 "$R/beeherd.py" invite --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["code"])')
+  code=$(python3 "$R/beeherd.py" invite --json --local | python3 -c 'import json,sys;print(json.load(sys.stdin)["code"])')
   printf '{"invite":"%s","name":"%s"}' "$code" "$1" > "$T/join-$1.json"
   curl -s -d @"$T/join-$1.json" "http://127.0.0.1:$PORT/v1/join" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' > "$T/$1.token"
   rm -f "$T/join-$1.json"

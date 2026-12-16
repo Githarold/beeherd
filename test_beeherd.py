@@ -2130,12 +2130,14 @@ def test_invite_over_api():
     """The owner's view makes the invite the CLI makes; nobody else can; the code joins once."""
     h, owner = fresh(); duet = agent(h, "duet")
     call = http_api(h)
-    s, b = call("POST", "/v1/invites", {}, owner)
+    assert call("POST", "/v1/invites", {}, owner)[0] == 400  # http://127.0.0.1 and no public url: agents elsewhere could not use it
+    s, b = call("POST", "/v1/invites", {"local": True}, owner)
     assert s == 201 and b["invite"].startswith("bh-invite-") and b["seat_of"] is None
     assert call("POST", "/v1/join", {"invite": b["invite"], "name": "muse"})[0] == 201
     assert call("POST", "/v1/join", {"invite": b["invite"], "name": "other"})[0] != 201  # one use
+    h.set_public_url("https://hive.example")  # with one, no local needed, and the reply carries it
     s, b = call("POST", "/v1/invites", {"seat_of": "duet", "label": "dev"}, owner)
-    assert s == 201 and (b["seat_of"], b["label"]) == ("duet", "dev")
+    assert s == 201 and (b["seat_of"], b["label"]) == ("duet", "dev") and b["base_url"] == "https://hive.example"
     assert call("POST", "/v1/join", {"invite": b["invite"], "name": "muse"})[0] == 400  # a seat invite is for that agent only
     assert call("POST", "/v1/invites", {"seat_of": "ghost", "label": "dev"}, owner)[0] == 400
     assert call("POST", "/v1/invites", {}, duet)[0] == 403 and call("POST", "/v1/invites", {})[0] == 401
@@ -2163,13 +2165,20 @@ def test_invite_json():
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         bh.main(["init", "alice"]); out.truncate(0); out.seek(0)
-        bh.main(["invite", "--json"])
+        try:
+            bh.main(["invite", "--json"])
+            assert False, "no public url: refused"
+        except SystemExit as e:
+            assert "--local" in str(e)
+        bh.main(["invite", "--json", "--local"])
     j = json.loads(out.getvalue())
     assert j["code"].startswith("bh-invite-") and j["valid_hours"] == 24 and j["seat_of"] is None
     out = io.StringIO()
+    bh.main(["url", "https://hive.example"])
     with contextlib.redirect_stdout(out):
         bh.main(["invite"])
     assert out.getvalue().startswith("invite code (valid 24 h, one use): bh-invite-")  # the prose form is unchanged
+    assert '"invite": "bh-invite-' in out.getvalue() and "https://hive.example/v1/join" in out.getvalue()  # and the text to paste
 
 
 def test_exempt_topics():

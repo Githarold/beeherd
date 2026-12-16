@@ -373,6 +373,7 @@ dialog .row { justify-content: flex-end; padding-top: 20px; }
 #inv-done[hidden] { display: none; }
 #inv-text { margin: 0; padding: 10px 12px; max-height: 40dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--hover); border-radius: 8px; }
 #inv-state.ok { color: var(--accent); font-weight: 600; }
+#inv-local-row:not([hidden]) { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 #inv-warn, #inv-state.bad { background: var(--bad-tint); color: var(--bad); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 #inv-form .row { padding-top: 4px; }
 
