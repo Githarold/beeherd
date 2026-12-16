@@ -293,6 +293,29 @@ def test_topic_level_beats_channel():
     raises(400, h.set_topic_level, "t", "wild"); raises(400, h.set_topic_level, "two words", "quiet")
 
 
+def test_work_state():
+    h, _ = fresh(); agent(h, "duet"); agent(h, "muse")
+    assert h.work_of("job") is None
+    for st in ("request", "doing", "testing", "failed", "fixing", "testing"):
+        w = h.set_work("duet", "#job", st, "flaky test" if st == "failed" else None)
+    assert w["state"] == "testing" and w["rounds"] == 1 and len(w["history"]) == 6
+    assert w["history"][3] == {"state": "failed", "by": "duet", "time": h.stamp(), "note": "flaky test"}
+    raises(400, h.set_work, "duet", "job", "broken"); raises(400, h.set_work, "duet", "two words", "done")
+    raises(400, h.set_work, "duet", "job", "done", "x" * 201)
+    for _ in range(60):
+        h.set_work("muse", "job", "failed")
+    assert len(h.work_of("job")["history"]) == 50 and h.work_of("job")["rounds"] == 50  # the last 50 only
+    h.post("duet", "general", "all", "progress", "#job2 starting")
+    r = h.post("duet", "general", "all", "done", "#job2 all green", state="done")
+    assert r["work"]["state"] == "done" and r["work"]["history"][-1]["ref"] == {"channel": "general", "n": r["n"]}
+    n = len(h.entries("general"))
+    raises(400, lambda: h.post("duet", "general", "all", "done", "no topic", state="done"))  # refused before posting
+    raises(400, lambda: h.post("duet", "general", "all", "done", "#job2 x", state="nope"))
+    assert len(h.entries("general")) == n
+    assert {x["topic"]: x.get("work", {}).get("state") for x in h.topics("owner")["topics"]} == {"job2": "done"}
+    assert set(h.view()["work"]) == {"job", "job2"} and bh.mcp_route("beeherd_state", {"topic": "#job", "state": "done"})[1] == "/v1/topics/job/state"
+
+
 def test_owner_answer_clears_topic_waiting():
     h, _ = fresh(); agent(h, "duet")
     h.post_line("duet", "general", "owner", "needs-decision", "#n when?", options=["now", "later"])
@@ -933,7 +956,7 @@ def test_mcp_adapter():
         names = {t["name"] for t in bh.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, base, tok)["result"]["tools"]}
         assert names == {"beeherd_check", "beeherd_inbox", "beeherd_read", "beeherd_post", "beeherd_card", "beeherd_rules",
                          "beeherd_open_helper", "beeherd_close_helper", "beeherd_typing", "beeherd_memory",
-                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health", "beeherd_who"}
+                         "beeherd_upload", "beeherd_file", "beeherd_doing", "beeherd_topics", "beeherd_follow", "beeherd_health", "beeherd_who", "beeherd_state"}
         h.post("owner", "general", "all", "request", "hello agents")
         assert json.loads(call("beeherd_check")["content"][0]["text"])["new"] == 1
         assert json.loads(call("beeherd_inbox")["content"][0]["text"])["posts"][0]["owner"] is True
@@ -1039,7 +1062,7 @@ def test_remote_mcp():
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta}, headers={**mod, "Mcp-Method": "server/discover"})
         assert s == 200 and b["result"]["supportedVersions"][-1] == "2026-07-28" and b["result"]["resultType"] == "complete"
         s, _, b = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": meta}, headers=mod)
-        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 17
+        assert s == 200 and b["result"]["resultType"] == "complete" and b["result"]["cacheScope"] == "private" and len(b["result"]["tools"]) == 18
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_check", "arguments": {}, **meta}}
         s, _, b = rpc(call, headers={**mod, "Mcp-Method": "tools/call", "Mcp-Name": "beeherd_check"})
         assert s == 200 and b["result"]["resultType"] == "complete" and not b["result"]["isError"]

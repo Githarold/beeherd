@@ -135,6 +135,14 @@ h2 .end { margin-left: auto; }
 /* one topic open: what it is, how many posts, the board's note, and the way back */
 #topic-bar { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 max(28px, calc((100% - 1120px) / 2)) 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
 #topic-count { color: var(--mute); }
+#topic-work { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin: 4px 0 0; padding: 0; list-style: none; font-size: 11px; line-height: 18px; }
+#topic-work .ws { position: relative; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--mute); white-space: nowrap; }
+#topic-work .ws + .ws { margin-left: 16px; }
+#topic-work .ws + .ws::before { content: "→"; position: absolute; left: -13px; color: var(--faint); font-weight: 400; }
+#topic-work .failed { background: var(--bad-tint); color: var(--bad); }
+#topic-work .now { background: var(--tint); color: var(--on-tint); font-weight: 600; box-shadow: inset 0 0 0 1px currentColor; }
+#topic-work .failed.now { background: var(--bad-tint); color: var(--bad); }
+#topic-work .round { margin-left: 8px; color: var(--mute); }
 #topic-note { flex-basis: 100%; max-height: min(32dvh, 240px); overflow-y: auto; scrollbar-width: thin; padding: 6px 6px 4px 0; border-top: 1px solid var(--line); margin-top: 6px; color: var(--mute); overflow-wrap: anywhere; }
 #topic-note small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--faint); }
 #topic-note p { margin: 2px 0 0; }

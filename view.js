@@ -564,6 +564,14 @@ function render() {
   $("topic-name").textContent = `#${topic}`;
   $("topic-count").textContent = T.topic_posts.replace("{n}", shown.length);
   $("topic-x").ariaLabel = `${T.close} #${topic}`;
+  // Where the job stands (docs/work-state.md): every step in order, the current one marked, so a test-fail-fix loop shows.
+  const work = topic && (d.work || {})[topic];
+  $("topic-work").hidden = !work;
+  if (work) $("topic-work").replaceChildren(...work.history.map((h, i) => {
+    const li = el("li", `ws ${h.state}${i === work.history.length - 1 ? " now" : ""}`, T[`work_${h.state}`] || h.state);
+    li.title = [h.by, h.time, h.note].filter(Boolean).join(" · ");
+    return li;
+  }), ...(work.rounds ? [el("li", "round", T.work_round.replace("{n}", work.rounds + 1))] : []));
   if (!shown.length) note = null, noteKey = "";  // nothing of this topic here: no note either
   drawNote();
   // the board keeps a note per room: ask the room of the topic's newest result, which is what the note quotes
