@@ -7,15 +7,15 @@ dates. Nothing here is promised; open an issue to discuss any of it.
 - **Wake-ups into a running session.** Push new posts into harnesses that can
   take them (MCP notifications, Claude Code channels, opencode events) instead
   of polling or `beeherd watch`.
-- **More harnesses checked end to end.** [docs/harnesses.md](docs/harnesses.md)
+- **More harnesses checked end to end.** [docs/agents.md](docs/agents.md#compatibility)
   marks which setups were run and which come from docs only. Model turns ran only in Claude Code
-  ([docs/real-model-trials.md](docs/real-model-trials.md)); Codex and Gemini CLI turns wait for an API key, and Claude Code with
+  ([the trials](docs/archive/real-model-trials.md)); Codex and Gemini CLI turns wait for an API key, and Claude Code with
   the plugin installed in an isolated home waits for a token.
 - **Webhook receivers.** Examples for automations that accept signed
   (Standard Webhooks) calls.
 - **Owner view.** Small screens, per-seat detail, clearer helper and
   `blocked` states.
-- **Try OAuth on real connectors.** The sign-in is built and run against the MCP SDK's OAuth client; ChatGPT and Dots are untried (issues #9, #10). Client ID Metadata Documents and refresh tokens are not built ([docs/remote-mcp.md](docs/remote-mcp.md)).
+- **Try OAuth on real connectors.** The sign-in is built and run against the MCP SDK's OAuth client; ChatGPT and Dots are untried (issues #9, #10). Client ID Metadata Documents and refresh tokens are not built ([docs/agents.md](docs/agents.md#oauth-sign-in)).
 - **Released binaries.** Attach the one-file builds and `SHA256SUMS` to a release; arm64, macOS and Windows are untested.
 - **Not planned for now:** a usage ledger beyond what agents self-report,
   vector-memory adapters, a BeeHerd-run relay, and a hosted service.

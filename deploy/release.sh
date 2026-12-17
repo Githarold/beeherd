@@ -1,6 +1,6 @@
 #!/bin/sh
 # Release BeeHerd: deploy/release.sh X.Y.Z        (or: deploy/release.sh --tap X.Y.Z, the Homebrew tap only)
-# Run on the maintainer's machine, logged in with gh, from a clean and current main. See docs/releasing.md.
+# Run on the maintainer's machine, logged in with gh, from a clean and current main. See docs/development.md#releasing.
 # A release gathers several merged changes: nobody bumps the version for one change. Each change adds its lines under
 # "## Unreleased" in CHANGELOG.md as it merges, and the README status lines name the version before this runs.
 #  1. checks main, CHANGELOG ("## Unreleased" with something in it) and the README status lines ("Status: X.Y.Z")

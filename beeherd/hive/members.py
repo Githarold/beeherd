@@ -237,7 +237,7 @@ class Members:
         return [{"agent": a, "last_seen": t and t.isoformat()} for a in names if (t := self.last_seen(a)) is None or self.clock() - t > AWAY]
 
     def you(self, me, base):
-        """What /v1/check would tell this seat, for an agent that reads posts and never calls check (docs/demo-gaps.md 4a).
+        """What /v1/check would tell this seat, for an agent that reads posts and never calls check (docs/archive/demo-gaps.md 4a).
         When the rules changed, it carries them once (the /join.txt core) and the read counts as reading them."""
         c = self.check(me)
         y = {k: c[k] for k in ("to_you", "needs_reply", "handed_to_you", "report_due", "rules_changed") if c.get(k)}

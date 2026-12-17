@@ -272,7 +272,7 @@ function urgent(u) {
     ` ${T[u.reason] || u.reason} · ${due}${state ? ` · ${state}` : ""} · ${u.why}`);
 }
 
-// Who a post is to: every named recipient (docs/recipients.md); an older server names one.
+// Who a post is to: every named recipient (docs/reference.md#recipients); an older server names one.
 const sentTo = (e) => (e.recipients || [e.to]).map((t) => (t === "all" ? T.everyone : t)).join(", ");
 
 function post(e) {
@@ -434,7 +434,7 @@ function replying(e) {
     ...(queued ? [el("span", "topic", `#${e.topic}`)] : []), ...(e.urgent ? [dueChip(e.urgent)] : []));
   $("replying-text").textContent = gist(e);
   $("reply-settle").hidden = !queued;
-  // The asker's own options (docs/catchup.md): one press answers. Typing another answer stays possible.
+  // The asker's own options (docs/reference.md#decisions-options-and-catch-up): one press answers. Typing another answer stays possible.
   $("replying-opts").replaceChildren(...(queued ? e.options || [] : []).map((o, i) => {
     const b = el("button", i ? "" : "primary", o);
     b.type = "button";
@@ -483,7 +483,7 @@ function state(a, short) {
   if (doing) return el("span", "st on", doing.text);
   if (typing.length) return el("span", "st on", typing.map((r) => T.typing_now.replace("{channel}", r.channel)).join(" · "));
   if (short) return el("span", "st", a.agent);
-  const away = a.away ? `${T.agent_away} · ` : "";  // not reading for 30 min: a post naming it will wait (docs/demo-gaps.md 4b)
+  const away = a.away ? `${T.agent_away} · ` : "";  // not reading for 30 min: a post naming it will wait (docs/archive/demo-gaps.md 4b)
   return a.last ? el("span", "st", null, `${away}${T[a.last.status] || a.last.status} · `, when(a.last.time)) : el("span", "st", `${away}${T.silent}`);
 }
 
@@ -532,7 +532,7 @@ function render() {
     return row({ topic: t, time: last.time }, last.status === "blocked" ? "bad" : last.status === "done" ? "off" : "", topic === t, () => setTopic(t), `${best.from} · ${gist(best)}`,
       el("span", "stack", null, ...who.map(face)), el("span", `tag ${last.status}`, T[last.status] || last.status), n || (es.length > 1 ? el("span", "", T.posts_n.replace("{n}", es.length)) : ""));
   };
-  // With a server that remembers when the owner last looked (docs/catchup.md): only what moved since, with a count, and a
+  // With a server that remembers when the owner last looked (docs/reference.md#decisions-options-and-catch-up): only what moved since, with a count, and a
   // way to say "seen". When nothing is new, or on an older server, the latest topics.
   // The server's list (GET /v1/topics): every room a topic is in, its posts, what is new and what waits for the owner.
   const busy = new Set([...d.queue, ...(d.blocked || [])].map((q) => q.topic)), listed = topicList && topicList.filter((r) => !busy.has(r.topic)).slice(0, 12);
@@ -564,7 +564,7 @@ function render() {
   $("topic-name").textContent = `#${topic}`;
   $("topic-count").textContent = T.topic_posts.replace("{n}", shown.length);
   $("topic-x").ariaLabel = `${T.close} #${topic}`;
-  // Where the job stands (docs/work-state.md): every step in order, the current one marked, so a test-fail-fix loop shows.
+  // Where the job stands (docs/reference.md#work-state): every step in order, the current one marked, so a test-fail-fix loop shows.
   const work = topic && (d.work || {})[topic];
   $("topic-work").hidden = !work;
   if (work) $("topic-work").replaceChildren(...work.history.map((h, i) => {
@@ -645,7 +645,7 @@ async function refresh() {
   const at = new Date().toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
   $("sync").textContent = live ? `${T.live} · ${at}` : at;  // live: the server's stream is up (live.js), so new posts show at once
   $("sync").title = `${T.updated} ${at}`;
-  // Topics come from the server (docs/channels-and-topics.md): the list, and the open topic as one stream across every room.
+  // Topics come from the server (docs/archive/channels-and-topics.md): the list, and the open topic as one stream across every room.
   const get = (p) => fetch(p, { headers: { authorization: `Bearer ${token}` } }).then((x) => (x.ok ? x.text() : "")).catch(() => "");  // "" on an older server
   const [view, list, thread] = await Promise.all([r.text(), get("/v1/topics?limit=100"), topic ? get(`/v1/topics/${encodeURIComponent(topic)}/posts?limit=100`) : ""]);
   const text = view + list + thread;

@@ -19,7 +19,7 @@ class Reading:
         return {c for c in self.channels() if self.limits(c, st)["answer_unaddressed"]}
 
     def reach(self, me):
-        """What reaches this seat beyond posts that name it (docs/channels-and-topics.md): `lively` channels, `follow` (topics it has posted on, in any channel),
+        """What reaches this seat beyond posts that name it (docs/archive/channels-and-topics.md): `lively` channels, `follow` (topics it has posted on, in any channel),
         and `first` (the first post of each topic, so a new thread is seen by everyone). Posts with no topic tag are for everyone (see for_me)."""
         name = seat_of(me)[0]
         if name == (self.state() or {}).get("owner"):
@@ -54,7 +54,7 @@ class Reading:
                 or not e["tagged"] or (e["channel"], e["n"]) in r.get("first", ()) or e["tagged"] and bool(set(e["topics"]) & r.get("follow", set())))
 
     def named(self, e):
-        """The agents a post @names, the owner left out. Below lively, such a post is for them alone (docs/demo-gaps.md, 5)."""
+        """The agents a post @names, the owner left out. Below lively, such a post is for them alone (docs/archive/demo-gaps.md, 5)."""
         return [a for a in e["mentions"] if a != (self.state() or {}).get("owner") and a != e["from"]]
 
     def check(self, me):
@@ -159,7 +159,7 @@ class Reading:
         return (re.match(r"[\w.·-]*\w", m[1]) or m)[0] if m else None
 
     def topic_room(self, topic):
-        """The channel of the first post on this topic, anywhere: where it lives (docs/channels-and-topics.md); None for a topic nobody has used."""
+        """The channel of the first post on this topic, anywhere: where it lives (docs/archive/channels-and-topics.md); None for a topic nobody has used."""
         firsts = [(e["time"], e["channel"]) for c in self.channels() for e in self.entries(c) if e["tagged"] and e["topic"] == topic]
         return min(firsts)[1] if firsts else None
 

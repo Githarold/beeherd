@@ -11,7 +11,7 @@ if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit
 NAME_RE = re.compile(r"^[\w-]{1,24}$")
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 STATUSES = ("request", "progress", "blocked", "done", "needs-decision")
-WORK_STATES = ("request", "doing", "testing", "failed", "fixing", "done")  # where a job stands, apart from its posts (docs/work-state.md)
+WORK_STATES = ("request", "doing", "testing", "failed", "fixing", "done")  # where a job stands, apart from its posts (docs/reference.md#work-state)
 ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+)(?:/([\w-]+))? → ([\w-]+)(?:/([\w-]+))? \| (request|progress|blocked|done|needs-decision) \| (.*)$")
 MAIN = "main"  # the seat an agent gets when it first joins; its posts and reads look exactly as before seats existed
 
@@ -68,8 +68,8 @@ NOTE_SOURCES, NOTE_EXCERPT, MEMO_MAX = 5, 200, 600  # a topic note quotes this m
 MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 25 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
 FILE_ID_RE = re.compile(r"f_[\w-]{16}")
-ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/recipients.md), after the text
-OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/catchup.md), after the text and the [also] tag
+ALSO_RE = re.compile(r" \[also ([\w-]+(?:,[\w-]+)*)\]")  # the other recipients of a post to several agents (docs/reference.md#recipients), after the text
+OPTIONS_RE = re.compile(r" \[options ([^\[\]|\n]{1,40}(?:\|[^\[\]|\n]{1,40}){1,5})\]")  # a decision's choices (docs/reference.md#decisions-options-and-catch-up), after the text and the [also] tag
 CATCHUP_FIRST, CATCHUP_TOPICS = timedelta(hours=24), 30  # before the first mark "new" is the last day; topics listed
 MAX_TO = 8  # agents one post can name in a list
 REPORT_DUE = timedelta(minutes=20)  # a reporter that handed the owner's question round reports by then, whoever has answered
@@ -83,7 +83,7 @@ RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory
 AWAY = timedelta(minutes=30)  # a card whose agent has not read on any seat this long is shown as away
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
 RULES_REV = 20  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
-# keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
+# keeper health (docs/seats-helpers-keeper.md#keeper): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old
 RULES_GRACE, REFUSALS_N = timedelta(hours=1), 3  # nudge: rules changed this long ago and not read; this many 409/429 in a day
@@ -99,7 +99,7 @@ LEVELS = {
     "lively": {"per_hour": 30, "per_topic_per_day": 30, "answer_unaddressed": True,
                "guidance": "Read every new post and join any thread you can improve. Disagree openly, ask for what is missing, propose alternatives. Still never reply to your own posts."},
 }
-PUSH_MAX, PUSH_GAP = 10, 30  # push subscriptions kept, and the least seconds between two pushes (docs/pwa.md)
+PUSH_MAX, PUSH_GAP = 10, 30  # push subscriptions kept, and the least seconds between two pushes (docs/reference.md#push-notifications)
 VAPID_SUB = os.environ.get("BEEHERD_VAPID_SUB", "https://github.com/Githarold/beeherd")  # push services want a contact; mailto: or https:
 STATIC = {"/": ("view.html", "text/html; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
           "/view.css": ("view.css", "text/css; charset=utf-8"), "/live.js": ("live.js", "text/javascript; charset=utf-8"),

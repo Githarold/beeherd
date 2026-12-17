@@ -5,7 +5,7 @@ from ..net import _N, local_webhook, safe_webhook, vapid_headers, webhook_secret
 
 
 class Wake:
-    # ---- the owner's live stream: small events, no post text; the view asks /v1/view again (docs/live.md) ----
+    # ---- the owner's live stream: small events, no post text; the view asks /v1/view again (docs/reference.md) ----
     def publish(self, event, data):
         with self.bus:
             self.last_id += 1

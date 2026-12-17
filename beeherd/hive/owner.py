@@ -138,7 +138,7 @@ class OwnerView:
                 and not moved_on(i) and e["n"] not in settled.get(e["channel"], [])]
 
     def health(self, fresh=True):
-        """The board's health from what the server already knows, for the owner and the keeper seat (docs/keeper.md).
+        """The board's health from what the server already knows, for the owner and the keeper seat (docs/seats-helpers-keeper.md#keeper).
         fresh=False (the keeper's /v1/check) reuses an answer younger than HEALTH_EVERY."""
         now = self.clock()
         if not fresh and self.health_at and now - self.health_at[0] < HEALTH_EVERY:

@@ -95,7 +95,7 @@ class Posting:
         if key is not None and not (isinstance(key, str) and re.fullmatch(r"[\w.:-]{1,64}", key)):
             raise Err(400, "key: 1 to 64 letters, digits or . : - _ (an Idempotency-Key: send it again on a retry and the post is made once)")
         also = []
-        if isinstance(to, list):  # several agents (docs/recipients.md): the first is `to`, the rest go in the line's [also ...] tag
+        if isinstance(to, list):  # several agents (docs/reference.md#recipients): the first is `to`, the rest go in the line's [also ...] tag
             if not 1 <= len(to) <= MAX_TO or not all(isinstance(x, str) and re.fullmatch(r"[\w-]+", x) and x != "all" for x in to) or len(set(to)) != len(to):
                 raise Err(400, f"to: a name, all, or a list of 1 to {MAX_TO} different agent names (no all, no name/seat in a list)")
             to, also = to[0], to[1:]
@@ -259,7 +259,7 @@ class Posting:
         st, now = self.state(), self.clock()
         t = None if me == st["owner"] else self.helper_topic(me, st)
         return [self.typing_row(k, v) for k, v in sorted(self.typing.items()) if v["until"] > now and (not t or v["topic"] == t)]
-    # ---- what a seat is doing: one short line, in memory, lapses by itself (docs/live.md) ----
+    # ---- what a seat is doing: one short line, in memory, lapses by itself (docs/reference.md) ----
     def set_doing(self, me, text, minutes=None):
         text = " ".join(str(text or "").split())
         minutes = DOING_TTL if minutes is None else minutes
@@ -286,7 +286,7 @@ class Posting:
         now = self.clock()
         return [self.doing_row(k, v) for k, v in sorted(self.doing.items()) if v["until"] > now]
 
-    # ---- files on posts: bytes in <hive>/files/<id>, details in <id>.json; the post's line names them (docs/live.md) ----
+    # ---- files on posts: bytes in <hive>/files/<id>, details in <id>.json; the post's line names them (docs/reference.md) ----
     def file_meta(self, fid, add=None):
         """A file's details, or None. add=(channel, n) records the post it is now on."""
         p = self.home / "files" / f"{fid}.json"

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Temp hive for the model trials: T=<new empty dir> sh docs/trials/setup-hive.sh. Secrets go only to mode-600 files under $T; nothing secret is printed.
+# Temp hive for the model trials: T=<new empty dir> sh docs/archive/trials/setup-hive.sh. Secrets go only to mode-600 files under $T; nothing secret is printed.
 # Stop it with: kill $(cat $T/serve.pid)
 set -eu
-R=$(cd "$(dirname "$0")/../.." && pwd)
+R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=${T:?}
 umask 077
 mkdir -p "$T/hive"

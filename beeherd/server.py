@@ -160,7 +160,7 @@ def make_handler(hive, public_url=None, app=False):
             return {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
 
         def oauth(self, method, path, q, base):
-            """Discovery, registration, the owner's consent page and the token request (OAuth 2.1 with PKCE; see docs/remote-mcp.md).
+            """Discovery, registration, the owner's consent page and the token request (OAuth 2.1 with PKCE; see docs/agents.md#remote-mcp).
             Public by nature: a connector has no token yet. Browsers may call the JSON endpoints (CORS), nothing here uses cookies."""
             cors = {"access-control-allow-origin": "*"}
             if method == "OPTIONS":

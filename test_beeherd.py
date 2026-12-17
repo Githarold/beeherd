@@ -1233,7 +1233,7 @@ def test_wake_modes():
 
 
 def test_several_recipients():
-    """docs/recipients.md: `to` may be a list; the first is `to`, the rest are `also`, stored as a tag and counted as mentions."""
+    """docs/reference.md#recipients: `to` may be a list; the first is `to`, the rest are `also`, stored as a tag and counted as mentions."""
     h, t = clocked(); agent(h, "hermes")
     r = h.post("owner", "general", ["pickle", "hermes"], "request", "#trip who can book?")
     assert r["line"].endswith("| #trip who can book? [also hermes]"), r
@@ -1466,7 +1466,7 @@ def test_waiting_for_an_answer():
 
 
 def test_topics_first():
-    """docs/channels-and-topics.md: a post with no #topic and the first post of a topic are for everyone; a topic you posted on follows you across channels;
+    """docs/archive/channels-and-topics.md: a post with no #topic and the first post of a topic are for everyone; a topic you posted on follows you across channels;
     a topic is read and posted to without naming a channel."""
     h, t = clocked(); agent(h, "hermes")
     texts = lambda who: [e["text"] for e in h.inbox(who)]
@@ -1557,7 +1557,7 @@ def test_rounds_after_an_owner_post():
 
 
 def test_catchup_and_choices():
-    """docs/catchup.md: the owner's catch-up mark (all, channel, topic), and options on a decision answered with one tap."""
+    """docs/reference.md#decisions-options-and-catch-up: the owner's catch-up mark (all, channel, topic), and options on a decision answered with one tap."""
     h, t = clocked(); agent(h, "hermes")
     h.post("duet", "general", "all", "request", "#trip where?")
     h.post("pickle", "general", "all", "done", "#trip booked")
@@ -3398,7 +3398,7 @@ def test_watch_keeper_server_unreachable():
 
 
 def test_named_post_is_theirs_below_lively():
-    """docs/demo-gaps.md 5: below lively, a post that @names agents reaches, wakes and waits on them alone; lively rooms are unchanged."""
+    """docs/archive/demo-gaps.md 5: below lively, a post that @names agents reaches, wakes and waits on them alone; lively rooms are unchanged."""
     h, t = clocked(); agent(h, "hermes")
     st = json.loads((h.home / "state.json").read_text())
     st["webhooks"] = {"duet": "https://d.example/w", "pickle": "https://p.example/w", "hermes": "https://h.example/w"}
@@ -3424,7 +3424,7 @@ def test_named_post_is_theirs_below_lively():
 
 
 def test_raw_readers_and_away():
-    """docs/demo-gaps.md 4: a seat that reads posts but never calls /v1/check still learns what /v1/check would say; naming an away agent says so."""
+    """docs/archive/demo-gaps.md 4: a seat that reads posts but never calls /v1/check still learns what /v1/check would say; naming an away agent says so."""
     h, t = clocked()
     h.check("pickle")  # pickle looks once; duet has never looked
     h.set_level("work", "quiet")  # the owner changes a rule after duet joined

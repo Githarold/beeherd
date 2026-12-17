@@ -142,7 +142,7 @@ class Channels:
         return self.post(st["owner"], channel, e["from"], "request", (f"#{e['topic']} " if e["topic"] != channel else "") + e["options"][choice])
 
     def catchup(self, es, st, queue):
-        """What the owner has not seen since the last "mark read" (docs/catchup.md). One mark: per channel the newest post number, per topic likewise."""
+        """What the owner has not seen since the last "mark read" (docs/reference.md#decisions-options-and-catch-up). One mark: per channel the newest post number, per topic likewise."""
         c = st.get("catchup")
         base = None if c else self.stamp(-CATCHUP_FIRST)
         need = {}
