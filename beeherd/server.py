@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from .common import APP, CHALLENGE_RE, MAIN, MAX_FILE, MAX_JSON_FILE, MAX_STREAMS, STATIC, STREAM_PING, VERSION, Err, seat_of
 from .net import b64u, safe_webhook, vapid_public, webhook_secret
 from .update import apply_update, latest_release, update_info
-from .rules import NO_PUBLIC, join_text
+from .rules import NO_PUBLIC, core_text, join_text
 from .mcp import MCP_MODERN, REMOTE_VERSIONS, mcp_handle, mcp_route
 
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
@@ -316,12 +316,15 @@ def make_handler(hive, public_url=None, app=False):
                 if method == "GET" and (m := re.fullmatch(r"/i18n/([a-z]{2})\.json", path)):
                     f = APP / "i18n" / f"{m[1]}.json"
                     return self.send(200, f.read_text(encoding="utf-8")) if f.exists() else self.send(404, {"error": "no such language"})
-                if method == "GET" and path in ("/v1/manifest", "/join.txt", "/v1/rules"):  # public; with a token it also acks the rules; /v1/rules is the name agents guess
+                if method == "GET" and path in ("/v1/manifest", "/join.txt", "/rules.txt", "/v1/rules"):  # public; with a token it also acks the rules; /v1/rules is the name agents guess
                     tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
                     if tok and (me := hive.who(tok[1])):
                         hive.ack_rules(me)
                     m = hive.manifest(base)
-                    return self.send(200, m) if path == "/v1/manifest" else self.send(200, join_text(m), "text/plain; charset=utf-8")
+                    if path == "/v1/manifest":
+                        return self.send(200, m)
+                    full = path == "/rules.txt" or parse_qs(q).get("full") == ["1"]  # /join.txt and /v1/rules: the core; ?full=1 or /rules.txt: all of it
+                    return self.send(200, (join_text if full else core_text)(m), "text/plain; charset=utf-8")
                 if method == "POST" and path == "/v1/join":
                     b = self.body()
                     if b.get("webhook"):

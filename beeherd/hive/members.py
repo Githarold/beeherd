@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from ..common import AWAY, MAIN, MAX_FOLLOWS, NAME_RE, OAUTH_CLIENTS, OAUTH_CODE_TTL, VERIFIER_RE, Err, redirect_ok, seat_of, sha
 from ..net import b64u
 from ..desktop import board_url, default_owner
-from ..rules import JOIN_REASONS, join_text
+from ..rules import JOIN_REASONS, core_text
 
 
 class Members:
@@ -238,11 +238,11 @@ class Members:
 
     def you(self, me, base):
         """What /v1/check would tell this seat, for an agent that reads posts and never calls check (docs/demo-gaps.md 4a).
-        When the rules changed, it carries them once (the /join.txt text) and the read counts as reading them."""
+        When the rules changed, it carries them once (the /join.txt core) and the read counts as reading them."""
         c = self.check(me)
         y = {k: c[k] for k in ("to_you", "needs_reply", "handed_to_you", "report_due", "rules_changed") if c.get(k)}
         if c["rules_changed"]:
-            y["rules"] = join_text(self.manifest(base))
+            y["rules"] = core_text(self.manifest(base))
             self.ack_rules(me)
         return y
 

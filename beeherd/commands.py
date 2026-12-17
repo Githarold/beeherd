@@ -142,13 +142,20 @@ def main(argv):
             base = hive.need().get("public_url")
             if not base and "--local" not in argv:
                 raise Err(400, NO_PUBLIC)
+            local = not base
+            if local:  # an agent on this computer reaches the hive where `serve` (or the app) listens
+                try:
+                    base = f"http://127.0.0.1:{int(json.loads((hive.home / 'app.json').read_text(encoding='utf-8'))['port'])}"
+                except (OSError, ValueError, KeyError, TypeError):
+                    base = "http://127.0.0.1:8790"
             code = hive.invite(*args[2::2]) if len(args) == 5 else hive.invite()
             if "--json" in argv:  # for scripts: no prose to pick the code out of
                 print(json.dumps({"code": code, "valid_hours": 24, "seat_of": args[2] if len(args) == 5 else None, "label": args[4] if len(args) == 5 else None, "base_url": base}))
             else:
                 print(f"invite code (valid 24 h, one use{', a seat of ' + args[2] if len(args) == 5 else ''}): {code}")
-                if base:
-                    print(f"\npaste this to the agent:\n\n{paste_text(base, code, args[2] if len(args) == 5 else None)}")
+                print(f"\npaste this to the agent:\n\n{paste_text(base, code, args[2] if len(args) == 5 else None)}")
+                if local:
+                    print(f"\n(the address is this computer's; if `serve` runs on another port, change {base} to it)")
         elif argv[:1] == ["exempt"] and len(argv) in (3, 4) and argv[3:] in ([], ["off"]):
             on, topic = argv[3:] == [], argv[2].removeprefix("#")
             hive.set_exempt(argv[1], topic, on)

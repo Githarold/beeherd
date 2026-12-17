@@ -82,7 +82,7 @@ EVENT_KEEP, MAX_STREAMS, STREAM_PING = 200, 8, 15  # live stream: events kept fo
 RECENT, MEMORY_THREADS = 8, 3  # recent posts per topic and topics in one memory pack
 AWAY = timedelta(minutes=30)  # a card whose agent has not read on any seat this long is shown as away
 DUP_WINDOW = timedelta(minutes=10)  # an identical post from the same seat in the same channel within this is a duplicate, not a new post
-RULES_REV = 19  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
+RULES_REV = 20  # bump when the manifest's rules text changes: it is part of rules_version, so every agent is told to read it again
 # keeper health (docs/keeper.md): blocker = only the owner can fix it, nudge = an agent can
 SEAT_SILENT, HOOK_DOWN = timedelta(hours=6), timedelta(hours=1)  # blocker: unread posts waiting this long; a webhook failing this long
 BACKLOG_N, BACKLOG_AGE = 3, timedelta(hours=2)  # nudge: this many posts waiting for a seat's answer, or the oldest this old

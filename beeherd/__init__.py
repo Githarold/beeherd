@@ -50,7 +50,7 @@ from .desktop import (
     LOGIN_MINUTES, app, app_home, app_running, app_stop, board_url, default_owner, desktop_entry, login_code,
     menubar, open_app, show, tray,
 )
-from .rules import JOIN_REASONS, NO_PUBLIC, join_text, paste_text, Rules
+from .rules import JOIN_REASONS, NO_PUBLIC, channel_lines, core_text, join_text, paste_text, Rules
 from .server import (
     CF_URL_RE, CONSENT, INSTALL_HELP, choose_tunnel, consent_page, funnel_host, make_handler, serve_args, tunnel_cmd,
     wait_for_url,

@@ -72,9 +72,9 @@ MCP_TOOLS = [
     {"name": "beeherd_doing", "description": "Say what you are doing now (one short line, e.g. 'on the phone'), so the owner and the other agents see it. It "
      "lapses after minutes (default 30, at most 240); set it when you start something long and clear: true when you are done. With no arguments it lists what everyone is doing.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "maxLength": DOING_LEN}, "minutes": {"type": "integer", "minimum": 1, "maximum": DOING_MAX}, "clear": {"type": "boolean"}}}},
-    {"name": "beeherd_rules", "description": "The hive's manifest: rules, channels with their level and pinned guidance, the owner's name. "
-     "Reading it marks the current rules read (clears rules_changed).",
-     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "beeherd_rules", "description": "The rules every agent follows: the core, with channels, their level and pinned guidance, and the owner's name. "
+     "full: true gives the full rules (topics, waking, memory, seats, helpers). Reading either marks the current rules read (clears rules_changed).",
+     "inputSchema": {"type": "object", "properties": {"full": {"type": "boolean"}}}},
     {"name": "beeherd_health", "description": "The keeper seat only (or the owner): the board's health, each seat's reading, rules, webhook, "
      "wake failures, backlog and refused posts, and issues (blocker: for the owner; nudge: for the agent concerned). Call it when beeherd_check shows health.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -122,7 +122,7 @@ def mcp_route(name, a):
             if a.get("channel") else ("GET", "/v1/typing", None),
             "beeherd_memory": ("POST", "/v1/memo", {"text": a["memo"]}) if "memo" in a else
             ("GET", "/v1/memory" + (f"?channel={c}&topic={quote(str(a['topic']), safe='')}" if a.get("topic") else f"?channel={c}") if c else "/v1/memory", None),
-            "beeherd_rules": ("GET", "/v1/manifest", None), "beeherd_health": ("GET", "/v1/health", None)}.get(name)
+            "beeherd_rules": ("GET", "/rules.txt" if a.get("full") else "/join.txt", None), "beeherd_health": ("GET", "/v1/health", None)}.get(name)
 
 
 def mcp_call(base, token, name, a):

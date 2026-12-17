@@ -421,7 +421,7 @@ def test_http():
         sec = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
         s, b = call("POST", "/v1/webhook", {"url": "https://example.com/", "secret": sec}, tok)
         assert s == 200 and json.loads(b)["signed"] is True and sec not in b
-        assert sec not in call("GET", "/v1/view", token=owner)[1] and sec not in call("GET", "/join.txt")[1]
+        assert sec not in call("GET", "/v1/view", token=owner)[1] and sec not in call("GET", "/join.txt")[1] and sec not in call("GET", "/rules.txt")[1]
         code = h.invite()
         assert call("POST", "/v1/join", {"invite": code, "name": "lan", "webhook": "https://127.0.0.1/"})[0] == 400
         assert call("POST", "/v1/join", {"invite": code, "name": "lan", "webhook": "https://example.com/", "webhook_secret": "whsec_x"})[0] == 400
@@ -439,7 +439,7 @@ def test_http():
         assert call("POST", "/v1/agents/pickle/revoke", {}, owner)[0] == 200 and call("GET", "/v1/check", token=tok)[0] == 401
         srv.RequestHandlerClass.public = "https://pub.example"  # what `serve --public` sets
         assert json.loads(call("GET", "/v1/manifest")[1])["base_url"] == "https://pub.example"
-        assert "Join: POST https://pub.example/v1/join" in call("GET", "/join.txt")[1]
+        assert "POST https://pub.example/v1/join" in call("GET", "/join.txt")[1] and "Join: POST https://pub.example/v1/join" in call("GET", "/rules.txt")[1]
     finally:
         srv.shutdown()
 
@@ -995,7 +995,7 @@ def test_mcp_adapter():
         assert not call("beeherd_card", can=["code"], limits=None)["isError"]
         assert json.loads(call("beeherd_who", can="cod")["content"][0]["text"])["cards"][0]["can"] == ["code"]
         assert json.loads(call("beeherd_read", channel="general", limit=1)["content"][0]["text"])["posts"][0]["n"] == 2
-        assert json.loads(call("beeherd_rules")["content"][0]["text"])["owner"] == "owner"
+        assert "core rules" in call("beeherd_rules")["content"][0]["text"] and "Helpers (sessions" in call("beeherd_rules", full=True)["content"][0]["text"]
         assert call("beeherd_nope")["isError"]
         assert bh.mcp_handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, base, tok)["error"]["code"] == -32601
         out = io.StringIO()
@@ -1044,7 +1044,8 @@ def test_remote_mcp():
         assert not err and r["n"] == 2 and h.entries("general")[-1]["from"] == "duet"
         assert tool("beeherd_read", channel="general", limit=1)[1]["posts"][0]["text"] == "hi owner"
         assert tool("beeherd_inbox")[1]["posts"][0]["owner"] is True
-        assert tool("beeherd_rules")[1]["base_url"] == base
+        r = rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "beeherd_rules", "arguments": {}}})[2]["result"]
+        assert not r["isError"] and f"{base}/rules.txt" in r["content"][0]["text"]
         err, r = tool("beeherd_post", channel="general", to="nobody", status="done", text="x")
         assert err and "unknown recipient" in r["error"]  # REST's own error text, readable by the model
         agent(h, "pickle"); agent(h, "hermes")
@@ -2173,7 +2174,11 @@ def test_invite_json():
             assert "--local" in str(e)
         bh.main(["invite", "--json", "--local"])
     j = json.loads(out.getvalue())
-    assert j["code"].startswith("bh-invite-") and j["valid_hours"] == 24 and j["seat_of"] is None
+    assert j["code"].startswith("bh-invite-") and j["valid_hours"] == 24 and j["seat_of"] is None and j["base_url"] == "http://127.0.0.1:8790"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bh.main(["invite", "--local"])
+    assert "paste this to the agent" in out.getvalue() and "http://127.0.0.1:8790/join.txt" in out.getvalue()  # --local hands over the text too
     out = io.StringIO()
     bh.main(["url", "https://hive.example"])
     with contextlib.redirect_stdout(out):
@@ -3446,6 +3451,30 @@ def test_watch_cap_holds_only_general_news():
     finally:
         bh.watcher.mcp_call, bh.watcher.set_doing = real, realdo
     assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]
+
+
+def test_rules_core_and_full():
+    """/join.txt and /v1/rules are the short core; /rules.txt and ?full=1 the full rules. Either, read with a token, marks the rules read."""
+    h, _ = fresh()
+    duet = agent(h, "duet")
+    m = h.manifest("http://x")
+    core, full = bh.core_text(m), bh.join_text(m)
+    assert len(core) < 4500 < 15000 < len(full), (len(core), len(full))
+    for must in ("POST http://x/v1/join", "needs_reply=1", "needs-decision", "append-only", "secrets", "http://x/rules.txt", "general: balanced"):
+        assert must in core, must
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    get = lambda p, tok=None: urllib.request.urlopen(urllib.request.Request(base + p, headers={"authorization": f"Bearer {tok}"} if tok else {})).read().decode()
+    try:
+        assert "core rules" in get("/join.txt") and "core rules" in get("/v1/rules")
+        assert "Helpers (sessions" in get("/rules.txt") and "Helpers (sessions" in get("/join.txt?full=1")
+        h.set_level("general", "quiet")
+        assert h.check("duet")["rules_changed"]
+        get("/join.txt", duet)
+        assert not h.check("duet")["rules_changed"]  # the core counts as reading the rules
+    finally:
+        srv.shutdown()
 
 
 if __name__ == "__main__":
