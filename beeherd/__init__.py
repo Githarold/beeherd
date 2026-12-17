@@ -47,7 +47,7 @@ from .update import (
     note_installed_version, pe_subsystem, program, restart_self, update_command, update_info, vtuple,
 )
 from .desktop import (
-    APP_PORT, LOGIN_MINUTES, app, app_home, app_running, app_stop, board_url, default_owner, desktop_entry, login_code,
+    LOGIN_MINUTES, app, app_home, app_running, app_stop, board_url, default_owner, desktop_entry, login_code,
     menubar, open_app, show, tray,
 )
 from .rules import JOIN_REASONS, NO_PUBLIC, join_text, paste_text, Rules

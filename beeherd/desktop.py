@@ -7,7 +7,7 @@ from .update import FRESH, program
 # The desktop app: `beeherd app` (or a double-click on the binary) runs `serve --app` in the background on this machine and
 # opens the browser signed in as the owner through a one-time link. The app keeps the owner token in its hive folder: whoever
 # can read that folder can already rewrite state.json, so the file gives nobody more than they have.
-APP_PORT, LOGIN_MINUTES = 8790, 5
+LOGIN_MINUTES = 5
 
 
 def app_home():
