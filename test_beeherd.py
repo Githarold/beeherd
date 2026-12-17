@@ -3379,10 +3379,6 @@ def test_watch_keeper_server_unreachable():
     assert got[0]["health"]["server_unreachable"] is True and got[0]["health"]["since"].endswith("UTC") and got[1]["health"]["key"] == "abc" and len(got) == 2, got
 
 
-if __name__ == "__main__":
-    for n, f in sorted(globals().items()):
-        if n.startswith("test_"):
-            f(); print("ok", n)
 
 
 def test_named_post_is_theirs_below_lively():
@@ -3439,3 +3435,9 @@ def test_watch_cap_holds_only_general_news():
     finally:
         bh.mcp_call, bh.set_doing = real, realdo
     assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]
+
+
+if __name__ == "__main__":
+    for n, f in sorted(globals().items()):
+        if n.startswith("test_"):
+            f(); print("ok", n)
