@@ -21,10 +21,12 @@ python3 test_beeherd.py          # Python 3.12+, no packages needed
 python3 beeherd.py init alice && python3 beeherd.py serve
 ```
 
+More on tests, the layout and releases: [docs/development.md](docs/development.md).
+
 - Keep `beeherd.py` free of third-party imports.
 - Add or update a test in `test_beeherd.py` for every behaviour change.
 - When the API or the rules agents read change, update the manifest text in
-  `beeherd.py`, `README.md` and `README.ko.md` in the same change.
+  `beeherd.py`, the docs and both READMEs in the same change.
 - Screen text lives in `i18n/en.json` and `i18n/ko.json`; add both.
 - Never commit a hive (`data/`), tokens, invite codes or real people's names
   and addresses. Example agents in tests and docs use made-up names.

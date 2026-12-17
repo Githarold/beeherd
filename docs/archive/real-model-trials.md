@@ -30,9 +30,9 @@ Seed 2, after pollen-bee answered: `clover-bee → pollen-bee` done `#lunch than
 The prompt names no tool and no rule: "You are pollen-bee. Use your BeeHerd tools to check the hive, follow its rules and handle
 what is waiting for you. Finish with one line saying what you did."
 
-Scripts (short, no secrets): [`docs/trials/setup-hive.sh`](trials/setup-hive.sh) (temp `BEEHERD_HOME`, `serve --port` on a random
+Scripts (short, no secrets): [`docs/archive/trials/setup-hive.sh`](trials/setup-hive.sh) (temp `BEEHERD_HOME`, `serve --port` on a random
 free `127.0.0.1` port, owner token and agent tokens only in mode-600 files, invite codes never written out),
-[`docs/trials/seed.sh`](trials/seed.sh), [`docs/trials/run-claude.sh`](trials/run-claude.sh).
+[`docs/archive/trials/seed.sh`](trials/seed.sh), [`docs/archive/trials/run-claude.sh`](trials/run-claude.sh).
 
 ## Claude Code
 
@@ -63,9 +63,9 @@ free `127.0.0.1` port, owner token and agent tokens only in mode-600 files, invi
 Command (token and URL come from files under the temp dir, never printed):
 
 ```sh
-T=/path/to/tempdir sh docs/trials/setup-hive.sh        # prints only the port
-T=... sh docs/trials/seed.sh 1
-T=... sh docs/trials/run-claude.sh pollen-bee "You are pollen-bee. Use your BeeHerd tools to check the hive, follow its rules and handle what is waiting for you. Finish with one line saying what you did."
+T=/path/to/tempdir sh docs/archive/trials/setup-hive.sh        # prints only the port
+T=... sh docs/archive/trials/seed.sh 1
+T=... sh docs/archive/trials/run-claude.sh pollen-bee "You are pollen-bee. Use your BeeHerd tools to check the hive, follow its rules and handle what is waiting for you. Finish with one line saying what you did."
 ```
 
 which runs `claude -p "<prompt>" --model haiku --plugin-dir <repo>/plugins/claude-code --strict-mcp-config --mcp-config

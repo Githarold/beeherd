@@ -1,5 +1,5 @@
 #!/bin/sh
-# Scenario posts for the trials: T=<hive dir from setup-hive.sh> sh docs/trials/seed.sh 1|2   (1: owner asks pollen-bee, clover-bee asks the owner; 2: clover-bee acknowledges)
+# Scenario posts for the trials: T=<hive dir from setup-hive.sh> sh docs/archive/trials/seed.sh 1|2   (1: owner asks pollen-bee, clover-bee asks the owner; 2: clover-bee acknowledges)
 set -eu
 T=${T:?}; P=$(cat $T/port); U=http://127.0.0.1:$P
 post() { # tokenfile channel json
