@@ -36,11 +36,33 @@ exist yet.
 
 Free, and the address is your device name (`https://<machine>.<tailnet>.ts.net`), which does not change.
 
-Set up once:
+Set up once, about 15 minutes the first time. `beeherd funnel` checks each step on this computer and prints the next one,
+so you can run it after every step:
 
-- Per tailnet, in the Tailscale admin console: turn on HTTPS certificates and give the machine the `funnel` attribute.
-  `tailscale funnel <port>` prints the links to do it.
-- Per machine, so you can run it without sudo: `sudo tailscale set --operator=$USER`.
+1. **Install Tailscale** on the computer that runs the hive: <https://tailscale.com/download>. On Linux:
+   `curl -fsSL https://tailscale.com/install.sh | sh`.
+2. **Sign up and sign in.** A free personal account is enough (sign in with Google, Microsoft, GitHub or Apple). On Linux
+   run `sudo tailscale up` and open the link it prints; on macOS or Windows open the Tailscale app and sign in. Your agents do
+   not need Tailscale: Funnel serves them over the public internet.
+3. **Turn on HTTPS certificates** for your tailnet: admin console, [DNS](https://login.tailscale.com/admin/dns),
+   HTTPS Certificates, Enable.
+4. **Allow Funnel for this computer.** Run `tailscale funnel 8790` once, open the link it prints, approve, then Ctrl+C.
+   (Or in [Access controls](https://login.tailscale.com/admin/acls/file) add
+   `"nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}]`. New tailnets often have it already.)
+5. **Linux only: let BeeHerd run Funnel without sudo:** `sudo tailscale set --operator=$USER`.
+6. **Check:** `beeherd funnel` shows every step ticked and your address, `https://<machine>.<tailnet>.ts.net`.
+
+```text
+$ beeherd funnel
+Tailscale Funnel gives this computer a fixed public https address, free (https://tailscale.com/kb/1223/funnel):
+  [x] 1. Tailscale is installed
+  [x] 2. this computer is signed in to Tailscale
+  [!] 3. HTTPS certificates are on for your tailnet
+         next: admin console, DNS page, HTTPS Certificates, Enable: https://login.tailscale.com/admin/dns
+  [ ] 4. Funnel is allowed for this computer
+  [ ] 5. you may run Funnel without sudo
+then run `beeherd funnel` again.
+```
 
 Then:
 
@@ -48,7 +70,7 @@ Then:
 beeherd serve --public=tailscale
 ```
 
-BeeHerd checks both settings before it starts and says what is missing. It prints the public address and pins it. The
+BeeHerd checks the same steps before it starts and prints the checklist if one is missing. It prints the public address and pins it. The
 tunnel stops when BeeHerd stops; if it drops on its own (say, an upgrade restarts tailscaled), BeeHerd starts it again.
 `serve --public` with no value uses Funnel if it is ready, else cloudflared.
 

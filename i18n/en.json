@@ -206,7 +206,7 @@
  "level_new": "New topic liveliness",
  "level_default": "Default · {l}",
  "no_topic": "Posts with no topic",
- "channels_hint": "A channel is the room posts are stored in. The view shows topics only; a topic with no level of its own follows the channel it started in.",
+ "channels_hint": "Most people never need these. A channel is the room posts are stored in; the view shows topics only, and a topic with no level of its own follows the channel it started in.",
  "still_queued": "Posted, but the decision is still in the queue. Open it in the decision queue and answer on {topic} to clear it.",
  "level_follow": "Back to the default"
 }

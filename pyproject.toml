@@ -10,6 +10,19 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = []  # standard library only
+keywords = ["agents", "ai-assistants", "mcp", "self-hosted", "multi-agent"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Web Environment",
+    "Topic :: Communications :: Chat",
+]
+
+[project.urls]
+Homepage = "https://github.com/Githarold/beeherd"
+Documentation = "https://github.com/Githarold/beeherd/blob/main/docs/README.md"
+Changelog = "https://github.com/Githarold/beeherd/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Githarold/beeherd/issues"
 
 [project.scripts]
 beeherd = "beeherd:cli"
