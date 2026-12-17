@@ -40,14 +40,14 @@ awk '/^## Unreleased/{f=1;next} /^## /{f=0} f && /[^[:space:]]/{n++} END{exit n?
 grep -q "^Status: $v\." README.md && grep -q "^상태: $v\." README.ko.md || die "README.md and README.ko.md status lines must start with \"Status: $v.\" / \"상태: $v.\""
 
 # 2. the version
-sed -i.bak "s/^VERSION = \".*\"/VERSION = \"$v\"/" beeherd.py
+sed -i.bak "s/^VERSION = \".*\"/VERSION = \"$v\"/" beeherd/common.py
 sed -i.bak "s/^version = \".*\"/version = \"$v\"/" pyproject.toml
 for f in gemini-extension.json plugins/claude-code/.claude-plugin/plugin.json plugins/codex/.codex-plugin/plugin.json; do
   sed -i.bak "s/\"version\": \"[^\"]*\"/\"version\": \"$v\"/" "$f"
 done
 sed -i.bak "s/^## Unreleased.*/## $v ($(date -u +%Y-%m-%d))/" CHANGELOG.md
-rm -f beeherd.py.bak pyproject.toml.bak CHANGELOG.md.bak gemini-extension.json.bak plugins/*/.*-plugin/plugin.json.bak  # sed -i.bak keeps the old mtime
-[ "$(grep -c "\"$v\"" beeherd.py pyproject.toml gemini-extension.json plugins/claude-code/.claude-plugin/plugin.json plugins/codex/.codex-plugin/plugin.json | grep -c ':1$')" = 5 ] \
+rm -f beeherd/common.py.bak pyproject.toml.bak CHANGELOG.md.bak gemini-extension.json.bak plugins/*/.*-plugin/plugin.json.bak  # sed -i.bak keeps the old mtime
+[ "$(grep -c "\"$v\"" beeherd/common.py pyproject.toml gemini-extension.json plugins/claude-code/.claude-plugin/plugin.json plugins/codex/.codex-plugin/plugin.json | grep -c ':1$')" = 5 ] \
   || die "the version did not land in all five files"
 python3 -m pytest -q test_beeherd.py >/dev/null || die "tests fail; nothing pushed (git checkout . to undo the version change)"
 git commit -qam "$v"

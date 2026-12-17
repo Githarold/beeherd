@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import beeherd as bh
+ROOT = Path(__file__).resolve().parent  # the checkout: beeherd.py, the beeherd/ package and the view files
 
 
 def raises(status, fn, *a):
@@ -227,8 +228,8 @@ def test_update():
     exe.write_text("#!/bin/sh\necho beeherd 0.0.1\n"); exe.chmod(0o755)
     bh.Hive(str(home)).init("owner")
     files = {}
-    real = bh.fetch
-    bh.fetch = lambda url, timeout=30: files[url]
+    real = bh.update.fetch
+    bh.update.fetch = lambda url, timeout=30: files[url]
     try:
         good = b"#!/bin/sh\necho beeherd 99.0.0\n"
         files.update({"u:bin": good, "u:sums": f"{hashlib.sha256(good).hexdigest()}  {bh.asset_name()}\n".encode()})
@@ -243,7 +244,7 @@ def test_update():
         assert not (d / "beeherd.new").exists()
         raises(400, bh.apply_update, {**rel, "assets": {}}, home, exe)
     finally:
-        bh.fetch = real
+        bh.update.fetch = real
     # the switch, the banner in the view, and the owner-only endpoint
     h, owner = fresh(); tok = agent(h, "duet")
     h.update = bh.update_info(rel, "source")
@@ -256,7 +257,7 @@ def test_update():
     h.set_update_check(False); assert not h.update_check_on(); h.set_update_check(True); assert h.update_check_on()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    real = bh.latest_release
+    real = bh.server.latest_release
     try:
         def call(tk):
             req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/update", b"{}", {"authorization": f"Bearer {tk}"}, method="POST")
@@ -264,14 +265,14 @@ def test_update():
                 return urllib.request.urlopen(req).status, ""
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())["error"]
-        bh.latest_release = lambda url=None: rel
+        bh.server.latest_release = lambda url=None: rel
         assert call(tok)[0] == 403
         code, err = call(owner)
         assert code == 400 and "run: git -C " in err, (code, err)  # a source checkout is not replaced, only told
-        bh.latest_release = lambda url=None: {**rel, "version": bh.VERSION}
+        bh.server.latest_release = lambda url=None: {**rel, "version": bh.VERSION}
         assert call(owner)[0] == 409
     finally:
-        bh.latest_release = real
+        bh.server.latest_release = real
         srv.shutdown()
 
 
@@ -1197,34 +1198,34 @@ def test_wake_modes():
     runs, waits = [], []
     t = [0.0]
     checks = iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "next_check_s": 300}, {"new": 2, "next_check_s": 300}])
-    real = bh.mcp_call, bh.subprocess.run
-    bh.mcp_call = lambda *a: (True, json.dumps(next(checks)))
+    real = bh.watcher.mcp_call, bh.subprocess.run
+    bh.watcher.mcp_call = lambda *a: (True, json.dumps(next(checks)))
     bh.subprocess.run = lambda cmd, env: runs.append(json.loads(env["BEEHERD_CHECK"])) or type("R", (), {"returncode": 0})
     try:
         bh.watch("x", "t", ["true"], rounds=3, sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), batch=100, clock=lambda: t[0])
     finally:
-        bh.mcp_call, bh.subprocess.run = real
+        bh.watcher.mcp_call, bh.subprocess.run = real
     assert [r["new"] for r in runs] == [1, 2] and waits[:2] == [30, 70], (runs, waits)  # held at 30 s, back and run at 100 s
     # a post from the owner is never held: someone asked, and answers come at once
     runs, waits, t = [], [], [0.0]
     checks = iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "owner": True, "next_check_s": 300}])
-    bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append(json.loads(env["BEEHERD_CHECK"])) or type("R", (), {"returncode": 0})
+    bh.watcher.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append(json.loads(env["BEEHERD_CHECK"])) or type("R", (), {"returncode": 0})
     try:
         bh.watch("x", "t", ["true"], rounds=2, sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), batch=100, clock=lambda: t[0])
     finally:
-        bh.mcp_call, bh.subprocess.run = real
+        bh.watcher.mcp_call, bh.subprocess.run = real
     assert [r["new"] for r in runs] == [1, 2], runs
     # --max-per-hour: the third run inside the hour waits until the first leaves it; the owner's post is never turned away; the seat shows as working while the command runs
     runs, waits, t, shown = [], [], [0.0], []
     news = [{"new": n, "next_check_s": 30} for n in (1, 2, 3)] + [{"new": 4, "owner": True, "next_check_s": 30}] + [{"new": 5, "next_check_s": 30}] * 2  # general news: a post naming the seat would run past the cap
     checks = iter(news)
-    realdo = bh.set_doing
-    bh.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append((t[0], json.loads(env["BEEHERD_CHECK"])["new"])) or type("R", (), {"returncode": 0})
-    bh.set_doing = lambda base, tok, text=None: shown.append(text)
+    realdo = bh.watcher.set_doing
+    bh.watcher.mcp_call, bh.subprocess.run = lambda *a: (True, json.dumps(next(checks))), lambda cmd, env: runs.append((t[0], json.loads(env["BEEHERD_CHECK"])["new"])) or type("R", (), {"returncode": 0})
+    bh.watcher.set_doing = lambda base, tok, text=None: shown.append(text)
     try:
         bh.watch("x", "t", ["true"], rounds=len(news), sleep=lambda s: (waits.append(s), t.__setitem__(0, t[0] + s)), max_per_hour=2, clock=lambda: t[0])
     finally:
-        bh.mcp_call, bh.subprocess.run, bh.set_doing = real[0], real[1], realdo
+        bh.watcher.mcp_call, bh.subprocess.run, bh.watcher.set_doing = real[0], real[1], realdo
     assert [n for _, n in runs] == [1, 2, 4], runs  # 3 is held (two runs this hour), 4 is the owner's, 5 is held too
     assert shown == ["working on BeeHerd posts", None] * 3, shown
     assert waits[2] == 30 and all(w <= 3600 for w in waits)
@@ -1266,24 +1267,24 @@ def test_several_recipients():
 def test_watch_failure_and_lively():
     """A failed or timed-out wake command shows on the board for an hour; a lively channel's posts reach every agent, whoever they are for."""
     shown, news = [], iter([{"new": 1, "to_you": 1, "next_check_s": 30}, {"new": 2, "to_you": 1, "next_check_s": 30}, {"new": 3, "to_you": 1, "next_check_s": 30}])
-    real, realdo = (bh.mcp_call, bh.set_doing), bh.set_doing
-    bh.mcp_call = lambda *a: (True, json.dumps(next(news)))
-    bh.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
+    real, realdo = (bh.watcher.mcp_call, bh.watcher.set_doing), bh.watcher.set_doing
+    bh.watcher.mcp_call = lambda *a: (True, json.dumps(next(news)))
+    bh.watcher.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
     try:
         bh.watch("x", "t", ["sh", "-c", "exit 3"], rounds=1, sleep=lambda s: None)
         bh.watch("x", "t", ["sleep", "5"], rounds=1, sleep=lambda s: None, timeout=0.01)  # 0.6 s
         bh.watch("x", "t", ["true"], rounds=1, sleep=lambda s: None)
     finally:
-        bh.mcp_call, bh.set_doing = real
+        bh.watcher.mcp_call, bh.watcher.set_doing = real
     assert shown == [("working on BeeHerd posts", 25), ("last wake failed (exit 3)", 60), ("working on BeeHerd posts", 25),
                      ("last wake failed (timeout)", 60), ("working on BeeHerd posts", 25), (None, 25)], shown
     shown.clear(); tick = [0]  # a failed run stays shown past the hour while nothing new comes (an expired login wakes nobody)
-    bh.mcp_call = lambda *a: (True, json.dumps({"new": 1, "next_check_s": 30}))
-    bh.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
+    bh.watcher.mcp_call = lambda *a: (True, json.dumps({"new": 1, "next_check_s": 30}))
+    bh.watcher.set_doing = lambda base, tok, text=None, minutes=25: shown.append((text, minutes))
     try:
         bh.watch("x", "t", ["sh", "-c", "exit 3"], rounds=4, sleep=lambda s: tick.__setitem__(0, tick[0] + 3000), clock=lambda: tick[0])
     finally:
-        bh.mcp_call, bh.set_doing = real
+        bh.watcher.mcp_call, bh.watcher.set_doing = real
     assert shown == [("working on BeeHerd posts", 25), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60), ("last wake failed (exit 3)", 60)], shown
     h, t = clocked(); agent(h, "hermes")
     h.post("owner", "ideas", "pickle", "request", "#a for pickle only")  # ideas does not exist yet: the owner opens it
@@ -1403,15 +1404,15 @@ def test_report_due_and_watch_cap():
     t[0] += bh.REPORT_DUE + bh.timedelta(minutes=1)
     assert h.check("pickle")["report_due"] == ["cafe"]  # the deadline, though duet never answered
     assert "report_due" in bh.NOW_KEYS
-    ran, real = [], bh.mcp_call
+    ran, real = [], bh.watcher.mcp_call
     checks = iter([{"new": 1, "posted": 0}, {"new": 2, "posted": 0}, {"new": 3, "posted": 1}, {"new": 4, "posted": 1},
                    {"new": 5, "posted": 1, "report_due": ["trip"]}])
-    bh.mcp_call = lambda *a: (True, json.dumps(next(checks)))
+    bh.watcher.mcp_call = lambda *a: (True, json.dumps(next(checks)))
     try:  # cap 1: a run that posted nothing frees its slot; one that posted keeps it; report_due passes the cap
         f = Path(tempfile.mkdtemp()) / "runs"
         bh.watch("x", "t", ["sh", "-c", f"echo x >> {f}"], rounds=5, sleep=lambda s: None, max_per_hour=1, doing=False, clock=lambda: 0)
     finally:
-        bh.mcp_call = real
+        bh.watcher.mcp_call = real
     assert f.read_text().count("x") == 3  # rounds 1, 2 (round 1 posted nothing) and 5 (report_due); 3 and 4 held
 
 
@@ -1788,13 +1789,13 @@ def test_signed_webhooks():
         def request(self, m, path, data, headers): sent.append((data, headers))
         def getresponse(self): return type("R", (), {"status": 204})
         def close(self): pass
-    real, bh.PinnedHTTPS = bh.PinnedHTTPS, Fake
+    real, bh.net.PinnedHTTPS = bh.net.PinnedHTTPS, Fake
     try:
         pub = lambda *a, **k: [(0, 0, 0, "", ("93.184.216.34", 443))]
         assert bh.post_webhook("https://x.example/", {"event": "e"}, pub, secret=sec, msg_id="msg_1") == 204
         bh.post_webhook("https://x.example/", {"event": "e"}, pub)
     finally:
-        bh.PinnedHTTPS = real
+        bh.net.PinnedHTTPS = real
     (data, hd), (_, plain) = sent
     assert hd["webhook-id"] == "msg_1" and hd == {**hd, **bh.signed(sec, "msg_1", hd["webhook-timestamp"], data)}
     assert not any(k.startswith("webhook-") for k in plain)
@@ -1908,14 +1909,14 @@ def test_http_exchange_limits():
     finally:
         srv.shutdown()
     # memory: only the last 256 clients are remembered
-    h, t = clocked(); win, per, _, keep = bh.XFAIL
-    bh.XFAIL = (win, per, 10**6, keep)
+    h, t = clocked(); win, per, _, keep = bh.hive.seats.XFAIL
+    bh.hive.seats.XFAIL = (win, per, 10**6, keep)
     try:
         for i in range(300):
             raises(403, h.exchange_helper, "bh-helper-z", f"c{i}")
         assert len(h.xfail) == 256 and "c0" not in h.xfail and "c299" in h.xfail
     finally:
-        bh.XFAIL = (win, per, 30, keep)
+        bh.hive.seats.XFAIL = (win, per, 30, keep)
 
 
 def test_blocked_deadline():
@@ -2259,7 +2260,7 @@ def test_ascii_locale():
         "print('ok')\n")
     env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "PYTHONIOENCODING": "utf-8"}
     script = Path(tempfile.mkdtemp()) / "run.py"; script.write_text(code, encoding="utf-8")  # -c would choke on Korean under this locale
-    r = subprocess.run([sys.executable, str(script)], cwd=Path(bh.__file__).parent, env={**env, "PYTHONPATH": str(Path(bh.__file__).parent)},
+    r = subprocess.run([sys.executable, str(script)], cwd=ROOT, env={**env, "PYTHONPATH": str(ROOT)},
                        capture_output=True, text=True)
     assert r.stdout.strip() == "ok", r.stderr[-400:]
 
@@ -2433,7 +2434,7 @@ def test_help_creates_nothing():
     import os, subprocess, sys
     d = tempfile.mkdtemp()
     for argv in (["--help"], ["init", "--help"], ["serve", "-h"]):
-        r = subprocess.run([sys.executable, str(Path(bh.__file__)), *argv], env={**os.environ, "BEEHERD_HOME": d + "/hive"},
+        r = subprocess.run([sys.executable, str(ROOT / "beeherd.py"), *argv], env={**os.environ, "BEEHERD_HOME": d + "/hive"},
                            capture_output=True, text=True, timeout=20)
         assert r.returncode == 0 and "beeherd.py init" in r.stdout and "keep it secret" not in r.stdout, argv
     assert not Path(d, "hive").exists()
@@ -2625,7 +2626,7 @@ def test_live_urgent_http_and_cli():
 
 
 def test_live_view_files():
-    app = Path(bh.__file__).parent
+    app = ROOT
     assert '<script src="/live.js">' in (app / "view.html").read_text(encoding="utf-8")
     assert len(fresh()[0].view()["build"]) == 12  # an open view reloads itself when this changes
     srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(fresh()[0])); threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -2656,7 +2657,7 @@ def test_pwa_static():
         with get("/manifest.webmanifest") as r:
             m, ct = json.loads(r.read()), r.headers["content-type"]
         assert ct.startswith("application/manifest+json") and m["display"] == "standalone" and m["start_url"] == "/" and m["short_name"] == "BeeHerd"
-        css = Path(bh.__file__).parent.joinpath("view.css").read_text(encoding="utf-8")
+        css = ROOT.joinpath("view.css").read_text(encoding="utf-8")
         assert f"--bg: {m['background_color']};" in css and f"--bg: {m['theme_color']};" in css  # colours come from view.css, none invented
         for i in m["icons"]:
             with get(i["src"]) as r:
@@ -2675,7 +2676,7 @@ def test_pwa_static():
         page = get("/").read().decode()
         assert 'rel="manifest"' in page and 'rel="apple-touch-icon"' in page and "viewport-fit=cover" in page and 'name="theme-color"' in page
         assert get("/pwa.js").status == 200
-        with open(Path(bh.__file__).parent / "i18n" / "en.json", encoding="utf-8") as a, open(Path(bh.__file__).parent / "i18n" / "ko.json", encoding="utf-8") as b:
+        with open(ROOT / "i18n" / "en.json", encoding="utf-8") as a, open(ROOT / "i18n" / "ko.json", encoding="utf-8") as b:
             en, ko = json.load(a), json.load(b)
         assert set(en) == set(ko) and all(k in en for k in ("install", "ios_hint", "notify_on", "notify_off", "push_one", "push_many", "push_generic"))
     finally:
@@ -2852,7 +2853,7 @@ def test_check_needs_you_http_and_sw():
     h.post("duet", "general", "owner", "request", "#a for you")
     assert call("GET", "/v1/check", token=owner)[1]["needs_you"] == 1
     assert "needs_you" not in call("GET", "/v1/check", token=duet)[1]
-    sw = (Path(bh.__file__).parent / "sw.js").read_text(encoding="utf-8")
+    sw = (ROOT / "sw.js").read_text(encoding="utf-8")
     assert "needs_you" in sw  # the worker shows this count, falling back to new on an older server
 
 
@@ -3098,11 +3099,11 @@ def test_files_on_posts():
             assert hd["content-disposition"] == ("inline" if kind.split("/")[0] in ("video", "audio") else f"attachment; filename*=UTF-8''{fname}"), hd["content-disposition"]
         assert json.loads(req("POST", "/v1/files", duet, b"x", {"x-filename": "%ED%8C%8C%EC%9D%BC.bin"})[2])["name"] == "파일.bin"
         assert req("POST", "/v1/files", duet, b"")[0] == 400
-        bh.FILES_HOUR, keep = 100, bh.FILES_HOUR  # the cases above used up duet's hour
+        bh.hive.posting.FILES_HOUR, keep = 100, bh.hive.posting.FILES_HOUR  # the cases above used up duet's hour
         assert req("POST", "/v1/files", duet, b"RIFF\0\0\0\0WEBPxxxx")[0] == 201 and req("POST", "/v1/files", duet, b"\xff\xd8\xffxx")[0] == 201 and req("POST", "/v1/files", duet, b"GIF89axx")[0] == 201
         assert req("POST", "/v1/files", "bh_wrong", PNG)[0] == 401
         assert req("POST", "/v1/files", duet, b"x", {"content-length": str(bh.MAX_FILE + 1)})[0] == 413 and bh.MAX_FILE == 25 * 2**20
-        bh.FILES_HOUR = keep
+        bh.hive.posting.FILES_HOUR = keep
         # JSON upload (what MCP sends)
         s, _, b = req("POST", "/v1/files", pickle, json.dumps({"name": "p.png", "data": base64.b64encode(PNG).decode()}).encode(), {"content-type": "application/json"})
         pf = json.loads(b); assert s == 201 and pf["name"] == "p.png"
@@ -3171,11 +3172,11 @@ def test_files_on_posts():
         req("POST", "/v1/files", duet, PNG)
         assert not (h.home / "files" / old).exists() and (h.home / "files" / f["id"]).exists()
         # the hive-wide cap
-        bh.FILES_TOTAL, keep = 10, bh.FILES_TOTAL
+        bh.hive.posting.FILES_TOTAL, keep = 10, bh.hive.posting.FILES_TOTAL
         try:
             assert req("POST", "/v1/files", duet, PNG)[0] == 507
         finally:
-            bh.FILES_TOTAL = keep
+            bh.hive.posting.FILES_TOTAL = keep
     finally:
         srv.shutdown()
 
@@ -3214,8 +3215,8 @@ def test_live_stream():
     h.set_exempt("general", "*")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    port, keep = srv.server_address[1], bh.STREAM_PING
-    bh.STREAM_PING = 0.3
+    port, keep = srv.server_address[1], bh.server.STREAM_PING
+    bh.server.STREAM_PING = 0.3
 
     def open_stream(token, last=None):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -3291,13 +3292,13 @@ def test_live_stream():
             time.sleep(0.2)
         assert not h.subs  # dead clients are noticed at the next write
     finally:
-        bh.STREAM_PING = keep
+        bh.server.STREAM_PING = keep
         srv.shutdown()
 
 
 def test_packaging_lists_every_served_file():
     """live.js was once served but missing from the wheel, the Dockerfile and the binary: every STATIC file must be listed in all three."""
-    app = Path(bh.__file__).parent
+    app = ROOT
     texts = {n: (app / n).read_text(encoding="utf-8") for n in ("pyproject.toml", "Dockerfile", "deploy/build-binary.sh")}
     for url, (f, _) in bh.STATIC.items():
         if f.startswith("fonts/"):
@@ -3306,6 +3307,16 @@ def test_packaging_lists_every_served_file():
             assert (f if "/" not in f else f.split("/")[0]) in text, (f, n)
     for w in ("Regular", "Medium", "SemiBold", "Bold"):
         assert f"Pretendard-{w}.woff2" in texts["pyproject.toml"]
+    # the code: every folder of the beeherd/ package in the wheel, the package in the image, beeherd.py (which imports it) as the binary's entry
+    pkgs = ["beeherd" + "".join("." + q for q in d.relative_to(app / "beeherd").parts)
+            for d in sorted([app / "beeherd", *(app / "beeherd").iterdir()]) if (d / "__init__.py").exists()]
+    assert f"packages = {json.dumps(pkgs)}" in texts["pyproject.toml"], pkgs
+    assert "COPY beeherd ./beeherd" in texts["Dockerfile"] and "\n  beeherd.py\n" in texts["deploy/build-binary.sh"]
+    # a one-file binary that replaced itself cannot import lazily: each package's __init__ imports every module of it at the top
+    for d in pkgs:
+        init = (app / d.replace(".", "/") / "__init__.py").read_text(encoding="utf-8")
+        for m in (app / d.replace(".", "/")).glob("*.py"):
+            assert m.stem in ("__init__", "__main__") or f"from .{m.stem} import " in init, (d, m.name)
 
 
 def test_keeper_health():
@@ -3369,13 +3380,13 @@ def test_keeper_health():
 def test_watch_keeper_server_unreachable():
     """watch --keeper runs the command once per outage after 3 failed checks; a change in health wakes it like news."""
     got, checks = [], iter([(False, "down")] * 4 + [(True, json.dumps({"new": 0, "health": {"issues": 2, "key": "abc"}, "next_check_s": 30})), (False, "down")])
-    real = bh.mcp_call
-    bh.mcp_call = lambda *a: next(checks)
+    real = bh.watcher.mcp_call
+    bh.watcher.mcp_call = lambda *a: next(checks)
     try:
         with mock.patch.object(bh.subprocess, "run", lambda cmd, env, **k: got.append(json.loads(env["BEEHERD_CHECK"])) or mock.Mock(returncode=0)):
             bh.watch("x", "t", ["true"], rounds=6, sleep=lambda s: None, keeper=True, doing=False)
     finally:
-        bh.mcp_call = real
+        bh.watcher.mcp_call = real
     assert got[0]["health"]["server_unreachable"] is True and got[0]["health"]["since"].endswith("UTC") and got[1]["health"]["key"] == "abc" and len(got) == 2, got
 
 
@@ -3424,16 +3435,16 @@ def test_raw_readers_and_away():
 
 
 def test_watch_cap_holds_only_general_news():
-    real, realdo = bh.mcp_call, bh.set_doing
+    real, realdo = bh.watcher.mcp_call, bh.watcher.set_doing
     ran, tick = [], [0]
     seq = iter([{"new": 1, "next_check_s": 30}, {"new": 2, "next_check_s": 30}, {"new": 3, "to_you": 1, "next_check_s": 30}])
-    bh.mcp_call = lambda *a: (True, json.dumps(next(seq)))
-    bh.set_doing = lambda *a, **k: None
+    bh.watcher.mcp_call = lambda *a: (True, json.dumps(next(seq)))
+    bh.watcher.set_doing = lambda *a, **k: None
     log = tempfile.mktemp()
     try:  # the second run is held by the cap of 1; the third names the seat, so it runs anyway
         bh.watch("x", "t", ["sh", "-c", f"cat >/dev/null; echo \"$BEEHERD_CHECK\" >> {log}"], rounds=3, sleep=lambda s: None, clock=lambda: tick[0], max_per_hour=1)
     finally:
-        bh.mcp_call, bh.set_doing = real, realdo
+        bh.watcher.mcp_call, bh.watcher.set_doing = real, realdo
     assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]
 
 

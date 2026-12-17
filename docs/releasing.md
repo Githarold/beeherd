@@ -19,7 +19,7 @@ patch for fixes only).
 1. In one commit on `main`, update the status lines of `README.md` ("Status: X.Y.Z. ...") and `README.ko.md`
    ("상태: X.Y.Z. ...") to say what the release brings.
 2. Run `deploy/release.sh X.Y.Z` from a clean, current `main`, logged in with `gh`. It sets the version in the five
-   files (`beeherd.py`, `pyproject.toml`, `gemini-extension.json`, both `plugin.json`), turns `## Unreleased` into
+   files (`beeherd/common.py`, `pyproject.toml`, `gemini-extension.json`, both `plugin.json`), turns `## Unreleased` into
    `## X.Y.Z (date)`, runs the tests, commits and pushes, runs `build-binaries` and waits, checks every file against
    `SHA256SUMS`, tags `vX.Y.Z`, creates the release titled **BeeHerd vX.Y.Z** with the binaries, `BeeHerd-Setup.exe`, the `.dmg`s, the AppImages
    and `SHA256SUMS`, and updates the Homebrew tap (`Githarold/homebrew-beeherd`). It stops at the first problem.

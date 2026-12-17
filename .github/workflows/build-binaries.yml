@@ -57,10 +57,10 @@ jobs:
       - name: Build the same program as 99.0.0 (the "newer release" for the update tests)
         shell: bash
         run: |
-          cp beeherd.py "$RUNNER_TEMP/beeherd.py.real"
-          sed 's/^VERSION = .*/VERSION = "99.0.0"/' "$RUNNER_TEMP/beeherd.py.real" > beeherd.py
+          cp beeherd/common.py "$RUNNER_TEMP/common.py.real"
+          sed 's/^VERSION = .*/VERSION = "99.0.0"/' "$RUNNER_TEMP/common.py.real" > beeherd/common.py
           deploy/build-binary.sh dist99
-          cp "$RUNNER_TEMP/beeherd.py.real" beeherd.py
+          cp "$RUNNER_TEMP/common.py.real" beeherd/common.py
       - name: Update flow (swap into a fake 99.0.0 release and restart)
         shell: bash
         run: deploy/test-update.sh dist/${{ matrix.name }} dist99/${{ matrix.name }}
@@ -70,7 +70,7 @@ jobs:
         run: |
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           [ -x "$iscc" ] || { choco install innosetup -y --no-progress >/dev/null; }
-          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd.py', encoding='utf-8').read(), re.M)[1])")
+          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd/common.py', encoding='utf-8').read(), re.M)[1])")
           python deploy/windows/make-ico.py "$RUNNER_TEMP/beeherd.ico"
           app="$(cygpath -u "$RUNNER_TEMP")/BeeHerd.exe"
           cp "dist/${{ matrix.name }}" "$app"   # the installed app: the same binary set to the GUI subsystem (no console window)
@@ -83,7 +83,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd.py', encoding='utf-8').read(), re.M)[1])")
+          ver=$(python -c "import re;print(re.search(r'^VERSION = \"(.+)\"', open('beeherd/common.py', encoding='utf-8').read(), re.M)[1])")
           deploy/macos/make-dmg.sh dist/${{ matrix.name }} "$ver" dist
       - name: Linux AppImage (BeeHerd-linux-<arch>.AppImage, and the 99.0.0 one the update downloads)
         if: runner.os == 'Linux'
