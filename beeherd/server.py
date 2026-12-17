@@ -1,5 +1,5 @@
 """The HTTP server: the request handler (every route), `serve` arguments, public tunnels and the OAuth consent page."""
-import base64, collections, html, ipaddress, json, queue, re, shutil, subprocess, threading, time
+import base64, collections, getpass, html, ipaddress, json, queue, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from .common import APP, CHALLENGE_RE, MAIN, MAX_FILE, MAX_JSON_FILE, MAX_STREAMS, STATIC, STREAM_PING, VERSION, Err, seat_of
@@ -11,8 +11,8 @@ from .mcp import MCP_MODERN, REMOTE_VERSIONS, mcp_handle, mcp_route
 # ---- public address: BeeHerd stays on 127.0.0.1 and an existing tunnel tool carries HTTPS ----
 CF_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 INSTALL_HELP = """no tunnel tool is ready. Set up one, then run `serve --public` again:
-  - Tailscale Funnel: a fixed address for everyday use. In the admin console turn on HTTPS certificates
-    and allow Funnel for this device (`tailscale funnel <port>` prints the links): https://tailscale.com/kb/1223/funnel
+  - Tailscale Funnel: a fixed address for everyday use, free. `beeherd funnel` checks the setup step by step
+    and says what to do next: https://tailscale.com/kb/1223/funnel
   - cloudflared: a quick tunnel to try BeeHerd, no account, a new address on every start:
     https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"""
 
@@ -30,6 +30,57 @@ def funnel_host(run=subprocess.run):
     return (s.get("DNSName") or "").rstrip(".") or None
 
 
+def funnel_steps(port=8790, run=subprocess.run, which=shutil.which, linux=sys.platform.startswith("linux")):
+    """Tailscale Funnel's one-time setup -> (public host or None, [(done, step, what to do)]); `beeherd funnel` prints it.
+    A step after the first one not done is unknown (None): its check needs the earlier ones."""
+    def tsjson(*a):
+        try:
+            return json.loads(run(["tailscale", *a], capture_output=True, text=True, timeout=10).stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    d = tsjson("status", "--json") if which("tailscale") else None
+    s = (d or {}).get("Self") or {}
+    try:
+        me = getpass.getuser()
+    except (OSError, KeyError):
+        me = None
+    prefs = tsjson("debug", "prefs") if linux and me and me != "root" and d else None
+    steps = [
+        (bool(which("tailscale")), "Tailscale is installed",
+         "install it from https://tailscale.com/download (Linux: curl -fsSL https://tailscale.com/install.sh | sh)"),
+        ((d or {}).get("BackendState") == "Running", "this computer is signed in to Tailscale",
+         "sign up or sign in, a free personal account is enough: on Linux run `sudo tailscale up` and open the link it "
+         "prints; on macOS or Windows open the Tailscale app and sign in"),
+        (bool((d or {}).get("CertDomains")), "HTTPS certificates are on for your tailnet",
+         "admin console, DNS page, HTTPS Certificates, Enable: https://login.tailscale.com/admin/dns"),
+        (any("funnel" in k for k in s.get("CapMap") or {}), "Funnel is allowed for this computer",
+         f"run `tailscale funnel {port}` once, open the link it prints and approve, then Ctrl+C. Or in the admin console's "
+         'access controls (https://login.tailscale.com/admin/acls/file) add: "nodeAttrs": [{"target": ["autogroup:member"], '
+         '"attr": ["funnel"]}]'),
+    ]
+    if prefs and prefs.get("OperatorUser") is not None:  # Linux only: tailscaled runs as root and lets the operator change Funnel
+        steps.append((prefs["OperatorUser"] == me, "you may run Funnel without sudo", f"sudo tailscale set --operator={me}"))
+    out, blocked = [], False
+    for done, step, fix in steps:
+        out.append((None if blocked else done, step, fix))
+        blocked = blocked or not done
+    host = (s.get("DNSName") or "").rstrip(".") if not blocked else None
+    return host or None, out
+
+
+def funnel_text(port=8790, check=funnel_steps):
+    """-> (ready, the checklist with the next thing to do)."""
+    host, steps = check(port)
+    lines = ["Tailscale Funnel gives this computer a fixed public https address, free (https://tailscale.com/kb/1223/funnel):"]
+    for i, (done, step, fix) in enumerate(steps, 1):
+        lines.append(f"  [{'x' if done else '!' if done is False else ' '}] {i}. {step}")
+        if done is False:
+            lines.append(f"         next: {fix}")
+    lines.append(f"ready: https://{host}\nnext: `beeherd serve --public=tailscale`, then `beeherd invite`" if host
+                 else "then run `beeherd funnel` again.")
+    return bool(host), "\n".join(lines)
+
+
 def choose_tunnel(want="auto", which=shutil.which, funnel=funnel_host):
     """-> (kind, known public URL or None). Funnel first when it is ready: its address does not change.
     cloudflared next: no account, but a new address on every start."""
@@ -38,9 +89,8 @@ def choose_tunnel(want="auto", which=shutil.which, funnel=funnel_host):
         if host:
             return "tailscale", f"https://{host}"  # `tailscale funnel <port>` serves on 443 at the device name
         if want == "tailscale":
-            raise Err(400, "Tailscale is installed but Funnel is not ready on this device: in the admin console turn on "
-                           "HTTPS certificates and allow Funnel (`tailscale funnel <port>` prints the links): "
-                           "https://tailscale.com/kb/1223/funnel")
+            raise Err(400, "Tailscale is installed but Funnel is not ready on this device (HTTPS certificates and Funnel "
+                           "must be allowed): `beeherd funnel` checks each step and says what to do next")
     if want in ("auto", "cloudflared") and which("cloudflared"):
         return "cloudflared", None
     raise Err(400, INSTALL_HELP)

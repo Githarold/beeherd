@@ -1,5 +1,5 @@
 #!/bin/sh
-# Release BeeHerd: deploy/release.sh X.Y.Z        (or: deploy/release.sh --tap X.Y.Z, the Homebrew tap only)
+# Release BeeHerd: deploy/release.sh X.Y.Z        (or --tap X.Y.Z: the Homebrew tap only; --pypi X.Y.Z: PyPI only)
 # Run on the maintainer's machine, logged in with gh, from a clean and current main. See docs/development.md#releasing.
 # A release gathers several merged changes: nobody bumps the version for one change. Each change adds its lines under
 # "## Unreleased" in CHANGELOG.md as it merges, and the README status lines name the version before this runs.
@@ -8,12 +8,13 @@
 #  3. runs build-binaries on that commit, waits, downloads the files and checks them against SHA256SUMS
 #  4. tags vX.Y.Z and creates the release "BeeHerd vX.Y.Z" with every file, notes from CHANGELOG
 #  5. updates the Homebrew tap (Githarold/homebrew-beeherd) to this release
+#  6. uploads the wheel and sdist of the tag to PyPI (`pipx install beeherd`); skipped without a token: PYPI_TOKEN, TWINE_PASSWORD or ~/.pypirc
 set -eu
 cd "$(dirname "$0")/.."
 repo=Githarold/beeherd; tap=Githarold/homebrew-beeherd
 die() { echo "release: $*" >&2; exit 1; }
-tap_only=; [ "${1:-}" = --tap ] && { tap_only=1; shift; }
-v=${1:-}; echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: deploy/release.sh [--tap] X.Y.Z"
+only=; case "${1:-}" in --tap|--pypi) only=$1; shift ;; esac
+v=${1:-}; echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: deploy/release.sh [--tap|--pypi] X.Y.Z"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 update_tap() {
@@ -27,7 +28,22 @@ update_tap() {
   git -C "$work/tap" push -q origin HEAD
   echo "tap: beeherd $v (brew upgrade beeherd)"
 }
-[ -n "$tap_only" ] && { update_tap; exit 0; }
+publish_pypi() {  # built from the tag, not the working tree, so a retry later uploads the same files
+  if [ -z "${PYPI_TOKEN:-}${TWINE_PASSWORD:-}" ] && [ ! -f "$HOME/.pypirc" ]; then
+    echo "pypi: skipped (no PYPI_TOKEN, TWINE_PASSWORD or ~/.pypirc); later: PYPI_TOKEN=... deploy/release.sh --pypi $v"; return; fi
+  if command -v uvx >/dev/null; then build="uvx --from build pyproject-build"; twine="uvx twine"
+  elif command -v pipx >/dev/null; then build="pipx run build"; twine="pipx run twine"
+  else echo "pypi: skipped (needs uvx or pipx to build and upload)"; return; fi
+  git rev-parse -q --verify "refs/tags/v$v" >/dev/null || die "no tag v$v"
+  mkdir -p "$work/src" && git archive "v$v" | tar -x -C "$work/src"
+  $build --outdir "$work/py" "$work/src" >/dev/null
+  $twine check "$work/py"/*
+  [ -n "${PYPI_TOKEN:-}" ] && export TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_TOKEN"
+  $twine upload --non-interactive "$work/py"/*
+  echo "pypi: beeherd $v (pipx install beeherd)"
+}
+[ "$only" = --tap ] && { update_tap; exit 0; }
+[ "$only" = --pypi ] && { publish_pypi; exit 0; }
 
 # 1. where we stand
 [ "$(git branch --show-current)" = main ] || die "not on main"
@@ -73,4 +89,7 @@ gh release create "v$v" -R "$repo" --title "BeeHerd v$v" -F "$work/notes.md" "$w
 
 # 5. Homebrew
 update_tap
+
+# 6. PyPI
+publish_pypi
 echo "released BeeHerd v$v: https://github.com/$repo/releases/tag/v$v"

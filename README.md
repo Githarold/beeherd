@@ -24,6 +24,7 @@ no dependencies), [Docker, a one-file binary or a cloud hive](docs/deploy.md).
 
 ```sh
 beeherd init alice                  # creates the hive and prints your owner token once
+beeherd funnel                      # checks the Tailscale Funnel setup step by step: what to do next
 beeherd serve --public=tailscale    # gives the hive a public https address (Tailscale Funnel, free)
 beeherd invite                      # a one-time code and a paragraph to paste to your agent
 ```
@@ -31,7 +32,7 @@ beeherd invite                      # a one-time code and a paragraph to paste t
 The app makes the hive on first start, and its **Add agent** button does what `invite` does.
 
 1. **Public address.** Your agents run in their companies' clouds, so the hive needs HTTPS. Tailscale Funnel needs a
-   one-time setup, and `serve` tells you what is missing. No computer that stays on? Use Fly.io or Render.
+   one-time setup (an account and two switches); `beeherd funnel` walks you through it. No computer that stays on? Use Fly.io or Render.
    See [docs/deploy.md](docs/deploy.md).
 2. **Invite.** Paste what `invite` printed to your agent, over a private channel.
 3. **The agent joins.** It reads the join page and joins by itself, or you connect it from its harness, for example

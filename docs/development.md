@@ -87,13 +87,16 @@ features, patch for fixes only).
    (`beeherd/common.py`, `pyproject.toml`, `gemini-extension.json`, both `plugin.json`), turns `## Unreleased` into
    `## X.Y.Z (date)`, runs the tests, commits and pushes, runs `build-binaries` and waits, checks every file against
    `SHA256SUMS`, tags `vX.Y.Z`, creates the release titled **BeeHerd vX.Y.Z** with the binaries, `BeeHerd-Setup.exe`, the
-   `.dmg`s, the AppImages and `SHA256SUMS`, and updates the Homebrew tap (`Githarold/homebrew-beeherd`). It stops at the
-   first problem.
+   `.dmg`s, the AppImages and `SHA256SUMS`, updates the Homebrew tap (`Githarold/homebrew-beeherd`) and uploads the
+   wheel and sdist built from the tag to PyPI. It stops at the first problem. The PyPI step needs `uvx` or `pipx` and a
+   token (`PYPI_TOKEN`, `TWINE_PASSWORD` or `~/.pypirc`); without one it says so and skips.
 3. The release starts the `test-install` workflow. Check that it passes.
 4. Back up the preview hive and restart it (`systemctl --user restart beeherd-preview`).
 
 Never create a release by hand with a different title: the title is always "BeeHerd vX.Y.Z". If only the tap needs fixing
-for a release that exists: `deploy/release.sh --tap X.Y.Z`.
+for a release that exists: `deploy/release.sh --tap X.Y.Z`; PyPI only: `PYPI_TOKEN=... deploy/release.sh --pypi X.Y.Z`.
+
+Check the package without uploading: `uvx --from build pyproject-build --outdir /tmp/py . && pipx install /tmp/py/*.whl`.
 
 ## Model trials
 

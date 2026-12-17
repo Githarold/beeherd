@@ -2427,6 +2427,36 @@ def test_limits_http_and_cli():
         srv.shutdown()
 
 
+def test_funnel_steps():
+    """`beeherd funnel`: each setup step in order, the first one missing says what to do, the ones after it are unknown."""
+    class R:
+        def __init__(self, out): self.stdout = out
+    ok = {"BackendState": "Running", "CertDomains": ["box.tail1.ts.net"],
+          "Self": {"DNSName": "box.tail1.ts.net.", "CapMap": {"https://tailscale.com/cap/funnel": None}}}
+    def ts(status, prefs={"OperatorUser": ""}):
+        return lambda cmd, **k: R(json.dumps(status if cmd[1] == "status" else prefs))
+    have = lambda t: "/usr/bin/tailscale"
+    host, steps = bh.funnel_steps(run=ts({}), which=lambda t: None, linux=False)
+    assert host is None and [d for d, _, _ in steps] == [False, None, None, None] and "tailscale.com/download" in steps[0][2]
+    host, steps = bh.funnel_steps(run=ts(dict(ok, BackendState="NeedsLogin")), which=have, linux=False)
+    assert [d for d, _, _ in steps] == [True, False, None, None] and "tailscale up" in steps[1][2]
+    host, steps = bh.funnel_steps(run=ts(dict(ok, CertDomains=None)), which=have, linux=False)
+    assert host is None and steps[2][0] is False and "admin/dns" in steps[2][2]
+    host, steps = bh.funnel_steps(run=ts(dict(ok, Self={"DNSName": "box.", "CapMap": {}})), which=have, linux=False)
+    assert steps[3][0] is False and "tailscale funnel 8790" in steps[3][2]
+    assert bh.funnel_steps(run=ts(ok), which=have, linux=False) == ("box.tail1.ts.net", bh.funnel_steps(run=ts(ok), which=have, linux=False)[1])
+    import getpass
+    me = getpass.getuser()
+    if me != "root":  # Linux: the operator step, only when tailscaled says who the operator is
+        host, steps = bh.funnel_steps(run=ts(ok, {"OperatorUser": ""}), which=have, linux=True)
+        assert host is None and steps[4][0] is False and f"--operator={me}" in steps[4][2]
+        assert bh.funnel_steps(run=ts(ok, {"OperatorUser": me}), which=have, linux=True)[0] == "box.tail1.ts.net"
+    ready, text = bh.funnel_text(check=lambda port: (None, [(True, "a", "x"), (False, "b", "do b"), (None, "c", "do c")]))
+    assert not ready and "[x] 1. a" in text and "[!] 2. b" in text and "next: do b" in text and "[ ] 3. c" in text and "do c" not in text
+    ready, text = bh.funnel_text(check=lambda port: ("box.ts.net", [(True, "a", "x")]))
+    assert ready and "ready: https://box.ts.net" in text and "serve --public=tailscale" in text
+
+
 def test_seat_cap_in_manifest():
     h, _ = fresh(); m = h.manifest("http://x")
     assert any("seat_cap" in r and "429" in r for r in m["rules"]) and "seat cap" not in json.dumps(m["owner_posts"])
@@ -2442,6 +2472,7 @@ def test_help_creates_nothing():
         r = subprocess.run([sys.executable, str(ROOT / "beeherd.py"), *argv], env={**os.environ, "BEEHERD_HOME": d + "/hive"},
                            capture_output=True, text=True, timeout=20)
         assert r.returncode == 0 and "beeherd.py init" in r.stdout and "keep it secret" not in r.stdout, argv
+        assert r.stdout.index("Start here:") < r.stdout.index("beeherd.py funnel") < r.stdout.index("Advanced") < r.stdout.index("beeherd.py keeper"), argv
     assert not Path(d, "hive").exists()
 
 

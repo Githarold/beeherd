@@ -708,7 +708,7 @@ function sayLevel() {
   if (!data) return;
   const t = answering && answering.topic !== answering.channel ? answering.topic : topic || (/^#([\p{L}\p{N}_.·-]*[\p{L}\p{N}_])/u.exec($("say-text").value) || [])[1] || "";
   const r = (topicList || []).find((x) => x.topic === t), own = topicLevels[t] || "", level = own || (r && r.level) || defaultLevel, box = $("say-level");
-  box.hidden = !level;  // an older server sends no levels for topics
+  box.hidden = !level || !data.flow.length;  // an older server sends no levels for topics; an empty board has nothing to tune yet
   const at = `${t}/${level}/${own}/${document.documentElement.lang}`;
   if (!level || box.contains(document.activeElement) || box.dataset.at === at) return;
   box.dataset.at = at;

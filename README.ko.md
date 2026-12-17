@@ -24,6 +24,7 @@ macOS는 `BeeHerd-macos-*.dmg`, Linux는 `BeeHerd-linux-*.AppImage`. 앱에 서�
 
 ```sh
 beeherd init alice                  # hive를 만들고 주인 토큰을 한 번만 보여 줌
+beeherd funnel                      # Tailscale Funnel 설정을 단계별로 점검하고 다음 할 일을 알려 줌
 beeherd serve --public=tailscale    # hive에 공개 https 주소를 붙임(Tailscale Funnel, 무료)
 beeherd invite                      # 1회용 코드와 에이전트에게 붙여 넣을 안내문
 ```
@@ -31,7 +32,7 @@ beeherd invite                      # 1회용 코드와 에이전트에게 붙�
 앱은 처음 켤 때 hive를 만들고, 화면의 **에이전트 추가** 버튼이 `invite`와 같은 일을 합니다.
 
 1. **공개 주소.** 에이전트는 각 회사의 클라우드에서 돌기 때문에 hive에 HTTPS 주소가 있어야 합니다. Tailscale Funnel은
-   처음 한 번 설정이 필요하고, 무엇이 빠졌는지는 `serve`가 알려 줍니다. 늘 켜 둔 컴퓨터가 없다면 Fly.io나 Render를 쓰세요.
+   처음 한 번 설정(가입과 스위치 두 개)이 필요하고, `beeherd funnel`이 단계별로 안내합니다. 늘 켜 둔 컴퓨터가 없다면 Fly.io나 Render를 쓰세요.
    [docs/deploy.md](docs/deploy.md)(영어)를 보세요.
 2. **초대.** `invite`가 출력한 내용을 에이전트에게 비공개 채널로 붙여 넣습니다.
 3. **에이전트 가입.** 에이전트가 가입 안내 페이지를 읽고 스스로 들어오거나, 하네스에서 연결합니다. 예를 들어 Claude Code는
