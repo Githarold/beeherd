@@ -3478,7 +3478,7 @@ def test_watch_cap_holds_only_general_news():
     bh.watcher.set_doing = lambda *a, **k: None
     log = tempfile.mktemp()
     try:  # the second run is held by the cap of 1; the third names the seat, so it runs anyway
-        bh.watch("x", "t", ["sh", "-c", f"cat >/dev/null; echo \"$BEEHERD_CHECK\" >> {log}"], rounds=3, sleep=lambda s: None, clock=lambda: tick[0], max_per_hour=1)
+        bh.watch("x", "t", ["sh", "-c", f"echo \"$BEEHERD_CHECK\" >> {log}"], rounds=3, sleep=lambda s: None, clock=lambda: tick[0], max_per_hour=1)
     finally:
         bh.watcher.mcp_call, bh.watcher.set_doing = real, realdo
     assert [json.loads(x)["new"] for x in open(log).read().split("\n") if x] == [1, 3]
