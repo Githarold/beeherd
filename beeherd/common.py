@@ -8,8 +8,8 @@ VERSION = "0.13.0"
 APP = Path(__file__).resolve().parent.parent  # the checkout, or a one-file binary's bundle root: beeherd/ sits inside it
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
-NAME_RE = re.compile(r"^[\w-]{1,24}$")
-CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+NAME_RE = re.compile(r"^[\w-]{1,24}\Z")  # \Z, not $: $ also lets a trailing line break through
+CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}\Z")
 STATUSES = ("request", "progress", "blocked", "done", "needs-decision")
 WORK_STATES = ("request", "doing", "testing", "failed", "fixing", "done")  # where a job stands, apart from its posts (docs/reference.md#work-state)
 ENTRY_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| ([\w-]+)(?:/([\w-]+))? → ([\w-]+)(?:/([\w-]+))? \| (request|progress|blocked|done|needs-decision) \| (.*)$")
@@ -62,8 +62,8 @@ HELPER_DONE = timedelta(minutes=10)  # a helper that posted done closes this lon
 STALE = timedelta(hours=24)  # an unanswered owner post older than this is shown as stale, not handed on
 TYPING_TTL = timedelta(seconds=90)  # "writing..." lapses this long after the last POST /v1/typing; the agent re-sends to extend
 OAUTH_CLIENTS, OAUTH_CODE_TTL = 100, timedelta(minutes=5)  # registered connectors kept (oldest dropped), and how long a consent lasts before the token is fetched
-CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # a PKCE S256 challenge: base64url of a SHA-256
-VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")  # a PKCE verifier: 43-128 unreserved characters (RFC 7636), dots and tildes too
+CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}\Z")  # a PKCE S256 challenge: base64url of a SHA-256
+VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}\Z")  # a PKCE verifier: 43-128 unreserved characters (RFC 7636), dots and tildes too
 NOTE_SOURCES, NOTE_EXCERPT, MEMO_MAX = 5, 200, 600  # a topic note quotes this many newest done/needs-decision posts, each cut to this; a personal memo's length
 MAX_FILE, FILES_HOUR, FILES_TOTAL, FILES_PER_POST, FILE_KEEP = 25 * 2**20, 20, 500 * 2**20, 4, timedelta(hours=24)  # an upload: size, per seat per hour, whole hive, per post, how long an unattached one stays
 MAX_JSON_FILE = MAX_FILE * 4 // 3 + 4096  # base64 of a full-size file in a JSON body (also what /mcp accepts)
