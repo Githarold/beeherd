@@ -4,7 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 APP = Path(__file__).resolve().parent.parent  # the checkout, or a one-file binary's bundle root: beeherd/ sits inside it
 if not (APP / "view.html").exists():  # installed (pip/pipx): the view files sit under <prefix>/share/beeherd
     APP = Path(sys.prefix) / "share" / "beeherd"
