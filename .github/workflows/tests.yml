@@ -1,0 +1,27 @@
+# The self-checks on every push to main and every pull request.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04  # Python 3.12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 test_beeherd.py
+      - run: python3 deploy/test_bootstrap.py
+      - run: sh plugins/check.sh
+  windows:  # only what differs there: no flock, and an open file cannot be replaced
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -X utf8 -c "import test_beeherd as t; t.test_writers_at_once(); t.test_a_post_during_a_read_stays_unread()"

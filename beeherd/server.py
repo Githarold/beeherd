@@ -194,20 +194,26 @@ def make_handler(hive, public_url=None, app=False):
             self.end_headers()
             self.wfile.write(data)
 
-        def body(self, limit=16384):
+        def length(self, limit):
             n = int(self.headers.get("content-length") or 0)
+            if n < 0:  # read(-1) would wait for the end of the connection
+                raise Err(400, "bad content-length")
             if n > limit:
                 raise Err(413, "body too large")
+            return n
+
+        def body(self, limit=16384, any_json=False):
+            n = self.length(limit)
             try:
-                return json.loads(self.rfile.read(n) or b"{}")
+                b = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
                 raise Err(400, "invalid JSON")
+            if not any_json and not isinstance(b, dict):
+                raise Err(400, "the body must be a JSON object")
+            return b
 
         def form(self):
-            n = int(self.headers.get("content-length") or 0)
-            if n > 16384:
-                raise Err(413, "body too large")
-            return {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
+            return {k: v[0] for k, v in parse_qs(self.rfile.read(self.length(16384)).decode("utf-8", "replace")).items()}
 
         def oauth(self, method, path, q, base):
             """Discovery, registration, the owner's consent page and the token request (OAuth 2.1 with PKCE; see docs/agents.md#remote-mcp).
@@ -280,7 +286,7 @@ def make_handler(hive, public_url=None, app=False):
             if acc and not re.search(r"application/json|application/\*|\*/\*", acc):
                 return self.rpc_error(406, -32600, "Accept must allow application/json")
             try:
-                msg = self.body(MAX_JSON_FILE)  # an image goes through here as base64
+                msg = self.body(MAX_JSON_FILE, any_json=True)  # an image goes through here as base64; batches get their own answer below
             except Err as e:
                 return self.rpc_error(e.status, -32700 if e.status == 400 else -32600, str(e))
             if isinstance(msg, list):  # batches were allowed in 2025-03-26 only and are gone in later revisions
@@ -496,10 +502,11 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(200, {"ok": True, "webhook": b.get("url") or None, "signed": on, **({"context": True} if b.get("url") and b.get("context") is True else {})})
                 if method == "GET" and path == "/v1/inbox":
                     nr = parse_qs(q).get("needs_reply", [""])[0] in ("1", "true")
+                    tops = {c: len(hive.entries(c)) for c in hive.channels()}  # before the posts: one that arrives meanwhile stays unread
                     posts, you = hive.inbox(me, limit, parse_qs(q).get("unread", [""])[0] in ("1", "true"), nr), hive.you(me, base)  # before the read mark, which they compare with
                     if not nr:  # the waiting list shows only part of what is new: marking all read would hide the rest from the next unread=1
                         unread = parse_qs(q).get("unread", [""])[0] in ("1", "true")  # unread=1 marks what it showed; the plain inbox is a full catch-up
-                        hive.mark_read(me, hive.channels(), {(e["channel"], e["n"]) for e in posts} if unread else None)
+                        hive.mark_read(me, hive.channels(), {(e["channel"], e["n"]) for e in posts} if unread else None, tops)
                     return self.send(200, {"posts": posts, "yours": hive.yours(me, posts), "you": you, **hive.take_notices(me)})
                 if method == "POST" and path == "/v1/update":
                     if me != hive.state()["owner"]:
@@ -612,11 +619,13 @@ def make_handler(hive, public_url=None, app=False):
                             raise Err(404, "no such channel")
                         t = hive.helper_topic(me)  # a helper reads only its topic and what is handed to it
                         want = {k: v[0] for k, v in parse_qs(q).items() if k in ("topic", "to", "from", "status") and v[0]}
-                        es = [e for e in hive.entries(m[1]) if not t or hive.in_scope(e, me, t)]
+                        es = hive.entries(m[1])
+                        tops = {m[1]: len(es)}
+                        es = [e for e in es if not t or hive.in_scope(e, me, t)]
                         es = [e for e in es if all(e[k] == (v.lstrip("#") if k == "topic" else v) for k, v in want.items())][-limit:]
                         you, lapsed, reach = hive.you(me, base), hive.lapsed(), hive.reach(me)  # before the read mark: what is new is counted against it
                         es = [{**e, "for_you": hive.for_me(e, me, lapsed, t, reach)} for e in es]  # a raw reader sees which posts are its to answer
-                        hive.mark_read(me, [m[1]], {(e["channel"], e["n"]) for e in es})  # a filtered or cut read marks only up to what it showed
+                        hive.mark_read(me, [m[1]], {(e["channel"], e["n"]) for e in es}, tops)  # a filtered or cut read marks only up to what it showed
                         return self.send(200, {"posts": es, "you": you})
                     if method == "POST":
                         b = self.body()

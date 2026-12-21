@@ -3508,6 +3508,67 @@ def test_rules_core_and_full():
         srv.shutdown()
 
 
+def test_writers_at_once():
+    """Posts and state changes from many threads at once: every one kept, each post its own number, with flock and without (Windows)."""
+    from beeherd.hive import store
+    for lock in (store.fcntl, None):
+        with mock.patch.object(store, "fcntl", lock):
+            h, _ = fresh()
+            ns, errs = [], []
+
+            def go(i):
+                try:
+                    ns.append(h.post("owner", "general", "all", "progress", f"post {i}")["n"])
+                    h.create_channel(f"c{i}", "quiet")
+                except Exception as e:
+                    errs.append(repr(e))
+            ts = [threading.Thread(target=go, args=(i,)) for i in range(12)]
+            [t.start() for t in ts], [t.join() for t in ts]
+            assert not errs, errs
+            assert sorted(ns) == list(range(1, 13)) and sum(k.startswith("c") for k in h.state()["levels"]) == 12, (ns, h.state()["levels"])
+
+
+def test_a_post_during_a_read_stays_unread():
+    h, _ = fresh()
+    tok = agent(h, "duet")
+    h.post("owner", "general", "all", "progress", "one")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    get = lambda p: json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{p}", headers={"authorization": f"Bearer {tok}"})).read())["posts"]
+    you = h.you
+    try:
+        for i, p in enumerate(("/v1/inbox", "/v1/inbox?unread=1", "/v1/channels/general/posts")):
+            def late(*a):  # runs after the posts were collected and before they are marked read
+                h.post("owner", "general", "duet", "progress", f"late {i}")
+                return you(*a)
+            h.you = late
+            get(p)
+            h.you = you
+            assert [e["text"] for e in get("/v1/inbox?unread=1")] == [f"late {i}"], p
+    finally:
+        srv.shutdown()
+
+
+def test_bad_requests_get_an_answer():
+    import socket
+    h, _ = fresh()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def status(path, body, length):
+        with socket.create_connection(srv.server_address, timeout=5) as s:
+            s.sendall(f"POST {path} HTTP/1.1\r\ncontent-length: {length}\r\n\r\n{body}".encode())
+            return int(s.recv(100).split()[1])
+    try:
+        for path in ("/v1/join", "/oauth/register"):
+            assert [status(path, "[]", 2), status(path, "null", 4), status(path, "{}", -1)] == [400] * 3, path
+        assert status("/oauth/token", "", -1) == 400
+    finally:
+        srv.shutdown()
+    raises(400, h.join, h.invite(), "eve\n")  # a line break in a name would break the channel file's lines
+
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

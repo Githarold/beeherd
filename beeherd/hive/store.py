@@ -1,10 +1,10 @@
 """The hive on disk: state.json (token hashes only), the lock, channels and their entries, read marks."""
-import collections, json, os, secrets, threading, time
+import collections, contextlib, json, os, secrets, threading, time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 try:
     import fcntl
-except ImportError:  # Windows: no flock, so run one process per hive
+except ImportError:  # Windows: no flock, so run one process per hive; the server's own threads still take turns (Store.mutex)
     fcntl = None
 from ..common import (
     ALSO_RE, BLOCKED_RE, CHANNEL_RE, ENTRY_RE, EVENT_KEEP, FILE_TAG_RE, LS, MAIN, NAME_RE, OPTIONS_RE, PUSH_GAP, URGENT_RE,
@@ -13,9 +13,21 @@ from ..common import (
 from ..net import post_push, post_webhook
 
 
+def swap(tmp, p):
+    """Put tmp in p's place. Windows refuses while another thread has p open, for the moment a read takes: try again."""
+    for i in range(50):
+        try:
+            return tmp.replace(p)
+        except PermissionError:
+            if os.name != "nt" or i == 49:
+                raise
+            time.sleep(0.01)
+
+
 class Store:
     def __init__(self, home, clock=lambda: datetime.now(timezone.utc)):
         self.home, self.clock = Path(home), clock
+        self.mutex, self.parsed = threading.Lock(), {}  # parsed: channel -> (what it was read from, its entries)
         self.deliver, self.retry_waits = post_webhook, (2, 10)  # three tries at most; polling covers the rest
         self.push_deliver, self.push_gap = post_push, PUSH_GAP  # injectable, like deliver; one push per gap at most
         self.push_at, self.push_due, self.push_lock = -1e9, False, threading.Lock()
@@ -54,7 +66,7 @@ class Store:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False), encoding="utf-8")
         os.chmod(tmp, 0o600)
-        tmp.replace(p)
+        swap(tmp, p)
         self.publish("view", {})  # something in the state changed: the owner's view asks again
 
     def need(self):
@@ -63,11 +75,13 @@ class Store:
             raise Err(503, "hive not initialised; run: beeherd.py init <owner>")
         return st
 
+    @contextlib.contextmanager
     def lock(self):
-        f = open(self.home / ".lock", "w")
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
-        return f
+        """One writer at a time: the mutex between this process's threads, flock between processes (the server and the CLI)."""
+        with self.mutex, open(self.home / ".lock", "w") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield
 
     def stamp(self, delta=timedelta()):
         return (self.clock() + delta).strftime("%Y-%m-%d %H:%M")
@@ -101,8 +115,15 @@ class Store:
         may_continue: an owner post under a minute old; more may follow, so read to the last one before answering."""
         st = self.state() or {}
         p, owner, agents = self.home / "channels" / f"{channel}.md", st.get("owner"), st.get("agents", {})
+        if not p.exists():
+            return []
+        # one check asks for every channel dozens of times: parse again only when the file, the agents or the minute changed
+        at, now = p.stat(), self.stamp()
+        key, hit = (at.st_mtime_ns, at.st_size, owner, tuple(agents), now), self.parsed.get(channel)
+        if hit and hit[0] == key:
+            return [dict(e) for e in hit[1]]  # copies: callers add fields (needs_reply, lapsed, ...)
         out, recent = [], self.stamp(-timedelta(minutes=1))
-        for line in p.read_text(encoding="utf-8").split("\n") if p.exists() else []:  # not splitlines(): LS is inside an entry
+        for line in p.read_text(encoding="utf-8").split("\n"):  # not splitlines(): LS is inside an entry
             m = ENTRY_RE.match(line)
             if m:
                 t = m[7].replace(LS, "\n")
@@ -117,7 +138,6 @@ class Store:
                                 topic=topics[0], topics=topics, tagged=tagged, mentions=list(dict.fromkeys(mentions(t, agents) + also)), owner=m[2] == owner, may_continue=m[2] == owner and m[1] >= recent,
                                 urgent=u and {"reason": u[1], "deadline": u[2], "blocked_on": u[3], "why": u[4]},
                                 blocked=b and {"reason": b[1], "until": b[2]}))
-        now = self.stamp()
         for e in out:  # a blocked post is overdue once its time is up and nobody has posted on the topic after it
             if e["blocked"]:
                 e["blocked"]["overdue"] = e["blocked"]["until"] < now and not any(on_thread(e, x) for x in out[e["n"]:])
@@ -126,11 +146,13 @@ class Store:
                 on = [x for x in out[e["n"]:] if on_thread(e, x)]  # shortcut: this room only; entries() reads one channel
                 e["urgent"]["answered_at"] = next((x["time"] for x in on if answers(e, x)), None)
                 e["urgent"]["expired"] = bool(e["urgent"]["deadline"] and e["urgent"]["deadline"] < now and not on)
-        return out
+        self.parsed[channel] = (key, out)
+        return [dict(e) for e in out]
 
-    def mark_read(self, agent, channels, shown=None):
+    def mark_read(self, agent, channels, shown=None, tops=None):
         """shown: the (channel, n) a reader was actually given. With it, a channel is marked only up to its first unread post for
-        this seat that was left out (by a limit or a filter), so a partial read never hides the rest from the next unread=1."""
+        this seat that was left out (by a limit or a filter), so a partial read never hides the rest from the next unread=1.
+        tops: channel -> its post count before the reader's posts were collected; a post that arrived since stays unread."""
         skipped = {}
         if shown is not None:
             for e in self.new_for(agent):
@@ -140,7 +162,8 @@ class Store:
             r = self.reads.setdefault(agent, {"at": [], "seen": {}})
             r["at"] = (r["at"] + [self.clock()])[-2:]
             for c in channels:
-                r["seen"][c] = max(r["seen"].get(c, 0), skipped[c] - 1) if c in skipped else len(self.entries(c))
+                n = min(len(self.entries(c)), (tops or {}).get(c, float("inf")), skipped.get(c, float("inf")) - 1)
+                r["seen"][c] = max(r["seen"].get(c, 0), n)
             self.save_reads()
 
     def save_reads(self):
@@ -149,4 +172,4 @@ class Store:
                                                          **({"rules": x["rules"]} if x.get("rules") else {}),
                                                          **({"looked": [t.isoformat() for t in x["looked"]]} if x.get("looked") else {})}
                                                      for a, x in self.reads.items()}), encoding="utf-8")
-        p.with_suffix(".tmp").replace(p)
+        swap(p.with_suffix(".tmp"), p)

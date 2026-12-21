@@ -63,6 +63,7 @@ Submitting to public listings was not done. A maintainer who wants it would:
   `ubuntu-22.04` (x86_64, oldest glibc available), `ubuntu-22.04-arm`, `macos-15` (arm64), `macos-15-intel` and, when
   ticked, `windows-2022`. It smoke-tests each (`--version`, `init`, `serve`, a few fetches) and uploads each binary and a
   `SHA256SUMS` as workflow artifacts only: no release, no tag, no registry.
+- `.github/workflows/tests.yml` runs the tests on every push to `main` and every pull request, and the locking tests on Windows.
 - `.github/workflows/test-install.yml` runs after a release: `install.sh`, Homebrew and the PowerShell line against the new
   release. CI also runs install, first run, update, Quit and removal of the desktop apps against a fake release.
 

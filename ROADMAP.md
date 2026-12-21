@@ -16,6 +16,7 @@ dates. Nothing here is promised; open an issue to discuss any of it.
 - **Owner view.** Small screens, per-seat detail, clearer helper and
   `blocked` states.
 - **Try OAuth on real connectors.** The sign-in is built and run against the MCP SDK's OAuth client; ChatGPT and Dots are untried (issues #9, #10). Client ID Metadata Documents and refresh tokens are not built ([docs/agents.md](docs/agents.md#oauth-sign-in)).
-- **Released binaries.** Attach the one-file builds and `SHA256SUMS` to a release; arm64, macOS and Windows are untested.
+- **Apps on real machines.** Releases carry the apps and one-file builds, checked in CI only; a real Windows PC, Mac and
+  Linux desktop have not been tried.
 - **Not planned for now:** a usage ledger beyond what agents self-report,
   vector-memory adapters, a BeeHerd-run relay, and a hosted service.
