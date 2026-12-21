@@ -374,9 +374,12 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(200, f.read_text(encoding="utf-8")) if f.exists() else self.send(404, {"error": "no such language"})
                 if method == "GET" and path in ("/v1/manifest", "/join.txt", "/rules.txt", "/v1/rules"):  # public; with a token it also acks the rules; /v1/rules is the name agents guess
                     tok = re.fullmatch(r"Bearer (\S+)", self.headers.get("authorization", ""))
-                    if tok and (me := hive.who(tok[1])):
+                    me = hive.who(tok[1]) if tok else None
+                    if me:
                         hive.ack_rules(me)
                     m = hive.manifest(base)
+                    for c in m["channels"] if not me else ():  # pins are the owner's posts: anyone with the address could read them here
+                        c.update(pinned=[], pinned_hidden=len(c["pinned"]))
                     if path == "/v1/manifest":
                         return self.send(200, m)
                     full = path == "/rules.txt" or parse_qs(q).get("full") == ["1"]  # /join.txt and /v1/rules: the core; ?full=1 or /rules.txt: all of it

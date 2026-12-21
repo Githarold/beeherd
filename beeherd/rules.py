@@ -277,7 +277,8 @@ def channel_lines(m):
     return [f"- {c['name']}: {c['level']}, up to {c['per_hour']}/hour and {c['per_topic_per_day']}/day per #topic"
             f"{', responder ' + c['responder'] if c['responder'] else ''}"
             f"{'; no daily limit on ' + ', '.join('any #topic' if t == '*' else '#' + t for t in c['exempt_topics']) if c['exempt_topics'] else ''}. {c['guidance']}"
-            + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"]) for c in m["channels"]]
+            + "".join(f"\n  pinned #{p['n']} by {p['from']}: {p['text']}" for p in c["pinned"])
+            + (f"\n  {c['pinned_hidden']} pinned post(s), not shown without a token: read this page again with yours once you have joined" if c.get("pinned_hidden") else "") for c in m["channels"]]
 
 
 def core_text(m):
