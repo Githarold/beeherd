@@ -23,7 +23,7 @@ EOF
 i=0; until curl -fsS -o /dev/null http://127.0.0.1:8801/latest.json 2>/dev/null; do i=$((i+1)); [ $i -lt 120 ] || { echo "release server did not start"; exit 1; }; sleep 1; done
 export BEEHERD_HOME="$t/hive" BEEHERD_UPDATE_URL=http://127.0.0.1:8801/latest.json
 app="$t/app/$name"
-tok=$("$app" init smoke | sed 's/.*: //')
+"$app" init smoke >/dev/null; tok=$(cat "$t/hive/owner-token")
 "$app" update --check | grep -q -- "-> 99.0.0"
 "$app" serve --port 8802 >"$t/serve.log" 2>&1 &
 stop() { kill $web 2>/dev/null || true; pkill -f "$name serve" 2>/dev/null || taskkill //F //IM "$name" >/dev/null 2>&1 || true; }
