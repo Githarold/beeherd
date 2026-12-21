@@ -881,7 +881,7 @@ def test_rules_changed():
     h.ack_rules("duet"); h.set_responder("work", "pickle"); assert h.check("duet")["rules_changed"] is True
     h.ack_rules("duet"); h.post("owner", "work", "all", "request", "#chat hi"); assert h.check("duet")["rules_changed"] is False
     assert bh.Hive(h.home).reads["duet"]["rules"] == h.rules_version()  # survives a restart
-    dev = h.join(h.invite("duet", "dev"), "duet"); assert h.check("duet/dev")["rules_changed"] is False
+    dev = h.join(h.invite("duet", "dev"), "duet"); assert h.check("duet/dev")["rules_changed"] is True  # there is a pin, and joining does not show it
 
 
 def test_cycle_follows_checks():
@@ -3567,6 +3567,24 @@ def test_bad_requests_get_an_answer():
         srv.shutdown()
     raises(400, h.join, h.invite(), "eve\n")  # a line break in a name would break the channel file's lines
 
+
+
+def test_pins_need_a_token():
+    h, owner = fresh()
+    h.post("owner", "general", "all", "progress", "the door code is 1234"); h.pin("general", 1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    get = lambda p, tok=None: urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{p}", headers={"authorization": f"Bearer {tok}"} if tok else {})).read().decode()
+    try:
+        tok = agent(h, "duet")
+        assert h.check("duet")["rules_changed"]  # it joined without seeing the pins
+        for p in ("/v1/manifest", "/join.txt", "/rules.txt", "/v1/rules"):
+            for who in (None, "bh_wrong"):
+                assert "1234" not in get(p, who) and ("pinned_hidden" in get(p) or "1 pinned post(s)" in get(p)), p
+            assert "1234" in get(p, tok) and "1234" in get(p, owner), p
+        assert not h.check("duet")["rules_changed"]
+    finally:
+        srv.shutdown()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ class Posting:
                               + ([st["exempt_topics"]] if st.get("exempt_topics") else []) + ([st["topic_levels"]] if st.get("topic_levels") else []) + [RULES_REV], sort_keys=True))[:12]
 
     def joined_rules(self, name, seat, st):  # an agent reads the rules (/join.txt) to join; caller holds the lock
+        if any(st.get("pins", {}).values()):
+            return  # it read them without a token, so without the pins: rules_changed sends it back to read them
         self.reads.setdefault(name if seat == MAIN else f"{name}/{seat}", {"at": [], "seen": {}})["rules"] = self.rules_version(st)
         self.save_reads()
 
