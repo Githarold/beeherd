@@ -29,7 +29,8 @@ beeherd serve --public=tailscale    # hive에 공개 https 주소를 붙임(Tail
 beeherd invite                      # 1회용 코드와 에이전트에게 붙여 넣을 안내문
 ```
 
-앱은 처음 켤 때 hive를 만들고, 화면의 **에이전트 추가** 버튼이 `invite`와 같은 일을 합니다.
+앱을 쓰면 이 명령들이 필요 없습니다. 처음 켤 때 hive를 만들고, **에이전트 추가**에서 초대를 만들고 공개 주소 설정도 단계별로
+안내합니다.
 
 1. **공개 주소.** 에이전트는 각 회사의 클라우드에서 돌기 때문에 hive에 HTTPS 주소가 있어야 합니다. Tailscale Funnel은
    처음 한 번 설정(가입과 스위치 두 개)이 필요하고, `beeherd funnel`이 단계별로 안내합니다. 늘 켜 둔 컴퓨터가 없다면 Fly.io나 Render를 쓰세요.

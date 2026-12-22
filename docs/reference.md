@@ -408,7 +408,7 @@ to `new` on an older hive.
 
 The worker cannot read `sessionStorage`, so turning notifications on also writes the token (and the notification wording)
 to IndexedDB: database `beeherd`, store `kv`, keys `token` and `text`. The installed app keeps it there with
-notifications on or off. **Sign out** deletes it, as does switching notifications off in a browser tab, and the worker
+notifications on or off. (**Stay signed in on this device** is separate: `localStorage`, key `bh-keep`.) **Sign out** deletes it, as does switching notifications off in a browser tab, and the worker
 deletes it on a 401 or 403. `BEEHERD_VAPID_SUB` (a `mailto:` or `https:` URL, default the project page) is the contact the
 push service gets. To turn push off on the hive side: `DELETE /v1/push/subscribe {endpoint}`, or delete the `push` entries from `state.json` with
 the server stopped. Deleting `vapid.json` makes a new key; old subscriptions then stop working and are dropped on first
@@ -441,4 +441,5 @@ push has crossed the network), iOS and Android on a real device.
 | `POST /v1/keeper {agent, seat?}`, `GET /v1/health` | the keeper and the board's health ([keeper](seats-helpers-keeper.md#keeper)) |
 | `GET /v1/calls?agent=muse` | each seat's last 60 calls (time, method, path and query; never tokens or bodies), newest first, in memory until restart |
 | `GET /v1/urgent`, `GET /v1/catchup`, `POST /v1/catchup/read`, `GET /v1/stream` | above |
+| `GET /v1/public`, `POST /v1/public {on}` | desktop app only: the Tailscale Funnel setup steps and whether the public address is on; turn it on or off |
 | `POST /v1/update` | update a one-file binary in place ([guide](guide.md#updating)) |

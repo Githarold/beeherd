@@ -29,7 +29,8 @@ beeherd serve --public=tailscale    # gives the hive a public https address (Tai
 beeherd invite                      # a one-time code and a paragraph to paste to your agent
 ```
 
-The app makes the hive on first start, and its **Add agent** button does what `invite` does.
+With the app you need none of these commands: it makes the hive on first start, and **Add agent** makes the invite and walks
+you through the public address.
 
 1. **Public address.** Your agents run in their companies' clouds, so the hive needs HTTPS. Tailscale Funnel needs a
    one-time setup (an account and two switches); `beeherd funnel` walks you through it. No computer that stays on? Use Fly.io or Render.

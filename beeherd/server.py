@@ -1,5 +1,5 @@
 """The HTTP server: the request handler (every route), `serve` arguments, public tunnels and the OAuth consent page."""
-import base64, collections, getpass, html, ipaddress, json, queue, re, shutil, subprocess, sys, threading, time
+import base64, collections, getpass, html, ipaddress, json, os, queue, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from .common import APP, CHALLENGE_RE, MAIN, MAX_FILE, MAX_JSON_FILE, MAX_STREAMS, STATIC, STREAM_PING, VERSION, Err, seat_of
@@ -17,7 +17,22 @@ INSTALL_HELP = """no tunnel tool is ready. Set up one, then run `serve --public`
     https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"""
 
 
-def funnel_host(run=subprocess.run):
+TAILSCALE_AT = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale",
+                r"C:\Program Files\Tailscale\tailscale.exe")
+
+
+def find_tool(name):
+    """A tunnel tool's path. An app started from Finder, or before Tailscale was installed, does not have it on its PATH."""
+    return shutil.which(name) or (next((p for p in TAILSCALE_AT if os.path.exists(p)), None) if name == "tailscale" else None)
+
+
+def tool(cmd, start=subprocess.run, **kw):
+    """Run a tunnel tool. TAILSCALE_BE_CLI: the Mac app's binary opens its window without it. No console window on Windows."""
+    return start([find_tool(cmd[0]) or cmd[0], *cmd[1:]], env={**os.environ, "TAILSCALE_BE_CLI": "1"},
+                 **({"creationflags": 0x08000000} if os.name == "nt" else {}), **kw)
+
+
+def funnel_host(run=tool):
     """This device's Funnel hostname, or None unless the tailnet allows Funnel here and issues HTTPS certificates.
     Checked up front: without them `tailscale funnel` waits silently for an admin instead of failing."""
     try:
@@ -30,7 +45,7 @@ def funnel_host(run=subprocess.run):
     return (s.get("DNSName") or "").rstrip(".") or None
 
 
-def funnel_steps(port=8790, run=subprocess.run, which=shutil.which, linux=sys.platform.startswith("linux")):
+def funnel_steps(port=8790, run=tool, which=find_tool, linux=sys.platform.startswith("linux")):
     """Tailscale Funnel's one-time setup -> (public host or None, [(done, step, what to do)]); `beeherd funnel` prints it.
     A step after the first one not done is unknown (None): its check needs the earlier ones."""
     def tsjson(*a):
@@ -81,7 +96,7 @@ def funnel_text(port=8790, check=funnel_steps):
     return bool(host), "\n".join(lines)
 
 
-def choose_tunnel(want="auto", which=shutil.which, funnel=funnel_host):
+def choose_tunnel(want="auto", which=find_tool, funnel=funnel_host):
     """-> (kind, known public URL or None). Funnel first when it is ready: its address does not change.
     cloudflared next: no account, but a new address on every start."""
     if want in ("auto", "tailscale") and which("tailscale"):
@@ -124,6 +139,124 @@ def wait_for_url(proc, known=None, timeout=30):
         said = " / ".join(tail) or "no output"
         raise Err(502, f"the tunnel did not come up ({' '.join(proc.args)}): {said}")
     return found["url"]
+
+
+def approve_link(port, wait=8):
+    """The page where the owner allows Funnel (and HTTPS certificates with it): `tailscale funnel` prints it, then waits. None if it did not."""
+    try:
+        p = tool(tunnel_cmd("tailscale", port), start=subprocess.Popen, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except OSError:
+        return None
+    t = threading.Timer(wait, p.terminate)
+    t.start()
+    try:
+        return next((m[0] for line in p.stdout if (m := re.search(r"https://login\.tailscale\.com/\S+", line))), None)
+    finally:
+        t.cancel()
+        p.terminate()
+        p.wait()
+
+
+class Tunnel:
+    """The tunnel in front of this server: `serve --public` starts it, and the app's owner turns Funnel on and off from the view.
+    It is started again when it drops. The app's choice is the file `app-public` (it holds the address), so it outlives a restart."""
+    def __init__(self, hive, handler, port):
+        self.hive, self.handler, self.port, self.saved = hive, handler, port, hive.home / "app-public"
+        self.proc = self.off = self.error = self.link = None  # off: an Event while the tunnel is wanted
+        self.busy = threading.Lock()
+
+    def up(self, kind):
+        kind, known = choose_tunnel(kind)
+        self.proc = tool(tunnel_cmd(kind, self.port), start=subprocess.Popen, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.handler.public = url = wait_for_url(self.proc, known)  # a quick tunnel comes back at a new URL
+        if known and not self.hive.state().get("public_url"):  # Funnel's address is fixed: pin it so `invite` knows it (`beeherd url off` undoes)
+            self.hive.set_public_url(url)
+        self.error = None
+        print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops; restarted if it drops)", flush=True)
+        return url
+
+    def start(self, kind):
+        self.off = off = threading.Event()
+        try:
+            url = self.up(kind)
+        except BaseException:
+            self.off = None
+            raise
+        threading.Thread(target=self.keep, args=(kind, off), daemon=True).start()
+        return url
+
+    def resume(self):
+        """The app starts with the public address on: in the background, as Tailscale may still be starting too."""
+        if self.saved.exists():
+            self.off = threading.Event()
+            threading.Thread(target=self.keep, args=("tailscale", self.off, 0), daemon=True).start()
+
+    def keep(self, kind, off, wait=10):  # the tunnel dies with its daemon (an upgrade restarts tailscaled); without this BeeHerd serves only locally
+        while True:
+            if self.proc:
+                self.proc.wait()
+                if off.is_set():
+                    return
+                self.error = self.error or "the tunnel stopped"
+                print(f"tunnel stopped (exit {self.proc.returncode}); starting it again in {wait}s", file=sys.stderr, flush=True)
+            if off.wait(wait):
+                return
+            try:
+                self.up(kind)
+                wait = 10
+            except (Err, OSError) as e:
+                self.error = str(e)
+                print(f"tunnel did not come up: {e}", file=sys.stderr, flush=True)
+                wait = min(max(wait, 5) * 2, 300)
+            if off.is_set():  # turned off while it was starting
+                return self.close()
+
+    def close(self):
+        if self.off:
+            self.off.set()
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)  # a restart right after this must find the port free at Tailscale
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+    def switch(self, on):
+        """The owner's switch in the app."""
+        with self.busy:
+            if on and not self.off:
+                self.saved.write_text(self.start("tailscale"), encoding="utf-8")
+            elif not on and self.off:
+                self.close()
+                url = self.saved.read_text(encoding="utf-8") if self.saved.exists() else None
+                self.saved.unlink(missing_ok=True)
+                if url and self.hive.state().get("public_url") == url:  # an address of the owner's own stays
+                    self.hive.set_public_url(None)
+                self.off = self.error = self.handler.public = None
+        return self.state()
+
+    def state(self):
+        return {"on": bool(self.off), "error": self.error}
+
+    def setup(self):
+        """state() and, while it is off, Funnel's one-time setup: every step, and for the first one missing what to open or run."""
+        if self.off:
+            return self.state()
+        linux, (host, steps) = sys.platform.startswith("linux"), funnel_steps(self.port)
+        rows = [{"step": k, "done": bool(done)} for k, (done, *_) in zip(("installed", "signed_in", "https", "funnel", "operator"), steps)]
+        todo = next(((r, fix) for r, (done, _, fix) in zip(rows, steps) if not done), None)
+        if todo:
+            r, fix = todo
+            if r["step"] == "installed":
+                r.update(link="https://tailscale.com/download", **({"command": "curl -fsSL https://tailscale.com/install.sh | sh"} if linux else {}))
+            elif r["step"] == "signed_in" and linux:
+                r["command"] = "sudo tailscale up"
+            elif r["step"] in ("https", "funnel"):
+                self.link = self.link or approve_link(self.port)
+                r["link"] = self.link or ("https://login.tailscale.com/admin/dns" if r["step"] == "https" else "https://login.tailscale.com/admin/acls/file")
+            elif r["step"] == "operator":
+                r["command"] = fix
+        return {**self.state(), "ready": bool(host), "steps": rows}
 
 
 def serve_args(argv):
@@ -179,6 +312,7 @@ def make_handler(hive, public_url=None, app=False):
     class H(BaseHTTPRequestHandler):
         server_version = "BeeHerd"
         public = public_url  # set by `serve --public`; wins over Host-derived URLs in the manifest
+        tunnel = None  # a Tunnel, set by `serve`
         app_mode = app  # `serve --app`: the one-time login link and the owner's "Quit" are on
 
         def log_message(self, *a):
@@ -534,7 +668,11 @@ def make_handler(hive, public_url=None, app=False):
                 if method == "GET" and path == "/v1/view":
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")
-                    return self.send(200, {**hive.view(), "base_url": base, **({"app": True} if self.app_mode else {})})
+                    return self.send(200, {**hive.view(), "base_url": base, **({"app": True} if self.app_mode else {}), **({"public": self.tunnel.state()} if self.app_mode and self.tunnel else {})})
+                if path == "/v1/public" and method in ("GET", "POST") and self.app_mode and self.tunnel:
+                    if me != hive.state()["owner"]:
+                        raise Err(403, "owner only")
+                    return self.send(200, self.tunnel.setup() if method == "GET" else self.tunnel.switch(self.body().get("on") is True))
                 if method == "POST" and path == "/v1/quit" and self.app_mode:
                     if me != hive.state()["owner"]:
                         raise Err(403, "owner only")

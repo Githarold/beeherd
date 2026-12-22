@@ -424,6 +424,19 @@ function linkTopics(box, e) {
 const gist = (e) => e.text.replace(/^(\s*#\S+)+\s*/, "").replace(/\s+/g, " ").slice(0, 240);
 const dueChip = (u) => el("span", `chip ${u.expired ? "bad" : "due"}`, `${T.urgent} · ${u.deadline ? `${T.due} ${when(u.deadline).textContent}` : `${T.waiting} ${u.blocked_on}`}`);
 
+// A decision's options as buttons; one press answers it.
+const choices = (e, first = "") => (e.options || []).map((o, i) => {
+  const b = el("button", i ? "" : first, o);
+  b.type = "button";
+  b.onclick = async () => {
+    for (const x of b.parentElement.children) x.disabled = true;
+    if (answering && answering.channel === e.channel && answering.n === e.n) done();
+    await act(`${chan(e.channel, "posts")}/${e.n}/answer`, { choice: i });
+    render();
+  };
+  return b;
+});
+
 // Over the composer while the owner answers a post: who asks, what, and for a waiting decision a way to settle it without a reply.
 function replying(e) {
   answering = e;
@@ -435,12 +448,7 @@ function replying(e) {
   $("replying-text").textContent = gist(e);
   $("reply-settle").hidden = !queued;
   // The asker's own options (docs/reference.md#decisions-options-and-catch-up): one press answers. Typing another answer stays possible.
-  $("replying-opts").replaceChildren(...(queued ? e.options || [] : []).map((o, i) => {
-    const b = el("button", i ? "" : "primary", o);
-    b.type = "button";
-    b.onclick = async () => { done(); await act(`${chan(e.channel, "posts")}/${e.n}/answer`, { choice: i }); render(); };
-    return b;
-  }));
+  $("replying-opts").replaceChildren(...(queued ? choices(e, "primary") : []));
   $("replying-opts").hidden = !$("replying-opts").children.length;
 }
 
@@ -505,6 +513,8 @@ function render() {
   drawUpdate(d.update);
   drawInvite();
   $("quit").hidden = !d.app;
+  $("set-public").hidden = !d.public;
+  if (d.public) $("set-public-at").textContent = d.public.error ? T.pub_down : d.public.on ? d.base_url : T.pub_is_off;
   options($("mk-level"), levelOpts());
 
   const crew = d.now.filter((a) => a.agent !== d.owner);  // the owner knows what the owner is doing
@@ -577,7 +587,8 @@ function render() {
   // the board keeps a note per room: ask the room of the topic's newest result, which is what the note quotes
   if (topic && shown.length) loadNote(shown.findLast((e) => e.status === "done" || e.status === "needs-decision") || shown.at(-1), shown.at(-1));
   flow.replaceChildren(...(shown.length ? shown.map(post) : [el("li", "blank", null,
-    el("b", "", topic ? T.no_posts_in.replace("{channel}", `#${topic}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint))]));
+    el("b", "", topic ? T.no_posts_in.replace("{channel}", `#${topic}`) : T.no_posts), el("span", "", d.now.length < 2 ? T.no_agents : T.no_posts_hint),
+    ...(d.now.length < 2 ? [Object.assign(el("button", "", T.add_agent), { type: "button", onclick: () => $("add-agent").click() })] : []))]));
   if (atEnd) flow.scrollTo({ top: flow.scrollHeight, behavior: known ? "smooth" : "instant" });  // newest is at the bottom, next to the input
   sayLevel();
 
@@ -588,6 +599,8 @@ function render() {
   $("queue").replaceChildren(...d.queue.map((e) => {
     const item = row(e, "you", same(answering, e), () => openPost(e, true), `${e.from} · ${gist(e)}`, ...meta(e),
       ...(e.urgent ? [dueChip(e.urgent)] : []), ...(e.files && e.files.length ? [el("span", "chip", T.images_n.replace("{n}", e.files.length))] : []));
+    // Answered right here, but only when the row shows the whole question: a cut text or a picture is for the thread.
+    if ((e.options || []).length && gist(e).length < 240 && !(e.files || []).length) { item.classList.add("whole"); item.append(el("div", "opts", null, ...choices(e))); }
     if (known && !known.has(`q/${e.channel}/${e.n}`)) item.classList.add("new");
     return item;
   }));
@@ -630,13 +643,14 @@ async function refresh() {
   $("open").disabled = true;
   try { r = await fetch("/v1/view", { headers: { authorization: `Bearer ${token}` } }); } catch { r = null; }
   $("open").disabled = false;
-  if (r && (r.status === 401 || r.status === 403)) return signOut(T.denied);
+  if (r && (r.status === 401 || r.status === 403)) { localStorage.removeItem("bh-keep"); return signOut(T.denied); }
   if (!r || !r.ok) {
     $("sync").className = "bad";
     $("sync").textContent = $("gate-msg").textContent = T.offline;
     return;
   }
   sessionStorage.setItem("bh", token);
+  if ($("token").value) { if ($("remember").checked) localStorage.setItem("bh-keep", token); else localStorage.removeItem("bh-keep"); }
   $("token").value = $("gate-msg").textContent = "";
   $("gate").hidden = true;
   $("app").hidden = false;
@@ -661,7 +675,9 @@ async function refresh() {
 }
 
 $("auth").addEventListener("submit", (e) => { e.preventDefault(); refresh(); });
-$("signout").addEventListener("click", () => signOut());
+$("signout").addEventListener("click", () => { localStorage.removeItem("bh-keep"); signOut(); });
+// Signing out in one tab of a remembered device signs out its other tabs too.
+window.addEventListener("storage", (e) => { if (e.key === "bh-keep" && !e.newValue && e.oldValue === sessionStorage.getItem("bh")) signOut(); });
 // On a phone the rare controls (pin, revoke) stay folded until their row is tapped. The mark is on the element only:
 // the next refresh that redraws the list folds it again, which is what a list that just changed should do.
 for (const id of ["flow"]) $(id).addEventListener("click", (e) => {
@@ -949,8 +965,11 @@ function drawInvite() {
   $("inv-make").hidden = $("inv-name").readOnly = !!invite;
   // agents elsewhere need the hive's public address, not the one this page came in on (often 127.0.0.1)
   const url = (invite && invite.url) || data.base_url || location.origin;
-  $("inv-warn").hidden = $("inv-local-row").hidden = url.startsWith("https://");
-  $("inv-warn").textContent = T.inv_not_public.replace("{url}", url);
+  $("inv-local-row").hidden = url.startsWith("https://");
+  $("inv-warn").hidden = $("inv-local-row").hidden || $("inv-local").checked;
+  $("inv-public").hidden = $("inv-warn").hidden || !data.public;  // the app turns it on itself; a server started by hand says the command
+  $("inv-warn").textContent = data.public ? T.inv_not_public_app : T.inv_not_public.replace("{url}", url);
+  $("inv-local").disabled = !!invite;
   if (!invite) return;
   const kind = $("inv-kind").value, name = $("inv-name").value;
   const join = `curl -d '{"invite":"${invite.code}","name":"${name}"}' ${url}/v1/join`;
@@ -975,6 +994,7 @@ $("add-agent").addEventListener("click", () => {
   $("invite").showModal();
 });
 $("inv-kind").addEventListener("change", drawInvite);
+$("inv-local").addEventListener("change", () => { $("inv-msg").textContent = ""; drawInvite(); });
 $("inv-name").addEventListener("input", () => ($("inv-msg").textContent = ""));
 $("inv-x").addEventListener("click", () => $("invite").close());
 $("invite").addEventListener("close", () => (invite = null, $("inv-text").textContent = ""));
@@ -994,6 +1014,53 @@ $("inv-form").addEventListener("submit", async (e) => {
   $("inv-copy").textContent = T.keep_copy;
   drawInvite();
 });
+
+// The app's public address (Tailscale Funnel): the setup steps, one thing to do at a time, then a switch the app keeps on.
+async function publicAsk(on) {  // on: undefined looks, true and false switch
+  const buttons = $("public").querySelectorAll("button:not(#pub-x)");
+  $("pub-msg").textContent = "";
+  if (on === undefined && !$("pub-steps").children.length) $("pub-text").textContent = T.pub_looking;
+  if (on) $("pub-text").textContent = T.pub_starting;
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/v1/public", { headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" },
+      ...(on === undefined ? {} : { method: "POST", body: JSON.stringify({ on }) }) });
+    const b = await r.json();
+    if (!r.ok) { $("pub-text").textContent = ""; return fail(r.status, b.error, $("pub-msg")); }
+    if (on !== undefined) await refresh();
+    if (on === false) return publicAsk();
+    drawPublic(b);
+  } catch { fail(0, T.offline, $("pub-msg")); }
+  finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+function drawPublic(p) {
+  $("pub-text").textContent = p.error ? T.pub_down : p.on ? T.pub_is_on.replace("{url}", data.base_url) : p.ready ? T.pub_ready : T.pub_steps;
+  $("pub-text").title = p.error || "";
+  $("pub-off").hidden = !p.on; $("pub-on").hidden = !p.ready; $("pub-again").hidden = p.on || p.ready;
+  const next = (p.steps || []).find((s) => !s.done);
+  $("pub-steps").hidden = !next;
+  $("pub-steps").replaceChildren(...(next ? p.steps : []).map((s) => {
+    const li = el("li", s.done ? "done" : s === next ? "next" : "", null, el("b", "", T[`pub_${s.step}`]));
+    if (s.done) li.append(el("span", "sub", ` ${T.pub_done}`));
+    if (s !== next) return li;
+    li.append(el("p", "", T[`pub_${s.step}_do`]));
+    if (s.command) li.append(el("p", "sub", T.pub_run), el("code", "", s.command));
+    if (s.link) { const a = el("a", "", T.pub_link); a.href = s.link; a.target = "_blank"; a.rel = "noopener"; li.append(a); }
+    return li;
+  }));
+}
+function openPublic() {
+  $("pub-steps").replaceChildren();
+  $("pub-off").hidden = $("pub-on").hidden = $("pub-again").hidden = true;
+  $("public").showModal();
+  publicAsk();
+}
+for (const id of ["inv-public", "set-public-open"]) $(id).addEventListener("click", openPublic);
+$("pub-x").addEventListener("click", () => $("public").close());
+$("pub-again").addEventListener("click", () => publicAsk());
+$("pub-on").addEventListener("click", () => publicAsk(true));
+$("pub-off").addEventListener("click", async () => { if (await ask(T.pub_off_confirm, T.pub_off)) publicAsk(false); });
+window.addEventListener("focus", () => { if ($("public").open && !$("pub-again").hidden && !$("pub-again").disabled) publicAsk(); });  // back from Tailscale's page
 
 // The desktop app opens the page with a one-time link (#login=...): it signs the owner in, or on the first run asks for
 // the owner's name and makes the hive. The link leaves the address bar at once.
@@ -1039,6 +1106,7 @@ $("quit").addEventListener("click", async () => {
   signOut(T.quit_done);
 });
 tab("flow");
+if (!sessionStorage.getItem("bh") && localStorage.getItem("bh-keep")) sessionStorage.setItem("bh", localStorage.getItem("bh-keep"));  // "stay signed in on this device"
 if (sessionStorage.getItem("bh")) { $("gate").hidden = true; $("app").hidden = false; }  // a reload opens straight into the hive, not the token form
 loadText().then(linkLogin).then(refresh);
 let live = false, beat = 0;  // live.js: the server's stream is up, so it says when to look; the poll drops to once a minute

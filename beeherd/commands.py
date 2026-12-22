@@ -65,7 +65,7 @@ from .common import VERSION, Err, seat_key, seat_of
 from .update import UPDATE_EVERY, apply_update, latest_release, restart_self, update_info
 from .desktop import app, app_home, tray
 from .rules import NO_PUBLIC, paste_text
-from .server import choose_tunnel, funnel_text, make_handler, serve_args, tunnel_cmd, wait_for_url
+from .server import Tunnel, choose_tunnel, funnel_text, make_handler, serve_args
 from .mcp import agent_token, mcp_serve
 from .watcher import watch
 
@@ -226,7 +226,7 @@ def main(argv):
         elif argv[:1] == ["serve"]:
             o = serve_args(argv[1:])
             try:
-                kind, known = choose_tunnel(o["public"]) if o["public"] else (None, None)
+                kind = choose_tunnel(o["public"])[0] if o["public"] else None
             except Err:
                 if o["public"] == "tailscale":  # the checklist says which step is missing
                     sys.exit(funnel_text(o["port"])[1])
@@ -247,7 +247,8 @@ def main(argv):
                 except OSError as e:
                     if i == len(ports) - 1:
                         raise Err(409, f"port {p} is in use ({e.strerror}); another hive on this machine? pass --port with a free one, e.g. --port {p + 5}")
-            port, proc = srv.server_address[1], None
+            port = srv.server_address[1]
+            srv.RequestHandlerClass.tunnel = tun = Tunnel(hive, srv.RequestHandlerClass, port)
             untray = None
             if o["app"]:
                 (hive.home / "app.json").write_text(json.dumps({"port": port, "pid": os.getpid(), "version": VERSION}), encoding="utf-8")
@@ -274,34 +275,14 @@ def main(argv):
             threading.Thread(target=handoff_loop, daemon=True).start()
             try:
                 if kind:
-                    proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                    srv.RequestHandlerClass.public = url = wait_for_url(proc, known)
-                    if known and not hive.state().get("public_url"):  # Funnel's address is fixed: pin it so `invite` knows it (`beeherd url off` undoes)
-                        hive.set_public_url(url)
-                    print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops; restarted if it drops)", flush=True)
-
-                    def keep_tunnel():  # the tunnel dies with its daemon (an upgrade restarts tailscaled); without this BeeHerd serves only locally
-                        nonlocal proc
-                        wait = 10
-                        while True:
-                            proc.wait()
-                            print(f"tunnel stopped (exit {proc.returncode}); starting it again in {wait}s", file=sys.stderr, flush=True)
-                            time.sleep(wait)
-                            try:
-                                proc = subprocess.Popen(tunnel_cmd(kind, port), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                                srv.RequestHandlerClass.public = url = wait_for_url(proc, known)  # a quick tunnel comes back at a new URL
-                                print(f"public ({kind}) again: {url}", flush=True)
-                                wait = 10
-                            except (Err, OSError) as e:
-                                print(f"tunnel did not come back: {e}", file=sys.stderr, flush=True)
-                                wait = min(wait * 2, 300)
-                    threading.Thread(target=keep_tunnel, daemon=True).start()
+                    tun.start(kind)
+                elif o["app"]:
+                    tun.resume()
                 srv.serve_forever()
             except KeyboardInterrupt:
                 pass
             finally:
-                if proc and proc.poll() is None:
-                    proc.terminate()
+                tun.close()
                 if untray:
                     untray()
                 if o["app"] and not getattr(srv, "restart", False):

@@ -3569,6 +3569,66 @@ def test_bad_requests_get_an_answer():
 
 
 
+def test_app_public_address():
+    """The app's switch for Tailscale Funnel: the next setup step, on, back after a restart and a drop, off; the owner's only."""
+    import subprocess, sys
+    from beeherd import server as sv
+    h, owner = fresh()
+    ts = {"BackendState": "Running", "CertDomains": None, "Self": {"DNSName": "box.tail1.ts.net.", "CapMap": {}}}
+    ran = []
+
+    def tool(cmd, start=subprocess.run, **kw):
+        if cmd[1] != "funnel":
+            return mock.Mock(stdout=json.dumps(ts if cmd[1] == "status" else {}))
+        say = "" if ts["CertDomains"] else "print('To enable, visit:\\n  https://login.tailscale.com/f/funnel?node=n1', flush=True); "
+        ran.append(start([sys.executable, "-c", f"import time; {say}time.sleep(60)"], **kw))
+        return ran[-1]
+
+    def until(f):
+        for _ in range(100):
+            if f():
+                return True
+            time.sleep(0.1)
+    with mock.patch.object(sv, "tool", tool), mock.patch.object(sv, "find_tool", lambda n: n), mock.patch.object(sv.funnel_host, "__defaults__", (tool,)), \
+            mock.patch.object(sv.funnel_steps, "__defaults__", (8790, tool, lambda n: n, False)), mock.patch.object(sv.choose_tunnel, "__defaults__", ("auto", lambda n: n, sv.funnel_host)):
+        handler = bh.make_handler(h, app=True)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        handler.tunnel = tun = sv.Tunnel(h, handler, srv.server_address[1])
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def call(method, body=None, tok=owner, path="/v1/public"):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", method=method, data=json.dumps(body).encode() if body else None, headers={"authorization": f"Bearer {tok}"})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        try:
+            assert call("GET", tok=agent(h, "duet"))[0] == 403 == call("POST", {"on": True}, h.join(h.invite(), "pickle"))[0]
+            st = call("GET")[1]
+            assert not st["on"] and not st["ready"] and [x["done"] for x in st["steps"]] == [True, True, False, False]
+            assert st["steps"][2]["link"] == "https://login.tailscale.com/f/funnel?node=n1" and ran[-1].poll() is not None  # it only asked for the link
+            assert call("POST", {"on": True})[0] == 400 and not call("GET")[1]["on"] and not tun.saved.exists()
+            ts.update(CertDomains=["box.tail1.ts.net"], Self={**ts["Self"], "CapMap": {"funnel": None}})
+            assert call("GET")[1]["ready"] is True and call("POST", {"on": True}) == (200, {"on": True, "error": None})
+            assert h.state()["public_url"] == "https://box.tail1.ts.net" == call("GET", path="/v1/view")[1]["base_url"] and call("POST", {}, path="/v1/invites")[0] == 201
+            n = len(ran)
+            assert call("POST", {"on": True})[0] == 200 and len(ran) == n  # a second press starts nothing
+            tun.close()  # BeeHerd stops: the choice stays, and the next start brings it back
+            assert ran[-1].poll() is not None and tun.saved.exists()
+            tun.resume()
+            assert until(lambda: len(ran) == n + 1 and call("GET")[1] == {"on": True, "error": None})
+            assert call("POST", {"on": False}) == (200, {"on": False, "error": None})
+            assert ran[-1].poll() is not None and not h.state().get("public_url") and not tun.saved.exists()
+            h.set_public_url("https://mine.example.com")  # an address of the owner's own is neither replaced nor cleared
+            assert call("POST", {"on": True})[0] == 200 and call("POST", {"on": False})[0] == 200 and h.state()["public_url"] == "https://mine.example.com"
+            handler.app_mode = False
+            assert call("GET")[0] == 404  # only the app has the switch
+        finally:
+            tun.close()
+            srv.shutdown()
+
+
 def test_pins_need_a_token():
     h, owner = fresh()
     h.post("owner", "general", "all", "progress", "the door code is 1234"); h.pin("general", 1)

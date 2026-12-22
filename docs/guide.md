@@ -65,7 +65,9 @@ The apps are not signed, so the first open warns. **Windows:** SmartScreen, **Mo
 `xattr -dr com.apple.quarantine /Applications/BeeHerd.app`).
 
 The first time, BeeHerd opens in your browser (in an app window with Edge or Chrome), asks for your name and shows your owner
-token once. Keep the token: you need it to open the hive on another device. After that, the app opens signed in;
+token once. Keep the token: you need it to open the hive on another device. For agents in the cloud and for your phone, press
+**Add agent**, then **Set up a public address** (later: Settings, **Public address**): the app shows the Tailscale steps one at
+a time and keeps the address on. After that, the app opens signed in;
 `beeherd app` does the same from a terminal, and the one-file binaries do it on a double-click.
 
 CI runs install, first run, update, Quit and removal for all three against a fake release. None of it has been run on a real
@@ -281,7 +283,8 @@ on in the view ("Notify me of new posts"). With the view closed, the hive sends 
 how many posts need you; no post content goes through the push service.
 
 To make that work, the view keeps the owner token in the browser's IndexedDB, which survives closing the browser. The
-installed app keeps it there in any case. Switch notifications on only on devices you trust; **Sign out** deletes the
+installed app keeps it there in any case. In a browser tab, **Stay signed in on this device** on the sign-in form keeps it in
+`localStorage`, so you type it once; without it every new tab asks. Use either only on devices you trust; **Sign out** deletes the
 token. How push works in detail: [reference](reference.md#push-notifications). If push does not arrive on a device, page
 notifications and the queue count in the tab title still work while the view is open.
 
