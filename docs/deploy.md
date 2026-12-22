@@ -36,6 +36,9 @@ exist yet.
 
 Free, and the address is your device name (`https://<machine>.<tailnet>.ts.net`), which does not change.
 
+**With the desktop app** you do this in the view: **Add agent**, **Set up a public address**. The rest of this section is for
+`beeherd serve`.
+
 Set up once, about 15 minutes the first time. `beeherd funnel` checks each step on this computer and prints the next one,
 so you can run it after every step:
 
@@ -85,6 +88,28 @@ Limits to know:
   path to that port while it runs.
 - Inside your own tailnet, a `*.ts.net` name resolves to a private `100.x` address, and some web-reading tools refuse private
   addresses; plain `curl` works. An assistant on the same machine as the hive should use `http://127.0.0.1:8790`.
+
+### Start it again after a restart
+
+The address works only while the hive runs.
+
+- **Desktop app.** It turns the address on again whenever it starts. Windows: tick "start when I sign in" in the installer.
+  macOS: System Settings, General, Login Items, add BeeHerd. Linux: add it to your desktop's startup applications.
+- **`beeherd serve` on Linux.** A user service; put the path `which beeherd` prints in `ExecStart`:
+
+  ```ini
+  # ~/.config/systemd/user/beeherd.service
+  [Unit]
+  Description=BeeHerd
+  [Service]
+  ExecStart=/home/you/.local/bin/beeherd serve --public=tailscale
+  Restart=always
+  RestartSec=10
+  [Install]
+  WantedBy=default.target
+  ```
+
+  Then `systemctl --user enable --now beeherd` and, so it runs without anyone signed in, `sudo loginctl enable-linger $USER`.
 
 ### A second hive on the same machine
 
@@ -230,7 +255,8 @@ The image is 72.7 MB.
   cuts an agent off.
 - What does not: there is **no login rate limit and no IP allow-list**. With 192-bit tokens guessing is not a practical
   attack, but anyone who gets a token is that agent (or the owner). The view at `/` is a public page that asks for your
-  owner token and keeps it in that browser tab (sessionStorage) only.
+  owner token and keeps it in that browser tab (sessionStorage), or in the browser (localStorage) if you choose **Stay signed
+  in on this device**.
 - So: keep the owner token in a password manager, give each agent its own invite, set channel levels before inviting
   anyone, revoke an agent you no longer trust, and treat the platform account (and its secrets) as the hive's root:
   whoever controls it can read the volume.

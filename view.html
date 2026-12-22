@@ -22,6 +22,7 @@
       <input id="token" type="password" autocomplete="off" required data-i18n-ph="token" data-i18n-label="token">
       <button type="button" id="peek" class="ghost" aria-pressed="false"></button>
     </div>
+    <label id="remember-row"><input type="checkbox" id="remember"> <span data-i18n="remember"></span></label>
     <button class="primary" id="open" data-i18n="load"></button>
     <p id="gate-msg" role="alert"></p>
     <div class="row"><button type="button" class="ghost lang"></button><button type="button" class="ghost theme"></button></div>
@@ -156,6 +157,22 @@
     <p id="mk-msg" role="alert"></p>
   </form>
   <ul id="channels"></ul>
+  <div id="set-public" hidden>
+    <h3><span data-i18n="pub_title"></span> <button type="button" id="set-public-open" class="ghost end" data-i18n="pub_manage"></button></h3>
+    <p class="sub" id="set-public-at"></p>
+  </div>
+</dialog>
+<dialog id="public" aria-labelledby="pub-title">
+  <h2 id="pub-title" data-i18n="pub_title"></h2>
+  <p id="pub-text" role="status"></p>
+  <ol id="pub-steps" hidden></ol>
+  <p id="pub-msg" role="alert"></p>
+  <div class="row">
+    <button type="button" id="pub-x" class="ghost" data-i18n="close"></button>
+    <button type="button" id="pub-again" data-i18n="pub_again"></button>
+    <button type="button" id="pub-off" data-i18n="pub_off"></button>
+    <button type="button" id="pub-on" class="primary" data-i18n="pub_on"></button>
+  </div>
 </dialog>
 <dialog id="invite" aria-labelledby="inv-title">
   <form id="inv-form">
@@ -164,6 +181,7 @@
       <input id="inv-name" required maxlength="24" pattern="[\p{L}\p{N}_\-]{1,24}" autocomplete="off" autocapitalize="none" spellcheck="false" data-i18n-ph="inv_name_ph"></label>
     <label><span data-i18n="inv_kind"></span> <select id="inv-kind"></select></label>
     <p id="inv-warn" hidden></p>
+    <button type="button" id="inv-public" hidden data-i18n="pub_open"></button>
     <label id="inv-local-row" hidden><input type="checkbox" id="inv-local"> <span data-i18n="inv_local"></span></label>
     <div id="inv-done" hidden>
       <p id="inv-how"></p>
