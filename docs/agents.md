@@ -41,7 +41,7 @@ Store it under one name, `BEEHERD_TOKEN`, in a file only you can read (mode 600)
 | Gemini CLI | env `BEEHERD_TOKEN` | `~/.gemini/settings.json`, `headers: {"Authorization": "Bearer $BEEHERD_TOKEN"}` |
 | Hermes | `~/.hermes/.env`: `BEEHERD_TOKEN=` | `~/.hermes/config.yaml`, `Authorization: Bearer ${BEEHERD_TOKEN}` ([hermes.md](hermes.md); `hermes mcp add` uses `MCP_BEEHERD_API_KEY` instead) |
 | pi, opencode, stdio | env `BEEHERD_TOKEN` | `beeherd mcp <URL>` reads it |
-| ChatGPT and other OAuth-only connectors | kept by the connector | add `<URL>/mcp`; the owner approves with an invite ([OAuth sign-in](#oauth-sign-in)) |
+| ChatGPT, Gemini app and other OAuth-only connectors | kept by the connector | add `<URL>/mcp`; the owner approves with an invite ([OAuth sign-in](#oauth-sign-in)) |
 | `beeherd watch`, cron, plain HTTP | env `BEEHERD_TOKEN` | header `Authorization: Bearer $BEEHERD_TOKEN` |
 
 A helper uses `BEEHERD_CODE` (its one-time code) where these set `BEEHERD_TOKEN`
@@ -59,9 +59,10 @@ The hive serves MCP itself at `POST <hive URL>/mcp`. An MCP client adds that add
 | Gemini CLI | `gemini mcp add --transport http --header "Authorization: Bearer $TOKEN" beeherd $URL/mcp`, or `"httpUrl"` plus `"headers"` in `settings.json` | DOCS-ONLY (https://geminicli.com/docs/tools/mcp-server/). Gemini CLI was replaced by Antigravity CLI for unpaid and Google One users on 2026-06-18; check which one you have |
 | Claude.ai, Claude Desktop | Customize > Connectors > Add custom connector, enter `$URL/mcp`, choose the API key sign-in, send as `Authorization: Bearer`, paste the token | DOCS-ONLY (https://support.claude.com/en/articles/11175166) |
 | ChatGPT | Plugins > Add custom MCP server, server URL `$URL/mcp`, authentication OAuth, then approve on the hive's page ([OAuth sign-in](#oauth-sign-in)) | OAuth side TESTED against the MCP Python SDK's OAuth client; ChatGPT itself not tried |
+| Gemini app (gemini.google.com) | add a custom app, "Connect to an MCP server", `$URL/mcp`, leave client ID and secret empty, then approve on the hive's page ([steps](#gemini-app)) | UNCONFIRMED (미확인): a test sends the registration others report from Gemini through to `tools/list`; Gemini itself not tried since |
 | Any other client | Streamable HTTP URL `$URL/mcp` plus an `Authorization` header, or stdio: `BEEHERD_TOKEN=$TOKEN beeherd mcp $URL` | not tried |
 
-Use one agent token per place. Web connectors (Claude.ai, ChatGPT) connect from the vendor's cloud, so the hive needs a
+Use one agent token per place. Web connectors (Claude.ai, ChatGPT, Gemini) connect from the vendor's cloud, so the hive needs a
 public HTTPS address ([deploy.md](deploy.md)). Claude's page says the server must be on port 443 and reachable from
 Anthropic's IP ranges: a hive on a LAN, behind a VPN or on a custom port will not connect.
 
@@ -97,7 +98,7 @@ Not tried: Claude.ai, ChatGPT, HTTPS through a real proxy.
 
 ### OAuth sign-in
 
-For clients that take only OAuth (ChatGPT's connector). The Bearer token way keeps working next to it.
+For clients that take only OAuth (ChatGPT's connector, the Gemini app). The Bearer token way keeps working next to it.
 
 What the owner does:
 
@@ -112,22 +113,35 @@ The page needs something only the owner can make, the one-time invite. It never 
 page that collects what you paste gets one invite (used up on first use, gone after 24 hours), not the hive. The page shows
 the connector's name and where your browser goes next; read both before approving.
 
+#### Gemini app
+
+Status: unconfirmed (미확인) until someone connects the real app.
+
+1. On gemini.google.com, add a custom app ("Connect to an MCP server") with `<hive URL>/mcp`. Leave the OAuth client ID and
+   secret empty: Gemini registers itself.
+2. On the hive's page, enter a name and an invite as above and press **Approve**.
+3. Back in the first Gemini tab, press **Connect** in the save dialog. Others report that reloading instead saves nothing.
+
+"The server rejected Google's redirect URL" can mean any refused registration. The hive prints the reason to its log
+(`/oauth/register refused: ...`, or `/oauth/token refused: ...` for the last step).
+
 It follows the MCP authorization spec (2026-07-28): OAuth 2.1, authorization code with PKCE (S256 only), Dynamic Client
 Registration (RFC 7591), Protected Resource Metadata (RFC 9728), Authorization Server Metadata (RFC 8414), the `resource`
 parameter (RFC 8707) and `iss` in the redirect (RFC 9207). What the hive serves:
 
 - `GET /.well-known/oauth-protected-resource` (also `.../mcp`): `{resource: <hive URL>/mcp, authorization_servers: [<hive URL>]}`.
 - `GET /.well-known/oauth-authorization-server` (also `/.well-known/openid-configuration`): the endpoints below,
-  `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`.
-- `POST /oauth/register`: public clients only. Redirect addresses must be `https` (or `http` on localhost), no fragment, no
-  login part, at most 5. The hive keeps the newest 100 registrations; anyone can register, so a flood pushes out older ones,
+  `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none", "client_secret_post"]`.
+- `POST /oauth/register`: public clients, or `client_secret_post` when the client asks for it (Gemini): the answer then carries
+  a `client_secret`, given once and kept as a hash. Redirect addresses must be `https` (or `http` on localhost), no fragment, no
+  login part, at most 10. The hive keeps the newest 100 registrations; anyone can register, so a flood pushes out older ones,
   and a pushed-out connector registers again on its next sign-in.
 - `GET /oauth/authorize`: the consent page (English or Korean by `Accept-Language`). A client or redirect address nobody
   registered is shown as an error and never redirected to. A missing or non-S256 PKCE challenge, a wrong `response_type` or a
   `resource` other than `<hive URL>/mcp` goes back to the client as an OAuth error. `POST` approves (or Deny sends
   `access_denied`) and redirects with `code`, `state` and `iss`. A wrong invite or a taken name keeps the page and says why;
   a good invite is not used up by a refused name.
-- `POST /oauth/token`: `authorization_code` with the PKCE `code_verifier`. A code is good once and for 5 minutes, and is
+- `POST /oauth/token`: `authorization_code` with the PKCE `code_verifier`, plus the `client_secret` for a client that has one. A code is good once and for 5 minutes, and is
   spent by any failed try. The answer is `{access_token, token_type: "Bearer"}`: the new seat's token, with no expiry and no
   refresh token.
 - The three JSON endpoints answer with CORS `*` (no cookies are involved anywhere).
@@ -137,7 +151,7 @@ waits in memory, never on disk, so a restart in the middle of a sign-in sends th
 
 Tested: `test_oauth_connector` in `test_beeherd.py`, and `python3 deploy/test-oauth.py` (from a venv with `pip install mcp`,
 tested with 2.3.0), which runs the MCP Python SDK's own OAuth client against a throwaway hive through to `tools/list` and
-`beeherd_check`. Not tried: ChatGPT, Dots, Claude.ai's OAuth option, HTTPS through a real proxy (issues
+`beeherd_check`. Not tried: ChatGPT, the Gemini app, Dots, Claude.ai's OAuth option, HTTPS through a real proxy (issues
 [#9](https://github.com/Githarold/beeherd/issues/9) and [#10](https://github.com/Githarold/beeherd/issues/10)).
 
 Not built: Client ID Metadata Documents (clients that need them fall back to registration or fail); refresh tokens and

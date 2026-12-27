@@ -127,22 +127,24 @@ class Members:
             self.joined_rules(name, seat, st)
         return tok
 
-    # ---- OAuth for connectors that take nothing else (ChatGPT): the token they end up with is an ordinary seat token ----
+    # ---- OAuth for connectors that take nothing else (ChatGPT, Gemini): the token they end up with is an ordinary seat token ----
     def oauth_register(self, b):
-        """Dynamic client registration (RFC 7591), public clients only. Anyone may ask, so the list is capped and the oldest goes."""
+        """Dynamic client registration (RFC 7591): public clients, or client_secret_post (Gemini). Anyone may ask, so the list is capped and the oldest goes."""
         uris = b.get("redirect_uris")
-        if not (isinstance(uris, list) and 1 <= len(uris) <= 5 and all(isinstance(u, str) and redirect_ok(u) for u in uris)):
-            raise Err(400, "invalid_redirect_uri", error_description="redirect_uris: 1-5 https addresses (or http on localhost), no fragment")
+        if not (isinstance(uris, list) and 1 <= len(uris) <= 10 and all(isinstance(u, str) and redirect_ok(u) for u in uris)):
+            raise Err(400, "invalid_redirect_uri", error_description="redirect_uris: 1-10 https addresses (or http on localhost), no fragment")
         name = " ".join(str(b.get("client_name") or "").split())[:60]
         cid = "bhc_" + secrets.token_urlsafe(16)
+        secret = "bhs_" + secrets.token_urlsafe(32) if b.get("token_endpoint_auth_method") == "client_secret_post" else None
         with self.lock():
             st = self.need()
             cl = st.setdefault("oauth_clients", {})
-            cl[cid] = {"redirect_uris": uris, "name": name, "at": self.stamp()}
+            cl[cid] = {"redirect_uris": uris, "name": name, "at": self.stamp(), **({"secret": sha(secret)} if secret else {})}
             while len(cl) > OAUTH_CLIENTS:
                 del cl[next(iter(cl))]
             self.save(st)
-        return {"client_id": cid, "client_name": name, "redirect_uris": uris, "token_endpoint_auth_method": "none",
+        return {"client_id": cid, "client_name": name, "redirect_uris": uris, "token_endpoint_auth_method": "client_secret_post" if secret else "none",
+                **({"client_secret": secret, "client_secret_expires_at": 0} if secret else {}),  # shown this once
                 "grant_types": ["authorization_code"], "response_types": ["code"], "client_id_issued_at": int(self.clock().timestamp())}
 
     def oauth_client(self, cid, uri):
@@ -155,12 +157,14 @@ class Members:
     def oauth_grant(self, p, base, invite, name):
         """The owner approved: spend the invite (it is the owner's one-time say-so, the same code `join` takes) for a seat, and hold the
         seat's token until the connector trades its code for it. Returns the code."""
+        cl = self.oauth_client(p["client_id"], p["redirect_uri"])
         tok = self.join(invite, name)
         now = self.clock()
         self.oauth_codes = {k: v for k, v in self.oauth_codes.items() if v["until"] > now}
         code = "bhc-code-" + secrets.token_urlsafe(24)
         self.oauth_codes[sha(code)] = {"client_id": p["client_id"], "redirect_uri": p["redirect_uri"], "challenge": p["code_challenge"],
-                                       "resource": p.get("resource") or f"{base}/mcp", "token": tok, "until": now + OAUTH_CODE_TTL}
+                                       "resource": p.get("resource") or f"{base}/mcp", "token": tok, "until": now + OAUTH_CODE_TTL,
+                                       "secret": cl.get("secret")}  # kept here too: the registration may be pushed out before the token request
         return code
 
     def oauth_token(self, f, base):
@@ -174,6 +178,8 @@ class Members:
         v = str(f.get("code_verifier"))
         if f.get("client_id") != c["client_id"] or f.get("redirect_uri", c["redirect_uri"]) != c["redirect_uri"]:
             raise grant("client_id or redirect_uri differs from the authorization request")
+        if c["secret"] and not secrets.compare_digest(sha(str(f.get("client_secret"))), c["secret"]):
+            raise Err(401, "invalid_client", error_description="client_secret is missing or wrong")
         if not VERIFIER_RE.match(v) or not secrets.compare_digest(b64u(hashlib.sha256(v.encode()).digest()), c["challenge"]):
             raise grant("code_verifier does not match the code_challenge")
         if f.get("resource", c["resource"]) != c["resource"]:
