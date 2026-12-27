@@ -3093,6 +3093,12 @@ def test_oauth_connector():
         s, _, b = req("POST", "/oauth/token", form=gt)
         gtok = b["access_token"]
         assert s == 200 and h.who(gtok) == "gemini"
+        # its first /mcp request comes through the proxy chunked, with no content-length
+        cc = http.client.HTTPConnection("127.0.0.1", port)
+        init = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}}}).encode()
+        cc.request("POST", "/mcp", iter([init[:20], init[20:]]), {"authorization": f"Bearer {gtok}", "content-type": "application/json"}, encode_chunked=True)
+        r = cc.getresponse()
+        assert r.status == 200 and json.loads(r.read())["result"]["protocolVersion"] == "2025-06-18"
         s, _, b = req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"authorization": f"Bearer {b['access_token']}", "mcp-protocol-version": "2025-06-18"})
         assert s == 200 and "beeherd_check" in [t["name"] for t in b["result"]["tools"]]
         # the registration list is capped: the oldest connector is dropped
@@ -3600,6 +3606,15 @@ def test_bad_requests_get_an_answer():
         for path in ("/v1/join", "/oauth/register"):
             assert [status(path, "[]", 2), status(path, "null", 4), status(path, "{}", -1)] == [400] * 3, path
         assert status("/oauth/token", "", -1) == 400
+        def chunked(body):
+            with socket.create_connection(srv.server_address, timeout=5) as s:
+                s.sendall(b"POST /oauth/register HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n" + body)
+                s.shutdown(socket.SHUT_WR)
+                return int(s.recv(100).split()[1])
+        ok = json.dumps({"redirect_uris": ["https://a.example/cb"]}).encode()
+        assert chunked(b"%x;ext=1\r\n%s\r\n0\r\n\r\n" % (len(ok), ok)) == 201
+        assert [chunked(b) for b in (b"", b"-5\r\n{}\r\n0\r\n\r\n", b"zz\r\n", b"9\r\n{}", b"2\r\n{}XX0\r\n\r\n", b"2\r\n{}\r\n")] == [400] * 6
+        assert chunked(b"4001\r\n") == 413  # over the limit: refused before it is read
     finally:
         srv.shutdown()
     raises(400, h.join, h.invite(), "eve\n")  # a line break in a name would break the channel file's lines

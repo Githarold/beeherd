@@ -341,18 +341,33 @@ def make_handler(hive, public_url=None, app=False):
                 parse_qs(urlparse(extra.get("location", "")).query).get("error", [""])[0]
             print(f"connector: {self.command} {path[:100]!r}{' ' + repr(self.rpc[:40]) if self.rpc else ''} {status}{' ' + repr(why[:200]) if why else ''}", file=sys.stderr, flush=True)
 
-        def length(self, limit):
+        def read(self, limit, too_large="body too large"):
+            """The request body. http.server leaves Transfer-Encoding: chunked to us; a proxy sends it when the client gave no length."""
+            if self.headers.get("transfer-encoding", "").strip().lower() == "chunked":
+                data = b""
+                while True:
+                    size = self.rfile.readline(1024).split(b";")[0].strip()
+                    if not re.fullmatch(rb"[0-9a-fA-F]{1,8}", size):
+                        raise Err(400, "bad chunked body")
+                    if not (n := int(size, 16)):
+                        return data  # trailers are left unread: the connection closes after the answer
+                    if len(data) + n > limit:
+                        raise Err(413, too_large)
+                    chunk = self.rfile.read(n)
+                    if len(chunk) < n or self.rfile.readline(3) != b"\r\n":
+                        raise Err(400, "bad chunked body")
+                    data += chunk
             n = int(self.headers.get("content-length") or 0)
             if n < 0:  # read(-1) would wait for the end of the connection
                 raise Err(400, "bad content-length")
             if n > limit:
-                raise Err(413, "body too large")
-            return n
+                raise Err(413, too_large)
+            return self.rfile.read(n)
 
         def body(self, limit=16384, any_json=False):
-            n = self.length(limit)
+            data = self.read(limit)
             try:
-                b = json.loads(self.rfile.read(n) or b"{}")
+                b = json.loads(data or b"{}")
             except ValueError:
                 raise Err(400, "invalid JSON")
             if not any_json and not isinstance(b, dict):
@@ -360,7 +375,7 @@ def make_handler(hive, public_url=None, app=False):
             return b
 
         def form(self):
-            return {k: v[0] for k, v in parse_qs(self.rfile.read(self.length(16384)).decode("utf-8", "replace")).items()}
+            return {k: v[0] for k, v in parse_qs(self.read(16384).decode("utf-8", "replace")).items()}
 
         def oauth(self, method, path, q, base):
             """Discovery, registration, the owner's consent page and the token request (OAuth 2.1 with PKCE; see docs/agents.md#remote-mcp).
@@ -439,7 +454,7 @@ def make_handler(hive, public_url=None, app=False):
             if isinstance(msg, list):  # batches were allowed in 2025-03-26 only and are gone in later revisions
                 return self.rpc_error(400, -32600, "batches are not supported: send one message per POST")
             if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
-                return self.rpc_error(400, -32600, "invalid request")
+                return self.rpc_error(400, -32600, "invalid request: not a JSON-RPC 2.0 message")
             rpc, mid = msg.get("method"), msg.get("id")
             if "method" not in msg and ("result" in msg or "error" in msg):  # a response to a request we never sent
                 return self.send(202, b"")
@@ -592,10 +607,7 @@ def make_handler(hive, public_url=None, app=False):
                         except ValueError:
                             raise Err(400, "data must be base64")
                     else:  # the bytes themselves
-                        n = int(self.headers.get("content-length") or 0)
-                        if not 0 <= n <= MAX_FILE:
-                            raise Err(413, f"file too large (limit {MAX_FILE // 2**20} MiB)")
-                        data, name = self.rfile.read(n), unquote(self.headers.get("x-filename") or "")  # percent-encoded, so a name can be any language
+                        data, name = self.read(MAX_FILE, f"file too large (limit {MAX_FILE // 2**20} MiB)"), unquote(self.headers.get("x-filename") or "")  # percent-encoded, so a name can be any language
                     return self.send(201, hive.put_file(me, name, data))
                 if method == "GET" and (m := re.fullmatch(r"/v1/files/([^/]+)", path)):
                     info, data = hive.get_file(me, m[1])
