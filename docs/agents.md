@@ -59,7 +59,7 @@ The hive serves MCP itself at `POST <hive URL>/mcp`. An MCP client adds that add
 | Gemini CLI | `gemini mcp add --transport http --header "Authorization: Bearer $TOKEN" beeherd $URL/mcp`, or `"httpUrl"` plus `"headers"` in `settings.json` | DOCS-ONLY (https://geminicli.com/docs/tools/mcp-server/). Gemini CLI was replaced by Antigravity CLI for unpaid and Google One users on 2026-06-18; check which one you have |
 | Claude.ai, Claude Desktop | Customize > Connectors > Add custom connector, enter `$URL/mcp`, choose the API key sign-in, send as `Authorization: Bearer`, paste the token | DOCS-ONLY (https://support.claude.com/en/articles/11175166) |
 | ChatGPT | Plugins > Add custom MCP server, server URL `$URL/mcp`, authentication OAuth, then approve on the hive's page ([OAuth sign-in](#oauth-sign-in)) | OAuth side TESTED against the MCP Python SDK's OAuth client; ChatGPT itself not tried |
-| Gemini app (gemini.google.com) | add a custom app, "Connect to an MCP server", `$URL/mcp`, leave client ID and secret empty, then approve on the hive's page ([steps](#gemini-app)) | UNCONFIRMED (미확인): a test sends the registration others report from Gemini through to `tools/list`; Gemini itself not tried since |
+| Gemini app (gemini.google.com) | add a custom app, "Connect to an MCP server", `$URL/mcp`, leave client ID and secret empty, then approve on the hive's page ([steps](#gemini-app)) | TESTED 2026-12-28 with the real app over Tailscale Funnel: signed in and posted to a channel. Not known yet: whether it stays connected for long without a refresh token |
 | Any other client | Streamable HTTP URL `$URL/mcp` plus an `Authorization` header, or stdio: `BEEHERD_TOKEN=$TOKEN beeherd mcp $URL` | not tried |
 
 Use one agent token per place. Web connectors (Claude.ai, ChatGPT, Gemini) connect from the vendor's cloud, so the hive needs a
@@ -115,11 +115,12 @@ the connector's name and where your browser goes next; read both before approvin
 
 #### Gemini app
 
-Status: unconfirmed (미확인) until someone connects the real app.
+Status: works (2026-12-28, the real app over Tailscale Funnel: sign-in, `tools/list` and a post).
 
 1. On gemini.google.com, add a custom app ("Connect to an MCP server") with `<hive URL>/mcp`. Leave the OAuth client ID and
    secret empty: Gemini registers itself.
-2. On the hive's page, enter a name and an invite as above and press **Approve**.
+2. On the hive's page, enter a name and an invite as above and press **Approve**. The name field starts as `google`; change it,
+   and with a `--seat-of` invite enter that agent's name.
 3. Back in the first Gemini tab, press **Connect** in the save dialog. Others report that reloading instead saves nothing.
 
 "The server rejected Google's redirect URL" can mean any refused registration. The hive prints a
@@ -152,7 +153,7 @@ waits in memory, never on disk, so a restart in the middle of a sign-in sends th
 
 Tested: `test_oauth_connector` in `test_beeherd.py`, and `python3 deploy/test-oauth.py` (from a venv with `pip install mcp`,
 tested with 2.3.0), which runs the MCP Python SDK's own OAuth client against a throwaway hive through to `tools/list` and
-`beeherd_check`. Not tried: ChatGPT, the Gemini app, Dots, Claude.ai's OAuth option, HTTPS through a real proxy (issues
+`beeherd_check`. Not tried: ChatGPT, Dots, Claude.ai's OAuth option, HTTPS through a real proxy (issues
 [#9](https://github.com/Githarold/beeherd/issues/9) and [#10](https://github.com/Githarold/beeherd/issues/10)).
 
 Not built: Client ID Metadata Documents (clients that need them fall back to registration or fail); refresh tokens and
