@@ -7,7 +7,7 @@
 - Added: a decision with options is answered right in the **Decisions** list when the row shows the whole question.
 - Changed: an empty board has an **Add agent** button instead of a command to run, the invite dialog drops its warning once "The agent runs on this computer" is ticked, and the first-run token notice no longer covers the composer.
 - Changed: on a Mac, BeeHerd finds the Tailscale app's own command when `tailscale` is not on the PATH.
-- Fixed: the OAuth sign-in takes the registration the Gemini app is reported to send: up to 10 redirect addresses (was 5) and `client_secret_post`, with PKCE still required. Not yet confirmed with Gemini itself. The hive logs why it refused a registration or token request.
+- Fixed: the OAuth sign-in takes the registration the Gemini app is reported to send: up to 10 redirect addresses (was 5) and `client_secret_post`, with PKCE still required. Not yet confirmed with Gemini itself. The hive logs each sign-in step and each opening or failed `/mcp` request (`connector:` lines: method, path, status, reason; no codes, tokens or bodies).
 - Docs: deploy.md says how to start a hive again after a restart on Linux, macOS and Windows.
 
 ## 0.14.0 (2026-12-21)

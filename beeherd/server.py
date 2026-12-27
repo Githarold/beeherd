@@ -313,6 +313,7 @@ def make_handler(hive, public_url=None, app=False):
         server_version = "BeeHerd"
         public = public_url  # set by `serve --public`; wins over Host-derived URLs in the manifest
         tunnel = None  # a Tunnel, set by `serve`
+        rpc = ""  # the JSON-RPC method of a /mcp request, for log_connector
         app_mode = app  # `serve --app`: the one-time login link and the owner's "Quit" are on
 
         def log_message(self, *a):
@@ -320,6 +321,7 @@ def make_handler(hive, public_url=None, app=False):
 
         def send(self, status, body, ctype="application/json; charset=utf-8", cache="no-store", extra=None):
             data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
+            self.log_connector(status, body, extra or {})
             self.send_response(status)
             for k, v in {"content-type": ctype, "cache-control": cache, "x-content-type-options": "nosniff",
                          "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -327,6 +329,17 @@ def make_handler(hive, public_url=None, app=False):
                 self.send_header(k, str(v))
             self.end_headers()
             self.wfile.write(data)
+
+        def log_connector(self, status, body, extra):
+            """One line per sign-in step and per failed or opening /mcp request: a connector's own error message says nothing.
+            Never the query, the body, a header or the redirect address: they carry codes, invites and tokens."""
+            path = urlparse(self.path).path
+            err = body.get("error") if isinstance(body, dict) else None
+            if not (path.startswith(("/oauth/", "/.well-known/")) or path == "/mcp" and (status >= 400 or err or self.rpc in ("initialize", "server/discover", "tools/list"))):
+                return
+            why = err.get("message") if isinstance(err, dict) else f"{err} {body.get('error_description', '')}".strip() if err else \
+                parse_qs(urlparse(extra.get("location", "")).query).get("error", [""])[0]
+            print(f"connector: {self.command} {path[:100]!r}{' ' + repr(self.rpc[:40]) if self.rpc else ''} {status}{' ' + repr(why[:200]) if why else ''}", file=sys.stderr, flush=True)
 
         def length(self, limit):
             n = int(self.headers.get("content-length") or 0)
@@ -432,6 +445,7 @@ def make_handler(hive, public_url=None, app=False):
                 return self.send(202, b"")
             if not isinstance(rpc, str) or isinstance(msg.get("params"), (str, int, float, list)):
                 return self.rpc_error(400, -32600, "invalid request", mid)
+            self.rpc = rpc
             ver = self.headers.get("mcp-protocol-version")
             meta = (msg.get("params") or {}).get("_meta") or {}
             if ver is not None and ver not in REMOTE_VERSIONS:
@@ -777,8 +791,6 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(201, hive.answer(m[1], int(m[2]), self.body().get("choice")))
                 raise Err(404, f"no such endpoint: {method} {path} (BeeHerd {VERSION}; the list is in /v1/manifest)")
             except Err as e:
-                if path in ("/oauth/register", "/oauth/token"):  # a connector shows its user little or nothing of this
-                    print(f"{path} refused: {e.status} {e} ({e.extra.get('error_description', '')})", file=sys.stderr, flush=True)
                 self.send(e.status, {"error": str(e), **e.extra}, extra={"retry-after": e.extra["retry_after"]} if "retry_after" in e.extra else None)
             except ValueError:
                 self.send(400, {"error": "bad request"})

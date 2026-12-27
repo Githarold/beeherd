@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check: python3 test_beeherd.py (temporary hive, stdlib only)."""
-import io, json, os, tempfile, threading, time, urllib.error, urllib.request
+import io, json, os, sys, tempfile, threading, time, urllib.error, urllib.request
 from unittest import mock
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
@@ -2982,6 +2982,8 @@ def test_oauth_connector():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), bh.make_handler(h))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]; base = f"http://127.0.0.1:{port}"
+    log, stderr = io.StringIO(), sys.stderr
+    sys.stderr = log
 
     def req(method, path, body=None, form=None, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", port)  # http.client does not follow redirects
@@ -3087,8 +3089,10 @@ def test_oauth_connector():
                                 ("gemC", {"code_verifier": "w" * 43}, (400, "invalid_grant"))):  # the secret does not replace PKCE
             s, _, b = req("POST", "/oauth/token", form={**gem_consent(name), **bad})
             assert (s, b["error"]) == want, name
-        s, _, b = req("POST", "/oauth/token", form=gem_consent("gemini"))
-        assert s == 200 and h.who(b["access_token"]) == "gemini"
+        gt = gem_consent("gemini")
+        s, _, b = req("POST", "/oauth/token", form=gt)
+        gtok = b["access_token"]
+        assert s == 200 and h.who(gtok) == "gemini"
         s, _, b = req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"authorization": f"Bearer {b['access_token']}", "mcp-protocol-version": "2025-06-18"})
         assert s == 200 and "beeherd_check" in [t["name"] for t in b["result"]["tools"]]
         # the registration list is capped: the oldest connector is dropped
@@ -3096,7 +3100,16 @@ def test_oauth_connector():
             last = req("POST", "/oauth/register", {"redirect_uris": [f"https://c{i}.example/cb"]})[2]["client_id"]
         cl = h.state()["oauth_clients"]
         assert len(cl) == bh.OAUTH_CLIENTS and cid not in cl and last in cl
+        # the log says where a connector stopped, and holds nothing secret
+        assert req("GET", "/mcp")[0] == 405
+        srv.shutdown()
+        lines = log.getvalue()
+        for want in ("POST '/oauth/token' 401 'invalid_client client_secret is missing or wrong'", "GET '/oauth/authorize' 302 'invalid_target'",
+                     "POST '/oauth/token' 200\n", "POST '/mcp' 'tools/list' 200\n", "GET '/mcp' 405 'POST only"):
+            assert "connector: " + want in lines, want
+        assert not any(x in lines for x in (sec, gtok, gt["code"], inv, ver, duet, "tools/call", "googleusercontent"))
     finally:
+        sys.stderr = stderr
         srv.shutdown()
 
 
