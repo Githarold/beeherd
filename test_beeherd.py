@@ -3067,6 +3067,30 @@ def test_oauth_connector():
             v["until"] = h.clock() - timedelta(seconds=1)
         assert req("POST", "/oauth/token", form=t5)[2]["error"] == "invalid_grant"
         assert req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"authorization": f"Bearer {duet}", "mcp-protocol-version": "2025-06-18"})[0] == 200
+        # Gemini: six addresses, a client secret (given once, kept as a hash) and a refresh_token grant we do not offer
+        six = [f"https://oauth-redirect{x}.googleusercontent.com/{k}/user_bound_custom-mcp-1" for k in "ra" for x in ("-sandbox", "-test", "")]
+        gem = {"client_name": "Google", "redirect_uris": six, "response_types": ["code"], "grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_method": "client_secret_post"}
+        assert "client_secret_post" in meta["token_endpoint_auth_methods_supported"] and "none" in meta["token_endpoint_auth_methods_supported"]
+        assert req("POST", "/oauth/register", {**gem, "redirect_uris": six[:5] + ["http://evil.example/cb"]})[0] == 400  # each address is still checked
+        assert req("POST", "/oauth/register", {**gem, "redirect_uris": [f"https://a.example/{i}" for i in range(11)]})[0] == 400
+        s, _, g = req("POST", "/oauth/register", gem)
+        sec = g["client_secret"]
+        assert s == 201 and g["redirect_uris"] == six and g["token_endpoint_auth_method"] == "client_secret_post" and g["client_secret_expires_at"] == 0
+        assert sec not in json.dumps(h.state()) and h.state()["oauth_clients"][g["client_id"]]["secret"] == bh.sha(sec) and "client_secret" not in c
+        gp = {**p, "client_id": g["client_id"], "redirect_uri": six[2]}
+        assert req("GET", "/oauth/authorize?" + urlencode(gp))[0] == 200
+        def gem_consent(name):
+            s, r, _ = req("POST", "/oauth/authorize", form={**gp, "name": name, "invite": h.invite()})
+            assert s == 302 and r.getheader("location").startswith(six[2] + "?")
+            return {**tok, "client_id": g["client_id"], "redirect_uri": six[2], "client_secret": sec, "code": parse_qs(urlparse(r.getheader("location")).query)["code"][0]}
+        for name, bad, want in (("gemA", {"client_secret": "bhs_wrong"}, (401, "invalid_client")), ("gemB", {"client_secret": ""}, (401, "invalid_client")),
+                                ("gemC", {"code_verifier": "w" * 43}, (400, "invalid_grant"))):  # the secret does not replace PKCE
+            s, _, b = req("POST", "/oauth/token", form={**gem_consent(name), **bad})
+            assert (s, b["error"]) == want, name
+        s, _, b = req("POST", "/oauth/token", form=gem_consent("gemini"))
+        assert s == 200 and h.who(b["access_token"]) == "gemini"
+        s, _, b = req("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"authorization": f"Bearer {b['access_token']}", "mcp-protocol-version": "2025-06-18"})
+        assert s == 200 and "beeherd_check" in [t["name"] for t in b["result"]["tools"]]
         # the registration list is capped: the oldest connector is dropped
         for i in range(bh.OAUTH_CLIENTS + 1):
             last = req("POST", "/oauth/register", {"redirect_uris": [f"https://c{i}.example/cb"]})[2]["client_id"]

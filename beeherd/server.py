@@ -360,7 +360,7 @@ def make_handler(hive, public_url=None, app=False):
             if method == "GET" and path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
                 return self.send(200, {"issuer": base, "authorization_endpoint": f"{base}/oauth/authorize", "token_endpoint": f"{base}/oauth/token",
                                        "registration_endpoint": f"{base}/oauth/register", "response_types_supported": ["code"], "grant_types_supported": ["authorization_code"],
-                                       "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
+                                       "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
                                        "authorization_response_iss_parameter_supported": True}, extra=cors)
             if method == "POST" and path == "/oauth/register":
                 return self.send(201, hive.oauth_register(self.body()), extra=cors)
@@ -777,6 +777,8 @@ def make_handler(hive, public_url=None, app=False):
                     return self.send(201, hive.answer(m[1], int(m[2]), self.body().get("choice")))
                 raise Err(404, f"no such endpoint: {method} {path} (BeeHerd {VERSION}; the list is in /v1/manifest)")
             except Err as e:
+                if path in ("/oauth/register", "/oauth/token"):  # a connector shows its user little or nothing of this
+                    print(f"{path} refused: {e.status} {e} ({e.extra.get('error_description', '')})", file=sys.stderr, flush=True)
                 self.send(e.status, {"error": str(e), **e.extra}, extra={"retry-after": e.extra["retry_after"]} if "retry_after" in e.extra else None)
             except ValueError:
                 self.send(400, {"error": "bad request"})
