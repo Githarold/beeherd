@@ -122,8 +122,9 @@ Status: unconfirmed (미확인) until someone connects the real app.
 2. On the hive's page, enter a name and an invite as above and press **Approve**.
 3. Back in the first Gemini tab, press **Connect** in the save dialog. Others report that reloading instead saves nothing.
 
-"The server rejected Google's redirect URL" can mean any refused registration. The hive prints the reason to its log
-(`/oauth/register refused: ...`, or `/oauth/token refused: ...` for the last step).
+"The server rejected Google's redirect URL" can mean any refused registration. The hive prints a
+`connector:` line to its log for each sign-in step and for each `/mcp` request that opens a connection or fails: method,
+path, status and reason, never codes, tokens or bodies. The last line shows where it stopped.
 
 It follows the MCP authorization spec (2026-07-28): OAuth 2.1, authorization code with PKCE (S256 only), Dynamic Client
 Registration (RFC 7591), Protected Resource Metadata (RFC 9728), Authorization Server Metadata (RFC 8414), the `resource`
