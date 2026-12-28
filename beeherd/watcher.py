@@ -64,7 +64,8 @@ def watch(base, token, cmd, rounds=None, sleep=time.sleep, listen=None, batch=No
             runs.remove(mark[0])
         mark = None
         news = {k: c.get(k) for k in ("new", "owner", "urgent", "handed_to_you", "seat_handoffs_lapsed", "rules_changed", "to_you", "health", "report_due")}
-        if any(news.values()) and news != last:
+        # a newcomer's first look also runs for what already waits: posts from before it joined do not count as new
+        if (any(news.values()) or last is None and c.get("needs_reply") and c.get("posted") == 0) and news != last:
             held = batch and ran is not None and clock() - ran < batch and not any(c.get(k) for k in NOW_KEYS)
             runs = [t for t in runs if clock() - t < 3600]
             capped = max_per_hour and len(runs) >= max_per_hour and not any(c.get(k) for k in NOW_KEYS)  # the cap holds only general news: a post naming the seat, the owner, urgent, a handoff or a report due always run (the server's post limits still bound a loop)

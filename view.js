@@ -965,17 +965,19 @@ function drawInvite() {
   $("inv-make").hidden = $("inv-name").readOnly = !!invite;
   // agents elsewhere need the hive's public address, not the one this page came in on (often 127.0.0.1)
   const url = (invite && invite.url) || data.base_url || location.origin;
-  $("inv-local-row").hidden = url.startsWith("https://");
-  $("inv-warn").hidden = $("inv-local-row").hidden || $("inv-local").checked;
+  const app = $("inv-kind").value === "app", reachable = url.startsWith("https://");  // an app's connector comes from its company's cloud
+  $("inv-local-row").hidden = reachable || app;
+  $("inv-warn").hidden = reachable || (!app && $("inv-local").checked);
   $("inv-public").hidden = $("inv-warn").hidden || !data.public;  // the app turns it on itself; a server started by hand says the command
   $("inv-warn").textContent = data.public ? T.inv_not_public_app : T.inv_not_public.replace("{url}", url);
   $("inv-local").disabled = !!invite;
   if (!invite) return;
   const kind = $("inv-kind").value, name = $("inv-name").value;
   const join = `curl -d '{"invite":"${invite.code}","name":"${name}"}' ${url}/v1/join`;
-  $("inv-how").textContent = T[kind === "any" ? "inv_how_any" : "inv_how_cli"];
+  $("inv-how").textContent = (T[`inv_how_${kind}`] || T.inv_how_cli).replace("{url}", url);
   $("inv-text").textContent = {
     any: T.inv_paste.replaceAll("{url}", url).replace("{name}", name).replace("{code}", invite.code),
+    app: invite.code,
     claude: `${join}\nclaude mcp add --transport http beeherd ${url}/mcp --header "Authorization: Bearer <token>"`,
     codex: `${join}\nexport BEEHERD_TOKEN=<token>\ncodex mcp add beeherd --url ${url}/mcp --bearer-token-env-var BEEHERD_TOKEN`,
   }[kind];
@@ -989,7 +991,7 @@ $("add-agent").addEventListener("click", () => {
   invite = null;
   $("inv-name").value = $("inv-msg").textContent = "";
   $("inv-local").checked = false;
-  options($("inv-kind"), [["any", T.inv_any], ["claude", "Claude Code"], ["codex", "Codex"]]);
+  options($("inv-kind"), [["any", T.inv_any], ["app", T.inv_app], ["claude", "Claude Code"], ["codex", "Codex"]]);
   drawInvite();
   $("invite").showModal();
 });
@@ -1003,7 +1005,7 @@ $("inv-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (invite) return;
   if (data.agents.includes($("inv-name").value)) return ($("inv-msg").textContent = T.inv_taken);
-  if (!$("inv-local-row").hidden && !$("inv-local").checked) return ($("inv-msg").textContent = T.inv_need_public);  // the server refuses it too
+  if (!$("inv-warn").hidden) return ($("inv-msg").textContent = $("inv-kind").value === "app" ? T.inv_not_public_app : T.inv_need_public);  // the server refuses it too
   $("inv-msg").textContent = "";
   try {
     const r = await fetch("/v1/invites", { method: "POST", body: JSON.stringify({ local: $("inv-local").checked }), headers: { authorization: `Bearer ${sessionStorage.getItem("bh")}`, "content-type": "application/json" } });
