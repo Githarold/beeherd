@@ -3699,6 +3699,49 @@ def test_pins_need_a_token():
         srv.shutdown()
 
 
+def test_a_new_seat_starts_at_its_join():
+    """What was posted before an agent joined is not new to it, but a question that still waits is; a new place of an agent starts the same way."""
+    h, t = clocked()
+    for i in range(60):
+        h.post("owner", "general", "duet", "progress", f"#old{i} note"); t[0] += timedelta(minutes=30)
+    h.post("owner", "general", "all", "request", "#dinner find a place"); ask = h.entries("general")[-1]
+    code = h.invite(); h.join(code, "muse")
+    c = h.check("muse")
+    assert c["new"] == 0 and c["needs_reply"] == 1 and h.inbox("muse", unread=True) == [], c
+    assert [e["text"] for e in h.inbox("muse", needs_reply=True)] == ["#dinner find a place"]
+    assert h.read_marks(ask, ["muse"])[0]["state"] == "unread"  # it was never shown to it
+    h.post("owner", "general", "all", "request", "#lunch and this")
+    h.join(code, "muse")  # the lost-response retry keeps the first join's mark
+    h2 = bh.Hive(h.home, clock=h.clock)  # and a restart
+    assert [e["text"] for e in h2.inbox("muse", unread=True)] == ["#lunch and this"] and h2.read_marks(ask, ["muse"])[0]["state"] == "unread"
+    h2.mark_read("muse", h2.channels()); assert h2.read_marks(h2.entries("general")[-1], ["muse"])[0]["state"] == "read"
+    h2.join(h2.invite("duet", "phone"), "duet")
+    assert h2.check("duet/phone")["new"] == 0 and h2.check("duet")["new"] > 0  # the seat it already had keeps its own marks
+
+
+def test_watch_first_look_runs_for_what_waits():
+    runs, news = [], iter([{"new": 0, "needs_reply": 1, "posted": 0}, {"new": 0, "needs_reply": 1, "posted": 0}, {"new": 0, "needs_reply": 1, "posted": 3}])
+    with mock.patch.object(bh.watcher, "mcp_call", lambda *a: (True, json.dumps(next(news)))), mock.patch.object(bh.watcher.subprocess, "run", lambda *a, **k: runs.append(1) or mock.Mock(returncode=0)):
+        bh.watch("x", "t", ["true"], rounds=2, sleep=lambda s: None, doing=False)
+        assert len(runs) == 1
+        bh.watch("x", "t", ["true"], rounds=1, sleep=lambda s: None, doing=False)  # restarted for a seat that has posted: it left that one on purpose
+    assert len(runs) == 1
+
+
+def test_quick_tunnel_address_is_known_to_invite():
+    """`serve --public=cloudflared`: the CLI's invite knows the address while it is up; a new one replaces it, the owner's own stays."""
+    from beeherd import server as sv
+    h, _ = fresh()
+    urls = iter(["https://one-a.trycloudflare.com", "https://two-b.trycloudflare.com", "https://three-c.trycloudflare.com"])
+    tun = sv.Tunnel(h, mock.Mock(public=None), 1)
+    with mock.patch.object(sv, "choose_tunnel", lambda k: ("cloudflared", None)), mock.patch.object(sv, "tool", lambda *a, **k: None), mock.patch.object(sv, "wait_for_url", lambda *a: next(urls)):
+        tun.up("cloudflared"); assert h.state()["public_url"] == "https://one-a.trycloudflare.com"
+        tun.up("cloudflared"); assert h.state()["public_url"] == "https://two-b.trycloudflare.com"  # it dropped and came back elsewhere
+        tun.close(); assert not h.state().get("public_url")
+        h.set_public_url("https://mine.example.com"); tun.up("cloudflared"); tun.close()
+        assert h.state()["public_url"] == "https://mine.example.com"
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

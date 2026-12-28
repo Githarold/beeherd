@@ -298,7 +298,7 @@ on the same host can run `docker exec -i -e BEEHERD_TOKEN=<token> beeherd beeher
 
 - **Quick tunnel**, for a quick try: `beeherd serve --public=cloudflared`. A Cloudflare quick tunnel with no account and a
   random `trycloudflare.com` address that changes on every start, so agents lose you after a restart, and some networks
-  cannot resolve it.
+  cannot resolve it. `invite` uses the address while it is up.
 - **Named tunnel** on a domain you own: a fixed address, about $10 a year for the domain. Route a hostname to
   `http://127.0.0.1:8790`, then `beeherd url https://hive.example.com`. Turn off Browser Integrity Check for that host
   (error 1010, see [the check above](#the-order-address-pin-check-invite)).

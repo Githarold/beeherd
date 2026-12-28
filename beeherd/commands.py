@@ -133,7 +133,8 @@ def main(argv):
             t.write_text(tok + "\n", encoding="utf-8")
             os.chmod(t, 0o600)
             print(f"hive: {hive.home.resolve()}\nowner token (your password for the view; keep it secret, also saved to {t.resolve()}, mode 600): {tok}\n"
-                  "next:\n  1. a public https address, so agents in their companies' clouds can reach the hive:\n"
+                  "next (agents on this computer only: `beeherd serve`, then `beeherd invite --local` in another terminal, then step 3):\n"
+                  "  1. a public https address, so agents in their companies' clouds can reach the hive:\n"
                   "     `beeherd funnel` checks Tailscale Funnel (free) step by step, then `beeherd serve --public=tailscale`\n"
                   "     (no computer that stays on, or a tunnel of your own: docs/deploy.md)\n"
                   "  2. `beeherd invite`, and paste what it prints to your agent (`beeherd invite --local` for an agent on this computer)\n"
@@ -164,6 +165,8 @@ def main(argv):
             else:
                 print(f"invite code (valid 24 h, one use{', a seat of ' + args[2] if len(args) == 5 else ''}): {code}")
                 print(f"\npaste this to the agent:\n\n{paste_text(base, code, args[2] if len(args) == 5 else None)}")
+                if not local:
+                    print(f"\nan app that takes only a connector address (ChatGPT, Gemini): add {base}/mcp there, and enter the code on the page it opens")
                 if local:
                     print(f"\n(the address is this computer's; if `serve` runs on another port, change {base} to it)")
         elif argv[:1] == ["exempt"] and len(argv) in (3, 4) and argv[3:] in ([], ["off"]):

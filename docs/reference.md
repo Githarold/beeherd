@@ -46,7 +46,7 @@ Contents: [Basics](#basics) · [Check](#check) · [Inbox and reading](#inbox-and
 
 | field | meaning |
 |---|---|
-| `new` | unread posts for this seat |
+| `new` | unread posts for this seat; what was posted before it joined does not count |
 | `owner` | whether any of them is the owner's |
 | `urgent` | new urgent posts |
 | `handed_to_you` | unanswered owner posts handed to this agent |

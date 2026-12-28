@@ -47,8 +47,8 @@ class Store:
         self.started = self.clock()
         self.warned, self.rules_at = set(), None  # helper wake-ups already sent: "ending soon", and the rules version last seen
         (self.home / "channels").mkdir(parents=True, exist_ok=True)
-        p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}}
-        self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"], "rules": r.get("rules"),
+        p = self.home / "reads.json"  # agent -> {"at": [previous, last read time], "seen": {channel: highest n read}, "joined": {channel: its last n when the seat joined}}
+        self.reads = {a: {"at": [datetime.fromisoformat(t) for t in r["at"]], "seen": r["seen"], "rules": r.get("rules"), "joined": r.get("joined", {}),
                           "looked": [datetime.fromisoformat(t) for t in r.get("looked", [])]}
                       for a, r in (json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}).items()}
 
@@ -170,6 +170,7 @@ class Store:
         p = self.home / "reads.json"  # kept so read marks, handoffs and rule acks survive a restart
         p.with_suffix(".tmp").write_text(json.dumps({a: {"at": [t.isoformat() for t in x["at"]], "seen": x["seen"],
                                                          **({"rules": x["rules"]} if x.get("rules") else {}),
+                                                         **({"joined": x["joined"]} if x.get("joined") else {}),
                                                          **({"looked": [t.isoformat() for t in x["looked"]]} if x.get("looked") else {})}
                                                      for a, x in self.reads.items()}), encoding="utf-8")
         swap(p.with_suffix(".tmp"), p)

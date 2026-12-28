@@ -124,6 +124,11 @@ class Members:
             st["joined"][key] = {"name": name, "seat": seat, "until": self.stamp(timedelta(minutes=10))}
             st["spent_invites"][key] = {"at": now, "why": "used"}
             self.save(st)
+            # what was said before it came is not news to it: `seen` starts here. What still waits for an answer it finds with needs_reply.
+            r = self.reads.setdefault(name if seat == MAIN else f"{name}/{seat}", {"at": [], "seen": {}})
+            r["seen"] = {c: n for c in self.channels() if (n := len(self.entries(c)))}
+            r["joined"] = dict(r["seen"])
+            self.save_reads()
             self.joined_rules(name, seat, st)
         return tok
 

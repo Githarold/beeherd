@@ -73,7 +73,7 @@ class OwnerView:
             rs = [r for k, r in self.reads.items() if seat_of(k)[0] == a]  # any seat reading counts for the agent
             if any(x["from"] == a for x in after):
                 state = "answered"
-            elif any(r["seen"].get(e["channel"], 0) >= e["n"] for r in rs):
+            elif any(r["seen"].get(e["channel"], 0) >= e["n"] > r.get("joined", {}).get(e["channel"], 0) for r in rs):  # a post from before it joined was never shown to it
                 state = "read"
             else:
                 state = "unread"

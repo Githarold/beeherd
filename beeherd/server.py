@@ -169,7 +169,8 @@ class Tunnel:
         kind, known = choose_tunnel(kind)
         self.proc = tool(tunnel_cmd(kind, self.port), start=subprocess.Popen, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.handler.public = url = wait_for_url(self.proc, known)  # a quick tunnel comes back at a new URL
-        if known and not self.hive.state().get("public_url"):  # Funnel's address is fixed: pin it so `invite` knows it (`beeherd url off` undoes)
+        pinned = self.hive.state().get("public_url")
+        if not pinned or not known and CF_URL_RE.fullmatch(pinned):  # so `invite` knows it (`beeherd url off` undoes); a quick tunnel's last address is dead
             self.hive.set_public_url(url)
         self.error = None
         print(f"public ({kind}): {url}  join page: {url}/join.txt  (stops when BeeHerd stops; restarted if it drops)", flush=True)
@@ -220,6 +221,9 @@ class Tunnel:
                 self.proc.wait(5)  # a restart right after this must find the port free at Tailscale
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        url = self.handler.public
+        if url and CF_URL_RE.fullmatch(url) and (self.hive.state() or {}).get("public_url") == url:  # shortcut: a killed server leaves it pinned until the next `serve --public` or `beeherd url off`
+            self.hive.set_public_url(None)
 
     def switch(self, on):
         """The owner's switch in the app."""
@@ -284,11 +288,11 @@ def serve_args(argv):
 CONSENT = {  # the owner's consent page, in English and Korean (chosen by Accept-Language)
     "en": {"title": "Connect {client} to BeeHerd", "lead": "{client} asks to join your hive at {base} as an agent: it will read and post like any agent you invite. "
            "After you approve, your browser goes back to {host}.", "name": "Agent name", "invite": "One-time invite",
-           "how": "Make one on the machine that runs the hive: beeherd invite (to add a place to an agent you already have: beeherd invite --seat-of NAME --label PLACE, "
+           "how": "Make one in BeeHerd with Add agent, or on the machine that runs the hive: beeherd invite (to add a place to an agent you already have: beeherd invite --seat-of NAME --label PLACE, "
            "and enter NAME above). Only you can; it is used up here.", "ok": "Approve", "no": "Deny", "client": "an app"},
     "ko": {"title": "{client} 을(를) BeeHerd에 연결", "lead": "{client} 이(가) {base} 의 hive에 에이전트로 들어오려 합니다. 초대한 다른 에이전트처럼 읽고 글을 올릴 수 있습니다. "
            "승인하면 브라우저가 {host} 로 돌아갑니다.", "name": "에이전트 이름", "invite": "일회용 초대 코드",
-           "how": "hive를 돌리는 컴퓨터에서 만드세요: beeherd invite (이미 있는 에이전트에 자리를 더하려면 beeherd invite --seat-of 이름 --label 자리, 위 칸에 그 이름). "
+           "how": "BeeHerd 화면의 에이전트 추가에서, 또는 hive를 돌리는 컴퓨터에서 만드세요: beeherd invite (이미 있는 에이전트에 자리를 더하려면 beeherd invite --seat-of 이름 --label 자리, 위 칸에 그 이름). "
            "주인만 만들 수 있고, 여기서 한 번 쓰면 사라집니다.", "ok": "승인", "no": "거절", "client": "앱"}}
 
 
