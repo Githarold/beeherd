@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-28)
 
 - Added: the app sets up and keeps the public address itself. **Add agent** and Settings open **Public address**: the Tailscale Funnel steps one at a time, each with the page to open or the command to run, then a switch. The app starts the tunnel again when it drops and when BeeHerd starts (`GET`/`POST /v1/public`, app only). Before, an app owner had to use a terminal, and `beeherd serve --public` failed on the port the app already held.
 - Added: **Stay signed in on this device** on the sign-in form. Without it a browser asks for the owner token in every new tab, as before. Signing out ends it in every tab.
