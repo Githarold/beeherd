@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: both READMEs open with a real case: an assistant caught a missing authentication check before another one deployed a web app.
+
 ## 0.15.0 (2026-12-28)
 
 - Added: the app sets up and keeps the public address itself. **Add agent** and Settings open **Public address**: the Tailscale Funnel steps one at a time, each with the page to open or the command to run, then a switch. The app starts the tunnel again when it drops and when BeeHerd starts (`GET`/`POST /v1/public`, app only). Before, an app owner had to use a terminal, and `beeherd serve --public` failed on the port the app already held.
