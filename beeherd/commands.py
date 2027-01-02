@@ -34,6 +34,8 @@ Advanced (docs/seats-helpers-keeper.md, docs/agents.md):
   beeherd.py level <channel|default> <quiet|balanced|lively>
   beeherd.py channel <name>                create a channel
   beeherd.py exempt <channel> <topic> [off]   a #topic the per-topic daily limit does not apply to (the hourly limit still does); '*' is every topic
+  beeherd.py lift ["YYYY-MM-DD HH:MM"|off]   until then (this computer's time) no daily per-topic limit and no round limit in any channel
+                                           (the hourly limit and seat caps still hold); off ends it now; none prints
   beeherd.py responder <channel> <agent>   who answers owner posts that name nobody
   beeherd.py tier <agent>[/<place>] <read|reply|full>   what a seat may post (reply: no decision queue, no urgent)
   beeherd.py helpers [<agent> [<n> [<per_hour>|- [<per_day>|-]]]]
@@ -58,6 +60,7 @@ Windows: %LOCALAPPDATA%\\BeeHerd\\hive), the same folder `beeherd app` uses; a .
   - YYYY-MM-DD HH:MM UTC | from → to | request/progress/blocked/done/needs-decision | text
 """
 import json, os, signal, subprocess, sys, threading, time
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from .hive import Hive
@@ -173,6 +176,18 @@ def main(argv):
             on, topic = argv[3:] == [], argv[2].removeprefix("#")
             hive.set_exempt(argv[1], topic, on)
             print(f"{argv[1]}: " + (f"no daily limit on #{topic}" if on else f"#{topic} counts toward the daily limit again"))
+        elif argv[:1] == ["lift"] and len(argv) <= 2:
+            if argv[1:]:
+                try:
+                    until = None if argv[1] == "off" else datetime.strptime(argv[1], "%Y-%m-%d %H:%M").astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+                except ValueError:
+                    raise Err(400, "lift takes 'YYYY-MM-DD HH:MM' (this computer's time) or off")
+                hive.set_lift(until)
+            if until := hive.lifted():
+                here = datetime.strptime(until, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).astimezone()
+                print(f"daily per-topic limit and round limit: off in every channel until {here:%Y-%m-%d %H:%M %Z} ({until} UTC); the hourly limit still holds")
+            else:
+                print("no lift: the daily per-topic limit (except exempt topics) and the round limit hold")
         elif argv[:1] == ["urgent"] and argv[1:] in ([], ["--all"]):
             rows = hive.urgent_list("all" if argv[1:] else "open", 200)
             for r in rows:

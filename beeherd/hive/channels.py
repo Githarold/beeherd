@@ -1,5 +1,6 @@
 """Channel settings (levels, topic levels, exempt topics, responder, pins), work state, catch-up and limits."""
 import re
+from datetime import datetime
 from ..common import CATCHUP_FIRST, CATCHUP_TOPICS, CHANNEL_RE, LEVELS, MAX_EXEMPT, TAG_RE, WORK_STATES, Err, seat_key, seat_of
 
 
@@ -90,6 +91,28 @@ class Channels:
             self.save(st)
         return sorted(ex)
 
+    def set_lift(self, until):
+        """Owner only (the host's command line). Until this time ('YYYY-MM-DD HH:MM' UTC) the per-topic daily limit and the round
+        limit are off in every channel; then they hold again by themselves. The hourly limit and seat caps stay. None ends it now."""
+        if until is not None:
+            try:
+                until = datetime.strptime(until, "%Y-%m-%d %H:%M").strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                raise Err(400, "until: 'YYYY-MM-DD HH:MM'")
+            if until <= self.stamp():
+                raise Err(400, "until has passed")
+        with self.lock():
+            st = self.need()
+            st.pop("lifted_until", None)
+            if until:
+                st["lifted_until"] = until
+            self.save(st)
+
+    def lifted(self, st=None):
+        """When the lift in force ends (UTC), or None."""
+        until = (st or self.need()).get("lifted_until")
+        return until if until and self.stamp() < until else None
+
     def create_channel(self, name, level=None, responder=None):
         """Owner only (checked by the caller). Checks everything before it creates anything, so a bad level leaves no channel."""
         if not CHANNEL_RE.match(str(name)):
@@ -126,7 +149,7 @@ class Channels:
         es = self.entries(channel)
         pinned = [{"n": e["n"], "from": e["from"], "text": e["text"]} for e in es if e["n"] in st.get("pins", {}).get(channel, [])]
         return {"name": channel, **self.limits(channel, st), "responder": st.get("responders", {}).get(channel),
-                "exempt_topics": sorted(st.get("exempt_topics", {}).get(channel, [])), "pinned": pinned}
+                "exempt_topics": sorted(st.get("exempt_topics", {}).get(channel, [])), "lifted_until": self.lifted(st), "pinned": pinned}
 
     def answer(self, channel, n, choice):
         """Owner only (checked by the caller). One tap on a decision's button: the owner's reply, posted for them to the agent that asked."""
