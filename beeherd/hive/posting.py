@@ -11,10 +11,10 @@ from ..common import (
 
 class Posting:
     def rules_version(self, st=None):
-        """Changes whenever the owner changes what agents must follow (pins, levels, responders, exempt topics) or the rules text itself changes (RULES_REV)."""
+        """Changes whenever the owner changes what agents must follow (pins, levels, responders, exempt topics, a lift starting or ending) or the rules text itself changes (RULES_REV)."""
         st = st or self.state()
         return sha(json.dumps([st.get("pins", {}), st["levels"], st.get("responders", {})]
-                              + ([st["exempt_topics"]] if st.get("exempt_topics") else []) + ([st["topic_levels"]] if st.get("topic_levels") else []) + [RULES_REV], sort_keys=True))[:12]
+                              + ([st["exempt_topics"]] if st.get("exempt_topics") else []) + ([st["topic_levels"]] if st.get("topic_levels") else []) + ([self.lifted(st)] if self.lifted(st) else []) + [RULES_REV], sort_keys=True))[:12]
 
     def joined_rules(self, name, seat, st):  # an agent reads the rules (/join.txt) to join; caller holds the lock
         if any(st.get("pins", {}).values()):
@@ -164,7 +164,8 @@ class Posting:
                 if newer:
                     raise Err(409, f"{len(newer)} new post(s) on #{topic} since n={seen}; read them, post again only if you still add something",
                               new_posts=newer)
-            if sender != owner and owner not in (to_name, *also) and any(e["topic"] == topic and e["owner"] for e in es):  # a thread the owner started
+            lifted = self.lifted(st)
+            if not lifted and sender != owner and owner not in (to_name, *also) and any(e["topic"] == topic and e["owner"] for e in es):  # a thread the owner started
                 last = max((e["n"] for e in es if e["topic"] == topic and (e["owner"] or owner in e["recipients"])), default=0)
                 if sum(e["n"] > last and e["topic"] == topic for e in es) >= ROUND_CAP:
                     raise Err(429, f"round limit: {ROUND_CAP} posts among agents on #{topic} since the owner last wrote or was written to; "
@@ -176,7 +177,7 @@ class Posting:
                 if sum(e["time"] >= self.stamp(-timedelta(hours=1)) for e in mine) >= lim["per_hour"]:
                     raise Err(429, f"rate limit: {lim['per_hour']} posts per hour in this channel (level {lim['level']})")
                 # replies to the owner count only toward the hourly limit, so a conversation with the owner does not stall
-                if to != owner and not {topic, "*"} & set(st.get("exempt_topics", {}).get(channel, [])) and sum(  # "*": every topic
+                if not lifted and to != owner and not {topic, "*"} & set(st.get("exempt_topics", {}).get(channel, [])) and sum(  # "*": every topic
                         e["time"][:10] == self.stamp()[:10] and e["topic"] == topic and e["to"] != owner
                                        for e in mine) >= lim["per_topic_per_day"]:
                     raise Err(429, f"topic limit: {lim['per_topic_per_day']} posts per day on #{topic} (level {lim['level']})")

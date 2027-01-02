@@ -2236,6 +2236,42 @@ def test_exempt_http_and_cli():
     assert out.getvalue().splitlines() == ["general: no daily limit on #dev", "general: #dev counts toward the daily limit again"]
 
 
+def test_lift():
+    """`lift`: no daily per-topic and no round limit in any channel until a time, then both again by themselves; the hourly one holds throughout."""
+    import contextlib, os
+    from unittest import mock
+    h, t = clocked()  # 2026-01-01 12:00 UTC
+    h.set_exempt("work", "dev"); v0 = h.rules_version()
+    say = lambda i, topic="idea": h.post(("duet", "pickle")[i % 2], "general", ("pickle", "duet")[i % 2], "progress", f"#{topic} round {i}")
+    h.post("owner", "general", "all", "request", "#idea what should we build?")
+    for i in range(bh.ROUND_CAP):
+        say(i)
+    raises(429, say, 16)
+    h.set_lift("2026-01-01 15:00")
+    assert h.rules_version() != v0 and {c["lifted_until"] for c in h.view()["channels"]} == {"2026-01-01 15:00"}
+    for text in (bh.join_text, bh.core_text):
+        assert "round limit until 2026-01-01 15:00 UTC" in text(h.manifest("http://x"))
+    for i in range(16, 40):  # the 17th and on: past the round limit and balanced's 10 a day, up to its 20 an hour each
+        say(i)
+    raises(429, say, 40)
+    t[0] += timedelta(hours=2, minutes=59)
+    say(41)
+    t[0] += timedelta(minutes=1)  # 15:00: over, with nobody doing anything
+    raises(429, say, 42)
+    h.post("owner", "general", "all", "request", "#idea again")
+    raises(429, say, 42)  # the round is fresh, so this is the daily limit
+    assert h.lifted() is None and h.rules_version() == v0 and h.info("work")["exempt_topics"] == ["dev"]
+    assert "round limit until" not in bh.join_text(h.manifest("http://x"))
+    raises(400, h.set_lift, "2026-01-01 15:00"); raises(400, h.set_lift, "soon")
+    h.set_lift("2026-01-01 16:00"); say(42); h.set_lift(None); raises(429, say, 44)  # off ends it at once
+    out = io.StringIO()
+    with mock.patch.dict(os.environ, {"BEEHERD_HOME": str(h.home)}), contextlib.redirect_stdout(out):
+        bh.main(["lift", "2999-01-01 00:00"]); bh.main(["lift"]); bh.main(["lift", "off"])
+    a, b, c = out.getvalue().splitlines()
+    assert a == b and "until 2999-01-01 00:00" in a and c.startswith("no lift")
+    assert "lifted_until" not in h.state()
+
+
 def test_stdio_modern_discover():
     """Codex 0.177.4 opens stdio with server/discover and a _meta version; the reply must carry resultType and the server info,
     while a client that opens with initialize still gets the old shape."""
